@@ -162,7 +162,7 @@ void main() {
 
     expect(find.text('محمود أحمد'), findsOneWidget);
     expect(find.text('نشط'), findsWidgets);
-    expect(find.text('المدة: 6 شهور'), findsOneWidget);
+    expect(find.text('الأقساط: 6 (شهري)'), findsOneWidget);
   });
 
   testWidgets('3. filters contracts by status when filter chip is selected', (tester) async {
