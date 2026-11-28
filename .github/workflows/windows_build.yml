@@ -271,6 +271,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
+          token: ${{ secrets.RELEASES_REPO_TOKEN }}
           repository: osos3lomangy1-dot/osos3lomangy1-dot.github.io
           tag_name: v${{ env.APP_VERSION }}
           name: "Release v${{ env.APP_VERSION }}"
