@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/utils/money.dart';
+import '../../../../core/widgets/app_empty_state.dart';
 import '../../../../core/widgets/keyboard_list_navigator.dart';
 import '../../../../core/widgets/standard_date_filter_chips.dart';
 import '../../../returns/presentation/screens/return_screen.dart';
@@ -120,6 +121,19 @@ class _InvoicesViewState extends State<_InvoicesView> {
     );
   }
 
+  void _handleBarcodeSearchSubmit(BuildContext screenContext, String rawQuery) {
+    final cleaned = rawQuery.trim().replaceFirst('#', '').toUpperCase();
+    if (cleaned.isEmpty) return;
+    final cubit = screenContext.read<InvoicesCubit>();
+    final exactMatches = cubit.state.invoices.where((inv) {
+      return inv.shortRef.trim().toUpperCase() == cleaned ||
+          inv.id.trim().toUpperCase() == cleaned;
+    }).toList();
+    if (exactMatches.length == 1) {
+      _openDetails(screenContext, exactMatches.first);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final dateFormat = DateFormat('yyyy/MM/dd - hh:mm a');
@@ -170,6 +184,7 @@ class _InvoicesViewState extends State<_InvoicesView> {
                   controller: _searchController,
                   focusNode: _searchFocusNode,
                   onChanged: (q) => context.read<InvoicesCubit>().search(q),
+                  onSubmitted: (q) => _handleBarcodeSearchSubmit(context, q),
                   decoration: InputDecoration(
                     hintText:
                         'ابحث برقم الفاتورة (#S...)، المبلغ، اسم العميل، أو الموبايل...',
@@ -296,28 +311,24 @@ class _InvoicesViewState extends State<_InvoicesView> {
                   final list = state.filteredInvoices;
 
                   if (list.isEmpty) {
-                    return Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.receipt_long_outlined,
-                            size: 48,
-                            color: Colors.grey.shade400,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            state.statusFilter == 'returned'
-                                ? 'لا توجد فواتير مرتجعة في الفترة المحددة'
-                                : 'لا توجد فواتير مطابقة لبحثك',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.grey.shade600,
-                              fontSize: 16,
-                            ),
-                          ),
-                        ],
-                      ),
+                    final hasQuery = _searchController.text.trim().isNotEmpty;
+                    return AppEmptyState(
+                      icon: Icons.receipt_long_outlined,
+                      title: state.statusFilter == 'returned'
+                          ? 'لا توجد فواتير مرتجعة في الفترة المحددة'
+                          : (hasQuery
+                              ? 'لا توجد فواتير مطابقة لبحثك'
+                              : 'لا توجد فواتير في هذه الفترة'),
+                      subtitle: hasQuery
+                          ? 'جرّب البحث برقم فاتورة آخر أو مسح نص البحث.'
+                          : 'ستظهر فواتير المبيعات والمرتجعات هنا فور تسجيلها من الكاشير.',
+                      actionLabel: hasQuery ? 'مسح البحث' : null,
+                      onAction: hasQuery
+                          ? () {
+                              _searchController.clear();
+                              context.read<InvoicesCubit>().search('');
+                            }
+                          : null,
                     );
                   }
 

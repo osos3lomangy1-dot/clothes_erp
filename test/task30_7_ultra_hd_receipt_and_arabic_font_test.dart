@@ -257,9 +257,29 @@ void main() {
       expect(find.text('الباقي المسترد للعميل:'), findsOneWidget);
       expect(find.text('50.00 ج.م'), findsOneWidget);
 
-      // QR Code icon
-      expect(find.byIcon(Icons.qr_code_2_rounded), findsOneWidget);
+      // Code128 barcode preview & shortRef
       expect(find.text('#INV-9824'), findsNWidgets(2));
+    });
+
+    test('ReceiptPdfService generates Code128 barcode on 80mm and 58mm when showBarcode is true', () async {
+      final pdf80 = await ReceiptPdfService.generateReceiptPdf(
+        sampleHospitalityInvoice,
+        config: ReceiptConfig.hospitalityDefaults.copyWith(
+          paperWidthMm: 80,
+          showBarcode: true,
+        ),
+      );
+      final pdf58 = await ReceiptPdfService.generateReceiptPdf(
+        sampleHospitalityInvoice,
+        config: ReceiptConfig.hospitalityDefaults.copyWith(
+          paperWidthMm: 58,
+          showBarcode: true,
+        ),
+      );
+      expect(pdf80, isA<Uint8List>());
+      expect(pdf80.isNotEmpty, isTrue);
+      expect(pdf58, isA<Uint8List>());
+      expect(pdf58.isNotEmpty, isTrue);
     });
 
     testWidgets('Live preview on 58mm width renders without overflow', (tester) async {

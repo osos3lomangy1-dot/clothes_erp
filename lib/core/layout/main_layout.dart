@@ -110,15 +110,15 @@ class _MainLayoutState extends State<MainLayout> {
     final enabled = getIt.isRegistered<ActivitySettingsService>()
         ? getIt<ActivitySettingsService>().cachedEnabledActivities
         : <ActivityType>[];
-    if (enabled.length == 1 && enabled.contains(ActivityType.restaurantsCafes)) {
+    if (enabled.length == 1 &&
+        enabled.contains(ActivityType.restaurantsCafes)) {
       return true;
     }
     return false;
   }
 
-  String get _posTitle => _isHospitality
-      ? 'كاشير المطعم والصالة'
-      : 'نقطة البيع (الكاشير)';
+  String get _posTitle =>
+      _isHospitality ? 'كاشير المطعم والصالة' : 'نقطة البيع (الكاشير)';
 
   int _criticalAlertCount = 0;
 
@@ -136,8 +136,12 @@ class _MainLayoutState extends State<MainLayout> {
       _savedCollapsedOverrideBeforePos = null;
     }
 
-    final syncService = getIt.isRegistered<RestSyncService>() ? getIt<RestSyncService>() : null;
-    final featureGate = getIt.isRegistered<FeatureGate>() ? getIt<FeatureGate>() : null;
+    final syncService = getIt.isRegistered<RestSyncService>()
+        ? getIt<RestSyncService>()
+        : null;
+    final featureGate = getIt.isRegistered<FeatureGate>()
+        ? getIt<FeatureGate>()
+        : null;
 
     if (featureGate != null) {
       _featuresSub = featureGate.watchFeatures().listen((features) {
@@ -149,19 +153,23 @@ class _MainLayoutState extends State<MainLayout> {
         if (val != null && mounted) {
           setState(() {
             _sectorMode = val;
-            if (_activeTitle == 'نقطة البيع (الكاشير)' || _activeTitle == 'كاشير المطعم والصالة') {
+            if (_activeTitle == 'نقطة البيع (الكاشير)' ||
+                _activeTitle == 'كاشير المطعم والصالة') {
               _activeTitle = _posTitle;
             }
           });
         }
       });
 
-      _sectorModeSub = featureGate.watchMeta(RetailSector.metaKey).listen((val) {
+      _sectorModeSub = featureGate.watchMeta(RetailSector.metaKey).listen((
+        val,
+      ) {
         final mode = val ?? RetailSector.apparel;
         if (mounted && _sectorMode != mode) {
           setState(() {
             _sectorMode = mode;
-            final isPos = _currentScreen is PosScreen ||
+            final isPos =
+                _currentScreen is PosScreen ||
                 widget.currentRoute == '/pos' ||
                 _activeTitle == 'نقطة البيع (الكاشير)' ||
                 _activeTitle == 'كاشير المطعم والصالة';
@@ -174,15 +182,18 @@ class _MainLayoutState extends State<MainLayout> {
     }
 
     if (getIt.isRegistered<ActivitySettingsService>()) {
-      _activitySub = getIt<ActivitySettingsService>().watchEnabledActivities().listen((_) {
-        if (mounted) {
-          setState(() {
-            if (_activeTitle == 'نقطة البيع (الكاشير)' || _activeTitle == 'كاشير المطعم والصالة') {
-              _activeTitle = _posTitle;
+      _activitySub = getIt<ActivitySettingsService>()
+          .watchEnabledActivities()
+          .listen((_) {
+            if (mounted) {
+              setState(() {
+                if (_activeTitle == 'نقطة البيع (الكاشير)' ||
+                    _activeTitle == 'كاشير المطعم والصالة') {
+                  _activeTitle = _posTitle;
+                }
+              });
             }
           });
-        }
-      });
     }
 
     if (getIt.isRegistered<AppDatabase>()) {
@@ -261,31 +272,43 @@ class _MainLayoutState extends State<MainLayout> {
         ? getIt<ShortcutSettingsService>()
         : null;
 
-    final posActivator = svc?.getActivator('openPos') ??
+    final posActivator =
+        svc?.getActivator('openPos') ??
         const SingleActivator(LogicalKeyboardKey.f4);
-    final invoicesActivator = svc?.getActivator('openInvoices') ??
+    final invoicesActivator =
+        svc?.getActivator('openInvoices') ??
         const SingleActivator(LogicalKeyboardKey.keyI, alt: true);
-    final installmentsActivator = svc?.getActivator('openInstallments') ??
+    final installmentsActivator =
+        svc?.getActivator('openInstallments') ??
         const SingleActivator(LogicalKeyboardKey.keyQ, alt: true);
-    final productsActivator = svc?.getActivator('openProducts') ??
+    final productsActivator =
+        svc?.getActivator('openProducts') ??
         const SingleActivator(LogicalKeyboardKey.keyG, alt: true);
-    final inventoryActivator = svc?.getActivator('openInventory') ??
+    final inventoryActivator =
+        svc?.getActivator('openInventory') ??
         const SingleActivator(LogicalKeyboardKey.keyN, alt: true);
-    final expensesActivator = svc?.getActivator('openExpenses') ??
+    final expensesActivator =
+        svc?.getActivator('openExpenses') ??
         const SingleActivator(LogicalKeyboardKey.keyE, alt: true);
-    final reportsActivator = svc?.getActivator('openReports') ??
+    final reportsActivator =
+        svc?.getActivator('openReports') ??
         const SingleActivator(LogicalKeyboardKey.keyT, alt: true);
-    final addProductActivator = svc?.getActivator('openAddProduct') ??
+    final addProductActivator =
+        svc?.getActivator('openAddProduct') ??
         const SingleActivator(LogicalKeyboardKey.keyA, alt: true);
-    final blindReceiveActivator = svc?.getActivator('openBlindReceive') ??
+    final blindReceiveActivator =
+        svc?.getActivator('openBlindReceive') ??
         const SingleActivator(LogicalKeyboardKey.keyR, alt: true);
-    final createPurchaseActivator = svc?.getActivator('openCreatePurchase') ??
+    final createPurchaseActivator =
+        svc?.getActivator('openCreatePurchase') ??
         const SingleActivator(LogicalKeyboardKey.keyB, alt: true);
-    final shortcutsActivator = svc?.getActivator('openShortcuts') ??
+    final shortcutsActivator =
+        svc?.getActivator('openShortcuts') ??
         const SingleActivator(LogicalKeyboardKey.f1);
 
     // 2. Open Shortcuts Guide (F1 by default) — let PosScreen handle F1 when active
-    final isPosActive = _activeTitle == 'نقطة البيع (الكاشير)' ||
+    final isPosActive =
+        _activeTitle == 'نقطة البيع (الكاشير)' ||
         _activeTitle == 'كاشير المطعم والصالة' ||
         _currentScreen is PosScreen;
     if (!isPosActive &&
@@ -311,7 +334,12 @@ class _MainLayoutState extends State<MainLayout> {
 
     // 3b. Quick screen navigation shortcuts (stay inside MainLayout with fixed Sidebar)
     if (invoicesActivator.accepts(event, HardwareKeyboard.instance)) {
-      _handleItemTap('الفواتير والمرتجعات', const InvoicesReturnsHubScreen(), false, null);
+      _handleItemTap(
+        'الفواتير والمرتجعات',
+        const InvoicesReturnsHubScreen(),
+        false,
+        null,
+      );
       return true;
     }
     if (installmentsActivator.accepts(event, HardwareKeyboard.instance) &&
@@ -322,7 +350,12 @@ class _MainLayoutState extends State<MainLayout> {
     if (productsActivator.accepts(event, HardwareKeyboard.instance) &&
         _safeIsAdmin() &&
         _featureEnabled(_latestFeatures, FeatureKeys.inventory)) {
-      _handleItemTap('المنتجات والتصنيفات', const ProductListScreen(), false, null);
+      _handleItemTap(
+        'المنتجات والتصنيفات',
+        const ProductListScreen(),
+        false,
+        null,
+      );
       return true;
     }
     if (inventoryActivator.accepts(event, HardwareKeyboard.instance) &&
@@ -412,7 +445,9 @@ class _MainLayoutState extends State<MainLayout> {
     _handleItemTap(
       'المنتجات والتصنيفات',
       ProductListScreen(
-        key: ValueKey('products_quick_add_${DateTime.now().microsecondsSinceEpoch}'),
+        key: ValueKey(
+          'products_quick_add_${DateTime.now().microsecondsSinceEpoch}',
+        ),
         openAddOnLaunch: true,
       ),
       false,
@@ -535,511 +570,647 @@ class _MainLayoutState extends State<MainLayout> {
         return Focus(
           autofocus: true,
           child: Scaffold(
-              body: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                width: collapsed ? 66 : 232,
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final targetWidth = collapsed ? 66.0 : 232.0;
-                    return ClipRect(
-                      child: OverflowBox(
-                        alignment: AlignmentDirectional.topStart,
-                        minWidth: 0,
-                        maxWidth: 232,
-                        minHeight: constraints.maxHeight,
-                        maxHeight: constraints.maxHeight,
-                        child: SizedBox(
-                          width: targetWidth,
-                          height: constraints.maxHeight,
-                          child: Material(
-                            color: branding.primaryColor,
-                            child: Column(
-                              children: [
-                      Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: collapsed ? 0 : 14,
-                          vertical: 14,
-                        ),
-                        child: collapsed
-                            ? Center(
-                                child: IconButton(
-                                  icon: const Icon(
-                                    Icons.menu_rounded,
-                                    color: Colors.white,
-                                  ),
-                                  tooltip: 'توسيع القائمة',
-                                  onPressed: () => setState(() {
-                                    _autoCollapsedForPos = false;
-                                    _savedCollapsedOverrideBeforePos = null;
-                                    _userCollapsedOverride = !collapsed;
-                                  }),
-                                ),
-                              )
-                            : Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
+            body: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  width: collapsed ? 66 : 232,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final targetWidth = collapsed ? 66.0 : 232.0;
+                      return ClipRect(
+                        child: OverflowBox(
+                          alignment: AlignmentDirectional.topStart,
+                          minWidth: 0,
+                          maxWidth: 232,
+                          minHeight: constraints.maxHeight,
+                          maxHeight: constraints.maxHeight,
+                          child: SizedBox(
+                            width: targetWidth,
+                            height: constraints.maxHeight,
+                            child: Material(
+                              color: branding.primaryColor,
+                              child: Column(
                                 children: [
-                                  Expanded(
-                                    child: Row(
-                                      children: [
-                                        ClipRRect(
-                                          borderRadius: BorderRadius.circular(
-                                            7,
-                                          ),
-                                          child: Image.asset(
-                                            'assets/icons/bay3ah-128.png',
-                                            width: 28,
-                                            height: 28,
-                                            fit: BoxFit.cover,
-                                            errorBuilder: (_, _, _) =>
-                                                const Icon(
-                                                  Icons.storefront_rounded,
-                                                  color: Colors.white,
-                                                  size: 24,
-                                                ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Flexible(
-                                          child: Text(
-                                            branding.appName,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 16,
-                                            ),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
+                                  Container(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: collapsed ? 0 : 14,
+                                      vertical: 14,
                                     ),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(
-                                      Icons.menu_open_rounded,
-                                      color: Colors.white,
-                                    ),
-                                    tooltip: 'طي القائمة',
-                                    onPressed: () => setState(() {
-                                      _autoCollapsedForPos = false;
-                                      _savedCollapsedOverrideBeforePos = null;
-                                      _userCollapsedOverride = !collapsed;
-                                    }),
-                                  ),
-                                ],
-                              ),
-                      ),
-                      const Divider(color: Colors.white24, height: 1),
-                      Expanded(
-                        child: StreamBuilder<Map<String, bool>>(
-                          stream: featureGate.watchFeatures(),
-                          initialData: const <String, bool>{},
-                          builder: (context, snapshot) {
-                            final features =
-                                snapshot.data ?? const <String, bool>{};
-                            return BlocBuilder<AuthCubit, AuthState>(
-                              builder: (context, authState) {
-                                final isAdmin = _isAdmin(authState);
-                                return ValueListenableBuilder<
-                                  CashierPermissionsConfig
-                                >(
-                                  valueListenable:
-                                      CashierPermissionsService.notifier,
-                                  builder: (context, cashierPerms, _) {
-                                    final isHospitality = _isHospitality;
-                                    return SingleChildScrollView(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 4,
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          // Command Palette Trigger
-                                          Padding(
-                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                            child: InkWell(
-                                              key: const Key('command_palette_trigger_btn'),
-                                              onTap: _openCommandPalette,
-                                              borderRadius: BorderRadius.circular(8),
-                                              child: Container(
-                                                padding: EdgeInsets.symmetric(
-                                                  horizontal: collapsed ? 6 : 10,
-                                                  vertical: 8,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.white.withValues(alpha: 0.12),
-                                                  borderRadius: BorderRadius.circular(8),
-                                                  border: Border.all(color: Colors.white24),
-                                                ),
-                                                child: collapsed
-                                                    ? const Center(child: Icon(Icons.search_rounded, color: Colors.white, size: 20))
-                                                    : const Row(
-                                                        children: [
-                                                          Icon(Icons.search_rounded, color: Colors.white70, size: 18),
-                                                          SizedBox(width: 8),
-                                                          Expanded(
-                                                            child: Text(
-                                                              'بحث أو أمر...',
-                                                              style: TextStyle(color: Colors.white70, fontSize: 12),
-                                                            ),
-                                                          ),
-                                                          Text(
-                                                            'Ctrl+K',
-                                                            style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.bold),
-                                                          ),
-                                                        ],
-                                                      ),
+                                    child: collapsed
+                                        ? Center(
+                                            child: IconButton(
+                                              icon: const Icon(
+                                                Icons.menu_rounded,
+                                                color: Colors.white,
                                               ),
+                                              tooltip: 'توسيع القائمة',
+                                              onPressed: () => setState(() {
+                                                _autoCollapsedForPos = false;
+                                                _savedCollapsedOverrideBeforePos =
+                                                    null;
+                                                _userCollapsedOverride =
+                                                    !collapsed;
+                                              }),
                                             ),
-                                          ),
-                                          if (isAdmin)
-                                            _buildSidebarAssistantButton(
-                                              collapsed,
-                                            ),
-                                          const SizedBox(height: 4),
-
-                                          // Direct Top Actions
-                                          if (isAdmin)
-                                            _navItem(
-                                              Icons.dashboard_rounded,
-                                              'لوحة التحكم',
-                                              widget.child,
-                                            ),
-                                          if (_featureEnabled(
-                                            features,
-                                            FeatureKeys.pos,
-                                          ))
-                                            _navItem(
-                                              Icons.point_of_sale_rounded,
-                                              _posTitle,
-                                              const PosScreen(),
-                                            ),
-
-                                          // Sales & Orders Group
-                                          _navGroup(
-                                            title: 'المبيعات والطلبات',
-                                            icon: Icons.receipt_long_rounded,
+                                          )
+                                        : Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
                                             children: [
-                                              _navItem(
-                                                Icons.receipt_long_rounded,
-                                                'الفواتير والمرتجعات',
-                                                InvoicesReturnsHubScreen(
-                                                  canViewInvoices: isAdmin ||
-                                                      cashierPerms
-                                                          .allowViewInvoicesHistory,
+                                              Expanded(
+                                                child: Row(
+                                                  children: [
+                                                    ClipRRect(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            7,
+                                                          ),
+                                                      child: Image.asset(
+                                                        'assets/icons/bay3ah-128.png',
+                                                        width: 28,
+                                                        height: 28,
+                                                        fit: BoxFit.cover,
+                                                        errorBuilder:
+                                                            (
+                                                              _,
+                                                              _,
+                                                              _,
+                                                            ) => const Icon(
+                                                              Icons
+                                                                  .storefront_rounded,
+                                                              color:
+                                                                  Colors.white,
+                                                              size: 24,
+                                                            ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 10),
+                                                    Flexible(
+                                                      child: Text(
+                                                        branding.appName,
+                                                        style: const TextStyle(
+                                                          color: Colors.white,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          fontSize: 16,
+                                                        ),
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                      ),
+                                                    ),
+                                                  ],
                                                 ),
-                                                isSubItem: true,
                                               ),
-                                              if (_featureEnabled(
-                                                features,
-                                                FeatureKeys.delivery,
-                                              ))
-                                                _navItem(
-                                                  Icons.moped_rounded,
-                                                  'إدارة الدليفري والطيارين',
-                                                  const DeliveryOrdersScreen(),
-                                                  isSubItem: true,
+                                              IconButton(
+                                                icon: const Icon(
+                                                  Icons.menu_open_rounded,
+                                                  color: Colors.white,
                                                 ),
-                                              if (!isHospitality &&
-                                                  _featureEnabled(
-                                                    features,
-                                                    FeatureKeys.preOrders,
-                                                  ))
-                                                _navItem(
-                                                  Icons.bookmark_added_rounded,
-                                                  'الحجز المسبق والعربونات',
-                                                  const PreOrdersScreen(),
-                                                  isSubItem: true,
-                                                ),
-                                              if (_featureEnabled(
-                                                features,
-                                                FeatureKeys.shifts,
-                                              ))
-                                                _navItem(
-                                                  Icons.lock_clock_rounded,
-                                                  'الورديات وتصفية الدرج',
-                                                  const ShiftScreen(),
-                                                  isSubItem: true,
-                                                ),
-                                              if (_featureEnabled(
-                                                features,
-                                                FeatureKeys.mobileWallets,
-                                              ))
-                                                _navItem(
-                                                  Icons.account_balance_wallet_rounded,
-                                                  'المحافظ الإلكترونية والتحويلات',
-                                                  const WalletsScreen(),
-                                                  isSubItem: true,
-                                                ),
-                                              if (_featureEnabled(
-                                                features,
-                                                FeatureKeys.mobileRepair,
-                                              ))
-                                                _navItem(
-                                                  Icons.build_circle_rounded,
-                                                  'مركز الصيانة وتذاكر الإصلاح',
-                                                  const RepairCenterScreen(),
-                                                  isSubItem: true,
-                                                ),
+                                                tooltip: 'طي القائمة',
+                                                onPressed: () => setState(() {
+                                                  _autoCollapsedForPos = false;
+                                                  _savedCollapsedOverrideBeforePos =
+                                                      null;
+                                                  _userCollapsedOverride =
+                                                      !collapsed;
+                                                }),
+                                              ),
                                             ],
                                           ),
+                                  ),
+                                  const Divider(
+                                    color: Colors.white24,
+                                    height: 1,
+                                  ),
+                                  Expanded(
+                                    child: StreamBuilder<Map<String, bool>>(
+                                      stream: featureGate.watchFeatures(),
+                                      initialData: const <String, bool>{},
+                                      builder: (context, snapshot) {
+                                        final features =
+                                            snapshot.data ??
+                                            const <String, bool>{};
+                                        return BlocBuilder<
+                                          AuthCubit,
+                                          AuthState
+                                        >(
+                                          builder: (context, authState) {
+                                            final isAdmin = _isAdmin(authState);
+                                            return ValueListenableBuilder<
+                                              CashierPermissionsConfig
+                                            >(
+                                              valueListenable:
+                                                  CashierPermissionsService
+                                                      .notifier,
+                                              builder: (context, cashierPerms, _) {
+                                                final isHospitality =
+                                                    _isHospitality;
+                                                return SingleChildScrollView(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        vertical: 4,
+                                                      ),
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .stretch,
+                                                    children: [
+                                                      // Command Palette Trigger
+                                                      Padding(
+                                                        padding:
+                                                            const EdgeInsets.symmetric(
+                                                              horizontal: 8,
+                                                              vertical: 4,
+                                                            ),
+                                                        child: InkWell(
+                                                          key: const Key(
+                                                            'command_palette_trigger_btn',
+                                                          ),
+                                                          onTap:
+                                                              _openCommandPalette,
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                8,
+                                                              ),
+                                                          child: Container(
+                                                            padding:
+                                                                EdgeInsets.symmetric(
+                                                                  horizontal:
+                                                                      collapsed
+                                                                      ? 6
+                                                                      : 10,
+                                                                  vertical: 8,
+                                                                ),
+                                                            decoration: BoxDecoration(
+                                                              color: Colors
+                                                                  .white
+                                                                  .withValues(
+                                                                    alpha: 0.12,
+                                                                  ),
+                                                              borderRadius:
+                                                                  BorderRadius.circular(
+                                                                    8,
+                                                                  ),
+                                                              border: Border.all(
+                                                                color: Colors
+                                                                    .white24,
+                                                              ),
+                                                            ),
+                                                            child: collapsed
+                                                                ? const Center(
+                                                                    child: Icon(
+                                                                      Icons
+                                                                          .search_rounded,
+                                                                      color: Colors
+                                                                          .white,
+                                                                      size: 20,
+                                                                    ),
+                                                                  )
+                                                                : const Row(
+                                                                    children: [
+                                                                      Icon(
+                                                                        Icons
+                                                                            .search_rounded,
+                                                                        color: Colors
+                                                                            .white70,
+                                                                        size:
+                                                                            18,
+                                                                      ),
+                                                                      SizedBox(
+                                                                        width:
+                                                                            8,
+                                                                      ),
+                                                                      Expanded(
+                                                                        child: Text(
+                                                                          'بحث أو أمر...',
+                                                                          style: TextStyle(
+                                                                            color:
+                                                                                Colors.white70,
+                                                                            fontSize:
+                                                                                12,
+                                                                          ),
+                                                                        ),
+                                                                      ),
+                                                                      Text(
+                                                                        'Ctrl+K',
+                                                                        style: TextStyle(
+                                                                          color:
+                                                                              Colors.white54,
+                                                                          fontSize:
+                                                                              10,
+                                                                          fontWeight:
+                                                                              FontWeight.bold,
+                                                                        ),
+                                                                      ),
+                                                                    ],
+                                                                  ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      if (isAdmin)
+                                                        _buildSidebarAssistantButton(
+                                                          collapsed,
+                                                        ),
+                                                      const SizedBox(height: 4),
 
-                                          // Inventory Group
-                                          if (isAdmin ||
-                                              cashierPerms.allowGoodsIntake)
-                                            _navGroup(
-                                              title: 'المخزون والمستودع',
-                                              icon: Icons.warehouse_rounded,
-                                              children: [
-                                                if (isAdmin &&
-                                                    _featureEnabled(
-                                                      features,
-                                                      FeatureKeys.inventory,
-                                                    )) ...[
-                                                  _navItem(
-                                                    Icons.inventory_2_rounded,
-                                                    'المنتجات والتصنيفات',
-                                                    const ProductListScreen(),
-                                                    isSubItem: true,
-                                                  ),
-                                                  _navItem(
-                                                    Icons.warehouse_rounded,
-                                                    'إدارة المخزون',
-                                                    const InventoryScreen(),
-                                                    isSubItem: true,
-                                                  ),
-                                                  _navItem(
-                                                    Icons.fact_check_rounded,
-                                                    'الجرد المخزني',
-                                                    const StocktakeScreen(),
-                                                    isSubItem: true,
-                                                  ),
-                                                ],
-                                                if ((isAdmin ||
-                                                        cashierPerms
-                                                            .allowGoodsIntake) &&
-                                                    !_isHospitality)
-                                                  _navItem(
-                                                    Icons.move_to_inbox_rounded,
-                                                    'استلام بضاعة (شحنة جديدة)',
-                                                    const BlindReceiveScreen(),
-                                                    isSubItem: true,
-                                                  ),
-                                                if (isAdmin &&
-                                                    _featureEnabled(
-                                                      features,
-                                                      FeatureKeys.inventoryLogs,
-                                                    ))
-                                                  _navItem(
-                                                    Icons.history_rounded,
-                                                    'حركات المخزن',
-                                                    const InventoryLogsScreen(),
-                                                    isSubItem: true,
-                                                  ),
-                                              ],
-                                            ),
+                                                      // Direct Top Actions
+                                                      if (isAdmin)
+                                                        _navItem(
+                                                          Icons
+                                                              .dashboard_rounded,
+                                                          'لوحة التحكم',
+                                                          widget.child,
+                                                        ),
+                                                      if (_featureEnabled(
+                                                        features,
+                                                        FeatureKeys.pos,
+                                                      ))
+                                                        _navItem(
+                                                          Icons
+                                                              .point_of_sale_rounded,
+                                                          _posTitle,
+                                                          const PosScreen(),
+                                                        ),
 
-                                          // Purchases & Suppliers Group
-                                          if ((isAdmin || cashierPerms.allowViewPurchases) &&
-                                              _featureEnabled(
-                                                features,
-                                                FeatureKeys.purchases,
-                                              ) &&
-                                              _featureEnabled(
-                                                features,
-                                                FeatureKeys.suppliers,
-                                              ))
-                                            _navGroup(
-                                              title: 'المشتريات والموردين',
-                                              icon:
-                                                  Icons.local_shipping_rounded,
-                                              children: [
-                                                _navItem(
-                                                  Icons.local_shipping_rounded,
-                                                  'المشتريات والموردين',
-                                                  const PurchasesScreen(),
-                                                  isSubItem: true,
-                                                ),
-                                              ],
-                                            ),
+                                                      // Sales & Orders Group
+                                                      _navGroup(
+                                                        title:
+                                                            'المبيعات والطلبات',
+                                                        icon: Icons
+                                                            .receipt_long_rounded,
+                                                        children: [
+                                                          _navItem(
+                                                            Icons
+                                                                .receipt_long_rounded,
+                                                            'الفواتير والمرتجعات',
+                                                            InvoicesReturnsHubScreen(
+                                                              canViewInvoices:
+                                                                  isAdmin ||
+                                                                  cashierPerms
+                                                                      .allowViewInvoicesHistory,
+                                                            ),
+                                                            isSubItem: true,
+                                                          ),
+                                                          if (_featureEnabled(
+                                                            features,
+                                                            FeatureKeys
+                                                                .delivery,
+                                                          ))
+                                                            _navItem(
+                                                              Icons
+                                                                  .moped_rounded,
+                                                              'إدارة الدليفري والطيارين',
+                                                              const DeliveryOrdersScreen(),
+                                                              isSubItem: true,
+                                                            ),
+                                                          if (!isHospitality &&
+                                                              _featureEnabled(
+                                                                features,
+                                                                FeatureKeys
+                                                                    .preOrders,
+                                                              ))
+                                                            _navItem(
+                                                              Icons
+                                                                  .bookmark_added_rounded,
+                                                              'الحجز المسبق والعربونات',
+                                                              const PreOrdersScreen(),
+                                                              isSubItem: true,
+                                                            ),
+                                                          if (_featureEnabled(
+                                                            features,
+                                                            FeatureKeys.shifts,
+                                                          ))
+                                                            _navItem(
+                                                              Icons
+                                                                  .lock_clock_rounded,
+                                                              'الورديات وتصفية الدرج',
+                                                              const ShiftScreen(),
+                                                              isSubItem: true,
+                                                            ),
+                                                          if (_featureEnabled(
+                                                            features,
+                                                            FeatureKeys
+                                                                .mobileWallets,
+                                                          ))
+                                                            _navItem(
+                                                              Icons
+                                                                  .account_balance_wallet_rounded,
+                                                              'المحافظ الإلكترونية والتحويلات',
+                                                              const WalletsScreen(),
+                                                              isSubItem: true,
+                                                            ),
+                                                          if (_featureEnabled(
+                                                            features,
+                                                            FeatureKeys
+                                                                .mobileRepair,
+                                                          ))
+                                                            _navItem(
+                                                              Icons
+                                                                  .build_circle_rounded,
+                                                              'مركز الصيانة وتذاكر الإصلاح',
+                                                              const RepairCenterScreen(),
+                                                              isSubItem: true,
+                                                            ),
+                                                        ],
+                                                      ),
 
-                                          // Customers & Finance Group
-                                          if (isAdmin ||
-                                              cashierPerms
-                                                  .allowManageCustomers ||
-                                              cashierPerms.allowInstallments ||
-                                              cashierPerms.allowCashExpenses)
-                                            _navGroup(
-                                              title: 'العملاء والمالية',
-                                              icon: Icons
-                                                  .account_balance_wallet_rounded,
-                                              children: [
-                                                if (_featureEnabled(
-                                                      features,
-                                                      FeatureKeys.customers,
-                                                    ) &&
-                                                    (isAdmin ||
-                                                        cashierPerms
-                                                            .allowManageCustomers))
-                                                  _navItem(
-                                                    Icons.people_alt_rounded,
-                                                    'سجل العملاء',
-                                                    const CustomerScreen(),
-                                                    isSubItem: true,
-                                                  ),
-                                                if (!isHospitality &&
-                                                    (isAdmin ||
-                                                        cashierPerms
-                                                            .allowInstallments) &&
-                                                    (_featureEnabled(
-                                                          features,
-                                                          FeatureKeys
-                                                              .installments,
-                                                        ) ||
-                                                        _hasActiveInstallments))
-                                                  _navItem(
-                                                    Icons.payments_rounded,
-                                                    'التقسيط',
-                                                    const InstallmentsListScreen(),
-                                                    isSubItem: true,
-                                                  ),
-                                                if (_featureEnabled(
-                                                      features,
-                                                      FeatureKeys.expenses,
-                                                    ) &&
-                                                    (isAdmin ||
-                                                        cashierPerms
-                                                            .allowCashExpenses))
-                                                  _navItem(
-                                                    Icons.payments_outlined,
-                                                    'إدارة المصروفات',
-                                                    const ExpensesScreen(),
-                                                    isSubItem: true,
-                                                  ),
-                                                if (isAdmin &&
-                                                    _featureEnabled(
-                                                      features,
-                                                      FeatureKeys.promotions,
-                                                    ))
-                                                  _navItem(
-                                                    Icons.local_offer_rounded,
-                                                    'العروض الترويجية',
-                                                    const PromotionsScreen(),
-                                                    isSubItem: true,
-                                                  ),
-                                              ],
-                                            ),
+                                                      // Inventory Group
+                                                      if (isAdmin ||
+                                                          cashierPerms
+                                                              .allowGoodsIntake)
+                                                        _navGroup(
+                                                          title:
+                                                              'المخزون والمستودع',
+                                                          icon: Icons
+                                                              .warehouse_rounded,
+                                                          children: [
+                                                            if (isAdmin &&
+                                                                _featureEnabled(
+                                                                  features,
+                                                                  FeatureKeys
+                                                                      .inventory,
+                                                                )) ...[
+                                                              _navItem(
+                                                                Icons
+                                                                    .inventory_2_rounded,
+                                                                'المنتجات والتصنيفات',
+                                                                const ProductListScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                              _navItem(
+                                                                Icons
+                                                                    .warehouse_rounded,
+                                                                'إدارة المخزون',
+                                                                const InventoryScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                              _navItem(
+                                                                Icons
+                                                                    .fact_check_rounded,
+                                                                'الجرد المخزني',
+                                                                const StocktakeScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                            ],
+                                                            if ((isAdmin ||
+                                                                    cashierPerms
+                                                                        .allowGoodsIntake) &&
+                                                                !_isHospitality)
+                                                              _navItem(
+                                                                Icons
+                                                                    .move_to_inbox_rounded,
+                                                                'استلام بضاعة (شحنة جديدة)',
+                                                                const BlindReceiveScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                            if (isAdmin &&
+                                                                _featureEnabled(
+                                                                  features,
+                                                                  FeatureKeys
+                                                                      .inventoryLogs,
+                                                                ))
+                                                              _navItem(
+                                                                Icons
+                                                                    .history_rounded,
+                                                                'حركات المخزن',
+                                                                const InventoryLogsScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                          ],
+                                                        ),
 
-                                          // Administration & Reports Group
-                                          if (isAdmin)
-                                            _navGroup(
-                                              title: 'الإدارة والتقارير',
-                                              icon: Icons
-                                                  .admin_panel_settings_rounded,
-                                              children: [
-                                                if (_featureEnabled(
-                                                  features,
-                                                  FeatureKeys.reports,
-                                                ))
-                                                  _navItem(
-                                                    Icons.bar_chart_rounded,
-                                                    'تقارير المبيعات',
-                                                    const ReportsScreen(),
-                                                    isSubItem: true,
+                                                      // Purchases & Suppliers Group
+                                                      if ((isAdmin ||
+                                                              cashierPerms
+                                                                  .allowViewPurchases) &&
+                                                          _featureEnabled(
+                                                            features,
+                                                            FeatureKeys
+                                                                .purchases,
+                                                          ) &&
+                                                          _featureEnabled(
+                                                            features,
+                                                            FeatureKeys
+                                                                .suppliers,
+                                                          ))
+                                                        _navGroup(
+                                                          title:
+                                                              'المشتريات والموردين',
+                                                          icon: Icons
+                                                              .local_shipping_rounded,
+                                                          children: [
+                                                            _navItem(
+                                                              Icons
+                                                                  .local_shipping_rounded,
+                                                              'المشتريات والموردين',
+                                                              const PurchasesScreen(),
+                                                              isSubItem: true,
+                                                            ),
+                                                          ],
+                                                        ),
+
+                                                      // Customers & Finance Group
+                                                      if (isAdmin ||
+                                                          cashierPerms
+                                                              .allowManageCustomers ||
+                                                          cashierPerms
+                                                              .allowInstallments ||
+                                                          cashierPerms
+                                                              .allowCashExpenses)
+                                                        _navGroup(
+                                                          title:
+                                                              'العملاء والمالية',
+                                                          icon: Icons
+                                                              .account_balance_wallet_rounded,
+                                                          children: [
+                                                            if (_featureEnabled(
+                                                                  features,
+                                                                  FeatureKeys
+                                                                      .customers,
+                                                                ) &&
+                                                                (isAdmin ||
+                                                                    cashierPerms
+                                                                        .allowManageCustomers))
+                                                              _navItem(
+                                                                Icons
+                                                                    .people_alt_rounded,
+                                                                'سجل العملاء',
+                                                                const CustomerScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                            if (!isHospitality &&
+                                                                (isAdmin ||
+                                                                    cashierPerms
+                                                                        .allowInstallments) &&
+                                                                (_featureEnabled(
+                                                                      features,
+                                                                      FeatureKeys
+                                                                          .installments,
+                                                                    ) ||
+                                                                    _hasActiveInstallments))
+                                                              _navItem(
+                                                                Icons
+                                                                    .payments_rounded,
+                                                                'التقسيط',
+                                                                const InstallmentsListScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                            if (_featureEnabled(
+                                                                  features,
+                                                                  FeatureKeys
+                                                                      .expenses,
+                                                                ) &&
+                                                                (isAdmin ||
+                                                                    cashierPerms
+                                                                        .allowCashExpenses))
+                                                              _navItem(
+                                                                Icons
+                                                                    .payments_outlined,
+                                                                'إدارة المصروفات',
+                                                                const ExpensesScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                            if (isAdmin &&
+                                                                _featureEnabled(
+                                                                  features,
+                                                                  FeatureKeys
+                                                                      .promotions,
+                                                                ))
+                                                              _navItem(
+                                                                Icons
+                                                                    .local_offer_rounded,
+                                                                'العروض الترويجية',
+                                                                const PromotionsScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                          ],
+                                                        ),
+
+                                                      // Administration & Reports Group
+                                                      if (isAdmin)
+                                                        _navGroup(
+                                                          title:
+                                                              'الإدارة والتقارير',
+                                                          icon: Icons
+                                                              .admin_panel_settings_rounded,
+                                                          children: [
+                                                            if (_featureEnabled(
+                                                              features,
+                                                              FeatureKeys
+                                                                  .reports,
+                                                            ))
+                                                              _navItem(
+                                                                Icons
+                                                                    .bar_chart_rounded,
+                                                                'تقارير المبيعات',
+                                                                const ReportsScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                            if (_featureEnabled(
+                                                              features,
+                                                              FeatureKeys
+                                                                  .partners,
+                                                            ))
+                                                              _navItem(
+                                                                Icons
+                                                                    .handshake_rounded,
+                                                                'الشركاء وتوزيع الأرباح',
+                                                                const PartnersScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                            if (_featureEnabled(
+                                                              features,
+                                                              FeatureKeys
+                                                                  .employees,
+                                                            ))
+                                                              _navItem(
+                                                                Icons
+                                                                    .badge_rounded,
+                                                                'فريق العمل والموظفون',
+                                                                const EmployeeListScreen(),
+                                                                isSubItem: true,
+                                                              ),
+                                                            _navItem(
+                                                              Icons
+                                                                  .settings_rounded,
+                                                              'إعدادات النظام',
+                                                              const SystemSettingsScreen(),
+                                                              isSubItem: true,
+                                                            ),
+                                                            _navItem(
+                                                              Icons
+                                                                  .bug_report_rounded,
+                                                              'سجلات الأعطال',
+                                                              const CrashLogsScreen(),
+                                                              isSubItem: true,
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      const SizedBox(
+                                                        height: 16,
+                                                      ),
+                                                    ],
                                                   ),
-                                                if (_featureEnabled(
-                                                  features,
-                                                  FeatureKeys.partners,
-                                                ))
-                                                  _navItem(
-                                                    Icons.handshake_rounded,
-                                                    'الشركاء وتوزيع الأرباح',
-                                                    const PartnersScreen(),
-                                                    isSubItem: true,
-                                                  ),
-                                                if (_featureEnabled(
-                                                  features,
-                                                  FeatureKeys.employees,
-                                                ))
-                                                  _navItem(
-                                                    Icons.badge_rounded,
-                                                    'فريق العمل والموظفون',
-                                                    const EmployeeListScreen(),
-                                                    isSubItem: true,
-                                                  ),
-                                                _navItem(
-                                                  Icons.settings_rounded,
-                                                  'إعدادات النظام',
-                                                  const SystemSettingsScreen(),
-                                                  isSubItem: true,
-                                                ),
-                                                _navItem(
-                                                  Icons.bug_report_rounded,
-                                                  'سجلات الأعطال',
-                                                  const CrashLogsScreen(),
-                                                  isSubItem: true,
-                                                ),
-                                              ],
-                                            ),
-                                          const SizedBox(height: 16),
-                                        ],
-                                      ),
-                                    );
-                                  },
-                                );
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                      if (_cloudSyncEnabled) ...[
-                        const Divider(color: Colors.white24, height: 1),
-                        _buildSyncSection(),
-                      ],
-                      // ── Logout Button ──
-                      const Divider(color: Colors.white24, height: 1),
-                      _buildLogoutButton(collapsed),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    ),
-              Expanded(
-                child: ClipRect(
-                  child: Container(
-                    color: Colors.white,
-                    child: Column(
-                      children: [
-                        Expanded(
-                          child: Navigator(
-                            key: _contentNavKey,
-                            onGenerateRoute: (settings) => MaterialPageRoute(
-                              settings: settings,
-                              builder: (_) => _currentScreen,
+                                                );
+                                              },
+                                            );
+                                          },
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  if (_cloudSyncEnabled) ...[
+                                    const Divider(
+                                      color: Colors.white24,
+                                      height: 1,
+                                    ),
+                                    _buildSyncSection(),
+                                  ],
+                                  // ── Logout Button ──
+                                  const Divider(
+                                    color: Colors.white24,
+                                    height: 1,
+                                  ),
+                                  _buildLogoutButton(collapsed),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                        if (_activeTitle != 'نقطة البيع (الكاشير)' &&
-                            _activeTitle != 'كاشير المطعم والصالة')
-                          _buildContextualHotkeyStrip(),
-                      ],
+                      );
+                    },
+                  ),
+                ),
+                Expanded(
+                  child: ClipRect(
+                    child: Container(
+                      color: Colors.white,
+                      child: Column(
+                        children: [
+                          Expanded(
+                            child: Navigator(
+                              key: _contentNavKey,
+                              onGenerateRoute: (settings) => MaterialPageRoute(
+                                settings: settings,
+                                builder: (_) => _currentScreen,
+                              ),
+                            ),
+                          ),
+                          if (_activeTitle != 'نقطة البيع (الكاشير)' &&
+                              _activeTitle != 'كاشير المطعم والصالة')
+                            _buildContextualHotkeyStrip(),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      );
+        );
       },
     );
   }
@@ -1263,9 +1434,7 @@ class _MainLayoutState extends State<MainLayout> {
             onPressed: () => Navigator.pop(ctx, true),
             icon: const Icon(Icons.logout_rounded, size: 18),
             label: const Text('خروج'),
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.error,
-            ),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
           ),
         ],
       ),
@@ -1402,12 +1571,12 @@ class _MainLayoutState extends State<MainLayout> {
     );
   }
 
-  void _handleItemTap(
+  Future<void> _handleItemTap(
     String title,
     Widget? screen,
     bool isPos,
     VoidCallback? onTapOverride,
-  ) {
+  ) async {
     CrashLoggerService.addBreadcrumb('اختيار من القائمة: $title');
     CrashLoggerService.setContext('شاشة: $title');
     if (onTapOverride != null) {
@@ -1423,6 +1592,10 @@ class _MainLayoutState extends State<MainLayout> {
           title == 'كاشير المطعم والصالة' ||
           screen is PosScreen ||
           isPos;
+      if (_currentScreen is PosScreen && !isPosScreen) {
+        final canLeave = await PosScreen.confirmLeaveIfNeeded(context);
+        if (!canLeave || !mounted) return;
+      }
       if (_activeTitle == title) {
         if (_contentNavKey.currentState?.canPop() == true) {
           _contentNavKey.currentState?.popUntil((route) => route.isFirst);
@@ -1485,251 +1658,336 @@ class _MainLayoutState extends State<MainLayout> {
       final isHospitality = _isHospitality;
 
       final items = <CommandPaletteItem>[
-      // Screens
-      CommandPaletteItem(
-        id: 'nav_pos',
-        title: _posTitle,
-        category: 'شاشات النظام',
-        icon: Icons.point_of_sale_rounded,
-        subtitle: isHospitality
-            ? 'طلبات الصالة والسفري والدليفري واستثناءات المطبخ [Alt+P]'
-            : 'المبيعات السريعة وتسجيل الفواتير [Alt+P]',
-        onSelect: () => _openPos(),
-      ),
-      CommandPaletteItem(
-        id: 'nav_products',
-        title: 'المنتجات والتصنيفات',
-        category: 'شاشات النظام',
-        icon: Icons.inventory_2_rounded,
-        subtitle: 'دليل الأصناف والمقاسات والأسعار',
-        onSelect: () => _handleItemTap('المنتجات والتصنيفات', const ProductListScreen(), false, null),
-      ),
-      if (isAdmin || cashierPerms.allowViewPurchases)
+        // Screens
         CommandPaletteItem(
-          id: 'nav_purchases',
-          title: 'فواتير المشتريات والموردين',
+          id: 'nav_pos',
+          title: _posTitle,
           category: 'شاشات النظام',
-          icon: Icons.shopping_cart_rounded,
-          subtitle: 'توريد البضائع وإدخال الشحنات',
-          onSelect: () => _handleItemTap('المشتريات والموردين', const PurchasesScreen(), false, null),
+          icon: Icons.point_of_sale_rounded,
+          subtitle: isHospitality
+              ? 'طلبات الصالة والسفري والدليفري واستثناءات المطبخ [Alt+P]'
+              : 'المبيعات السريعة وتسجيل الفواتير [Alt+P]',
+          onSelect: () => _openPos(),
         ),
-      CommandPaletteItem(
-        id: 'nav_invoices',
-        title: 'الفواتير والمرتجعات',
-        category: 'شاشات النظام',
-        icon: Icons.receipt_long_rounded,
-        subtitle: 'سجل الفواتير السابقة وطباعتها وإدارة المرتجعات',
-        onSelect: () => _handleItemTap(
-          'الفواتير والمرتجعات',
-          const InvoicesReturnsHubScreen(),
-          false,
-          null,
-        ),
-      ),
-      CommandPaletteItem(
-        id: 'nav_treasury',
-        title: 'الخزينة وحركات الدرج والمصروفات',
-        category: 'شاشات النظام',
-        icon: Icons.account_balance_wallet_rounded,
-        subtitle: 'سندات الصرف والقبض والمصروفات النثرية',
-        onSelect: () => _handleItemTap('إدارة المصروفات', const ExpensesScreen(), false, null),
-      ),
-      CommandPaletteItem(
-        id: 'nav_shifts',
-        title: 'الورديات وتصفية الدرج',
-        category: 'شاشات النظام',
-        icon: Icons.timer_rounded,
-        subtitle: 'فتح وتقفيل الورديات والجرد الأعمى',
-        onSelect: () => _handleItemTap('الورديات وتصفية الدرج', const ShiftScreen(), false, null),
-      ),
-      CommandPaletteItem(
-        id: 'nav_customers',
-        title: 'سجل العملاء والحسابات',
-        category: 'شاشات النظام',
-        icon: Icons.people_alt_rounded,
-        subtitle: 'بيانات العملاء والديون والولاء',
-        onSelect: () => _handleItemTap('سجل العملاء', const CustomerScreen(), false, null),
-      ),
-      if (!isHospitality)
         CommandPaletteItem(
-          id: 'nav_installments',
-          title: 'إدارة عقود الأقساط',
+          id: 'nav_products',
+          title: 'المنتجات والتصنيفات',
           category: 'شاشات النظام',
-          icon: Icons.payments_rounded,
-          subtitle: 'متابعة الدفعات والأقساط المستحقة',
-          onSelect: () => _handleItemTap('التقسيط', const InstallmentsListScreen(), false, null),
+          icon: Icons.inventory_2_rounded,
+          subtitle: 'دليل الأصناف والمقاسات والأسعار',
+          onSelect: () => _handleItemTap(
+            'المنتجات والتصنيفات',
+            const ProductListScreen(),
+            false,
+            null,
+          ),
         ),
-      if (!isHospitality)
+        if (isAdmin || cashierPerms.allowViewPurchases)
+          CommandPaletteItem(
+            id: 'nav_purchases',
+            title: 'فواتير المشتريات والموردين',
+            category: 'شاشات النظام',
+            icon: Icons.shopping_cart_rounded,
+            subtitle: 'توريد البضائع وإدخال الشحنات',
+            onSelect: () => _handleItemTap(
+              'المشتريات والموردين',
+              const PurchasesScreen(),
+              false,
+              null,
+            ),
+          ),
         CommandPaletteItem(
-          id: 'nav_batches',
-          title: 'الحجز المسبق وشحنات الاستيراد',
+          id: 'nav_invoices',
+          title: 'الفواتير والمرتجعات',
           category: 'شاشات النظام',
-          icon: Icons.bookmark_added_rounded,
-          subtitle: 'إدارة الطلبات المسبقة وشحنات شي إن والتجميع',
-          onSelect: () => _handleItemTap('الحجز المسبق والعربونات', const PreOrdersScreen(), false, null),
+          icon: Icons.receipt_long_rounded,
+          subtitle: 'سجل الفواتير السابقة وطباعتها وإدارة المرتجعات',
+          onSelect: () => _handleItemTap(
+            'الفواتير والمرتجعات',
+            const InvoicesReturnsHubScreen(),
+            false,
+            null,
+          ),
         ),
-      if (!isHospitality)
         CommandPaletteItem(
-          id: 'nav_barcode_printing',
-          title: 'طباعة الباركود والملصقات',
-          category: 'شاشات النظام',
-          icon: Icons.qr_code_2_rounded,
-          subtitle: 'تصميم وطباعة ملصقات الباركود والأسعار',
-          onSelect: () => _handleItemTap('طباعة الباركود والملصقات', const BarcodeCustomizerScreen(), false, null),
-        ),
-      CommandPaletteItem(
-        id: 'nav_delivery',
-        title: 'إدارة الدليفري والطيارين',
-        category: 'شاشات النظام',
-        icon: Icons.delivery_dining_rounded,
-        subtitle: 'طلبات التوصيل ومتابعة الكباتن',
-        onSelect: () => _handleItemTap('إدارة الدليفري والطيارين', const DeliveryOrdersScreen(), false, null),
-      ),
-      if (_featureEnabled(_latestFeatures, FeatureKeys.mobileWallets))
-        CommandPaletteItem(
-          id: 'nav_mobile_wallets',
-          title: 'المحافظ الإلكترونية والتحويلات',
+          id: 'nav_treasury',
+          title: 'الخزينة وحركات الدرج والمصروفات',
           category: 'شاشات النظام',
           icon: Icons.account_balance_wallet_rounded,
-          subtitle: 'تحويل كاش، سحب نقدي، تغذية من الدرج ومتابعة الحد الشهري',
+          subtitle: 'سندات الصرف والقبض والمصروفات النثرية',
           onSelect: () => _handleItemTap(
-            'المحافظ الإلكترونية والتحويلات',
-            const WalletsScreen(),
+            'إدارة المصروفات',
+            const ExpensesScreen(),
             false,
             null,
           ),
         ),
-      if (_featureEnabled(_latestFeatures, FeatureKeys.mobileRepair))
         CommandPaletteItem(
-          id: 'nav_mobile_repair',
-          title: 'مركز الصيانة وتذاكر الإصلاح',
+          id: 'nav_shifts',
+          title: 'الورديات وتصفية الدرج',
           category: 'شاشات النظام',
-          icon: Icons.build_circle_rounded,
-          subtitle: 'استلام أجهزة الصيانة، قطع الغيار، التسليم والتحصيل',
+          icon: Icons.timer_rounded,
+          subtitle: 'فتح وتقفيل الورديات والجرد الأعمى',
           onSelect: () => _handleItemTap(
-            'مركز الصيانة وتذاكر الإصلاح',
-            const RepairCenterScreen(),
+            'الورديات وتصفية الدرج',
+            const ShiftScreen(),
             false,
             null,
           ),
         ),
-      if (!_isHospitality && _canOpenBlindReceive())
         CommandPaletteItem(
-          id: 'nav_blind_receive',
-          title: 'استلام بضاعة (شحنة جديدة)',
+          id: 'nav_customers',
+          title: 'سجل العملاء والحسابات',
           category: 'شاشات النظام',
-          icon: Icons.move_to_inbox_rounded,
-          subtitle: 'فحص الباركود واستلام الشحنات وتحديث المخزون [Alt+R]',
-          onSelect: _openBlindReceiveShortcut,
+          icon: Icons.people_alt_rounded,
+          subtitle: 'بيانات العملاء والديون والولاء',
+          onSelect: () => _handleItemTap(
+            'سجل العملاء',
+            const CustomerScreen(),
+            false,
+            null,
+          ),
         ),
-      if (isAdmin) ...[
+        if (!isHospitality)
+          CommandPaletteItem(
+            id: 'nav_installments',
+            title: 'إدارة عقود الأقساط',
+            category: 'شاشات النظام',
+            icon: Icons.payments_rounded,
+            subtitle: 'متابعة الدفعات والأقساط المستحقة',
+            onSelect: () => _handleItemTap(
+              'التقسيط',
+              const InstallmentsListScreen(),
+              false,
+              null,
+            ),
+          ),
+        if (!isHospitality)
+          CommandPaletteItem(
+            id: 'nav_batches',
+            title: 'الحجز المسبق وشحنات الاستيراد',
+            category: 'شاشات النظام',
+            icon: Icons.bookmark_added_rounded,
+            subtitle: 'إدارة الطلبات المسبقة وشحنات شي إن والتجميع',
+            onSelect: () => _handleItemTap(
+              'الحجز المسبق والعربونات',
+              const PreOrdersScreen(),
+              false,
+              null,
+            ),
+          ),
+        if (!isHospitality)
+          CommandPaletteItem(
+            id: 'nav_barcode_printing',
+            title: 'طباعة الباركود والملصقات',
+            category: 'شاشات النظام',
+            icon: Icons.qr_code_2_rounded,
+            subtitle: 'تصميم وطباعة ملصقات الباركود والأسعار',
+            onSelect: () => _handleItemTap(
+              'طباعة الباركود والملصقات',
+              const BarcodeCustomizerScreen(),
+              false,
+              null,
+            ),
+          ),
         CommandPaletteItem(
-          id: 'nav_stocktake',
-          title: 'الجرد المخزني',
+          id: 'nav_delivery',
+          title: 'إدارة الدليفري والطيارين',
           category: 'شاشات النظام',
-          icon: Icons.fact_check_rounded,
-          subtitle: 'مطابقة الأرصدة الفعلية وحساب الفروقات والتسوية',
-          onSelect: () => _handleItemTap('الجرد المخزني', const StocktakeScreen(), false, null),
+          icon: Icons.delivery_dining_rounded,
+          subtitle: 'طلبات التوصيل ومتابعة الكباتن',
+          onSelect: () => _handleItemTap(
+            'إدارة الدليفري والطيارين',
+            const DeliveryOrdersScreen(),
+            false,
+            null,
+          ),
         ),
-        CommandPaletteItem(
-          id: 'nav_inventory_logs',
-          title: 'حركات المخزن',
-          category: 'شاشات النظام',
-          icon: Icons.history_rounded,
-          subtitle: 'سجل حركات دخول وخروج وتعديل المخزون',
-          onSelect: () => _handleItemTap('حركات المخزن', const InventoryLogsScreen(), false, null),
-        ),
-        CommandPaletteItem(
-          id: 'nav_settings',
-          title: 'مركز إعدادات النظام الموحد',
-          category: 'شاشات النظام',
-          icon: Icons.settings_rounded,
-          subtitle: 'تخصيص كامل للنظام والمزايا والطباعة',
-          onSelect: () => _handleItemTap('إعدادات النظام', const SystemSettingsScreen(), false, null),
-        ),
-        CommandPaletteItem(
-          id: 'nav_reports',
-          title: 'تقارير المبيعات والأرباح',
-          category: 'شاشات النظام',
-          icon: Icons.bar_chart_rounded,
-          subtitle: 'الرسوم البيانية والتحليلات المالية',
-          onSelect: () => _handleItemTap('تقارير المبيعات', const ReportsScreen(), false, null),
-        ),
-      ],
+        if (_featureEnabled(_latestFeatures, FeatureKeys.mobileWallets))
+          CommandPaletteItem(
+            id: 'nav_mobile_wallets',
+            title: 'المحافظ الإلكترونية والتحويلات',
+            category: 'شاشات النظام',
+            icon: Icons.account_balance_wallet_rounded,
+            subtitle: 'تحويل كاش، سحب نقدي، تغذية من الدرج ومتابعة الحد الشهري',
+            onSelect: () => _handleItemTap(
+              'المحافظ الإلكترونية والتحويلات',
+              const WalletsScreen(),
+              false,
+              null,
+            ),
+          ),
+        if (_featureEnabled(_latestFeatures, FeatureKeys.mobileRepair))
+          CommandPaletteItem(
+            id: 'nav_mobile_repair',
+            title: 'مركز الصيانة وتذاكر الإصلاح',
+            category: 'شاشات النظام',
+            icon: Icons.build_circle_rounded,
+            subtitle: 'استلام أجهزة الصيانة، قطع الغيار، التسليم والتحصيل',
+            onSelect: () => _handleItemTap(
+              'مركز الصيانة وتذاكر الإصلاح',
+              const RepairCenterScreen(),
+              false,
+              null,
+            ),
+          ),
+        if (!_isHospitality && _canOpenBlindReceive())
+          CommandPaletteItem(
+            id: 'nav_blind_receive',
+            title: 'استلام بضاعة (شحنة جديدة)',
+            category: 'شاشات النظام',
+            icon: Icons.move_to_inbox_rounded,
+            subtitle: 'فحص الباركود واستلام الشحنات وتحديث المخزون [Alt+R]',
+            onSelect: _openBlindReceiveShortcut,
+          ),
+        if (isAdmin) ...[
+          CommandPaletteItem(
+            id: 'nav_stocktake',
+            title: 'الجرد المخزني',
+            category: 'شاشات النظام',
+            icon: Icons.fact_check_rounded,
+            subtitle: 'مطابقة الأرصدة الفعلية وحساب الفروقات والتسوية',
+            onSelect: () => _handleItemTap(
+              'الجرد المخزني',
+              const StocktakeScreen(),
+              false,
+              null,
+            ),
+          ),
+          CommandPaletteItem(
+            id: 'nav_inventory_logs',
+            title: 'حركات المخزن',
+            category: 'شاشات النظام',
+            icon: Icons.history_rounded,
+            subtitle: 'سجل حركات دخول وخروج وتعديل المخزون',
+            onSelect: () => _handleItemTap(
+              'حركات المخزن',
+              const InventoryLogsScreen(),
+              false,
+              null,
+            ),
+          ),
+          CommandPaletteItem(
+            id: 'nav_settings',
+            title: 'مركز إعدادات النظام الموحد',
+            category: 'شاشات النظام',
+            icon: Icons.settings_rounded,
+            subtitle: 'تخصيص كامل للنظام والمزايا والطباعة',
+            onSelect: () => _handleItemTap(
+              'إعدادات النظام',
+              const SystemSettingsScreen(),
+              false,
+              null,
+            ),
+          ),
+          CommandPaletteItem(
+            id: 'nav_reports',
+            title: 'تقارير المبيعات والأرباح',
+            category: 'شاشات النظام',
+            icon: Icons.bar_chart_rounded,
+            subtitle: 'الرسوم البيانية والتحليلات المالية',
+            onSelect: () => _handleItemTap(
+              'تقارير المبيعات',
+              const ReportsScreen(),
+              false,
+              null,
+            ),
+          ),
+        ],
 
-      // Quick Actions
-      if (_canOpenAddProduct())
+        // Quick Actions
+        if (_canOpenAddProduct())
+          CommandPaletteItem(
+            id: 'act_add_product',
+            title: 'إضافة منتج جديد وسريع',
+            category: 'إجراءات سريعة',
+            icon: Icons.add_business_rounded,
+            subtitle: 'تسجيل صنف ومقاساته مباشرة في النظام [Alt+A]',
+            onSelect: _openAddProductShortcut,
+          ),
+        if (_canOpenCreatePurchase())
+          CommandPaletteItem(
+            id: 'act_create_purchase',
+            title: 'إنشاء فاتورة مشتريات جديدة',
+            category: 'إجراءات سريعة',
+            icon: Icons.add_shopping_cart_rounded,
+            subtitle: 'فتح شاشة فاتورة شراء مورد جديدة [Alt+B]',
+            onSelect: _openCreatePurchaseShortcut,
+          ),
+        if (_canOpenBlindReceive())
+          CommandPaletteItem(
+            id: 'act_blind_receive',
+            title: 'استلام بضاعة / شحنة جديدة',
+            category: 'إجراءات سريعة',
+            icon: Icons.qr_code_scanner_rounded,
+            subtitle: 'فتح شاشة استلام الشحنة والباركود [Alt+R]',
+            onSelect: _openBlindReceiveShortcut,
+          ),
         CommandPaletteItem(
-          id: 'act_add_product',
-          title: 'إضافة منتج جديد وسريع',
+          id: 'act_quick_expense',
+          title: 'تسجيل حركة درج / مصروف نثري',
           category: 'إجراءات سريعة',
-          icon: Icons.add_business_rounded,
-          subtitle: 'تسجيل صنف ومقاساته مباشرة في النظام [Alt+A]',
-          onSelect: _openAddProductShortcut,
+          icon: Icons.payments_outlined,
+          subtitle: 'إثبات مصروف أو سحب نقدي من الدرج',
+          onSelect: () => _handleItemTap(
+            'إدارة المصروفات',
+            const ExpensesScreen(),
+            false,
+            null,
+          ),
         ),
-      if (_canOpenCreatePurchase())
         CommandPaletteItem(
-          id: 'act_create_purchase',
-          title: 'إنشاء فاتورة مشتريات جديدة',
+          id: 'act_close_shift',
+          title: 'تقفيل الوردية الحالية',
           category: 'إجراءات سريعة',
-          icon: Icons.add_shopping_cart_rounded,
-          subtitle: 'فتح شاشة فاتورة شراء مورد جديدة [Alt+B]',
-          onSelect: _openCreatePurchaseShortcut,
+          icon: Icons.lock_clock_rounded,
+          subtitle: 'جرد الدرج وتقفيل الحساب وطباعة التقرير Z',
+          onSelect: () => _handleItemTap(
+            'الورديات وتصفية الدرج',
+            const ShiftScreen(),
+            false,
+            null,
+          ),
         ),
-      if (_canOpenBlindReceive())
-        CommandPaletteItem(
-          id: 'act_blind_receive',
-          title: 'استلام بضاعة / شحنة جديدة',
-          category: 'إجراءات سريعة',
-          icon: Icons.qr_code_scanner_rounded,
-          subtitle: 'فتح شاشة استلام الشحنة والباركود [Alt+R]',
-          onSelect: _openBlindReceiveShortcut,
-        ),
-      CommandPaletteItem(
-        id: 'act_quick_expense',
-        title: 'تسجيل حركة درج / مصروف نثري',
-        category: 'إجراءات سريعة',
-        icon: Icons.payments_outlined,
-        subtitle: 'إثبات مصروف أو سحب نقدي من الدرج',
-        onSelect: () => _handleItemTap('إدارة المصروفات', const ExpensesScreen(), false, null),
-      ),
-      CommandPaletteItem(
-        id: 'act_close_shift',
-        title: 'تقفيل الوردية الحالية',
-        category: 'إجراءات سريعة',
-        icon: Icons.lock_clock_rounded,
-        subtitle: 'جرد الدرج وتقفيل الحساب وطباعة التقرير Z',
-        onSelect: () => _handleItemTap('الورديات وتصفية الدرج', const ShiftScreen(), false, null),
-      ),
 
-      // Quick Settings
-      CommandPaletteItem(
-        id: 'set_shortcuts',
-        title: 'دليل وتخصيص اختصارات لوحة المفاتيح [F1]',
-        category: 'إعدادات سريعة',
-        icon: Icons.keyboard_rounded,
-        subtitle: 'تعديل وتعيين أزرار الكيبورد لكل العمليات',
-        onSelect: _openShortcutsGuide,
-      ),
-      if (isAdmin) ...[
+        // Quick Settings
         CommandPaletteItem(
-          id: 'set_printers',
-          title: 'إعدادات الطابعات والورق الحراري',
+          id: 'set_shortcuts',
+          title: 'دليل وتخصيص اختصارات لوحة المفاتيح [F1]',
           category: 'إعدادات سريعة',
-          icon: Icons.print_rounded,
-          subtitle: 'تخصيص مقاس الورق وترويسة الفاتورة',
-          onSelect: () => _handleItemTap('إعدادات النظام', const SystemSettingsScreen(initialCategory: 'printing'), false, null),
+          icon: Icons.keyboard_rounded,
+          subtitle: 'تعديل وتعيين أزرار الكيبورد لكل العمليات',
+          onSelect: _openShortcutsGuide,
         ),
-        CommandPaletteItem(
-          id: 'set_store_name',
-          title: 'تعديل اسم وبيانات المتجر',
-          category: 'إعدادات سريعة',
-          icon: Icons.storefront_rounded,
-          subtitle: 'الهاتف، العنوان، والألوان الرسمية',
-          onSelect: () => _handleItemTap('إعدادات النظام', const SystemSettingsScreen(initialCategory: 'store'), false, null),
-        ),
-      ],
-    ];
+        if (isAdmin) ...[
+          CommandPaletteItem(
+            id: 'set_printers',
+            title: 'إعدادات الطابعات والورق الحراري',
+            category: 'إعدادات سريعة',
+            icon: Icons.print_rounded,
+            subtitle: 'تخصيص مقاس الورق وترويسة الفاتورة',
+            onSelect: () => _handleItemTap(
+              'إعدادات النظام',
+              const SystemSettingsScreen(initialCategory: 'printing'),
+              false,
+              null,
+            ),
+          ),
+          CommandPaletteItem(
+            id: 'set_store_name',
+            title: 'تعديل اسم وبيانات المتجر',
+            category: 'إعدادات سريعة',
+            icon: Icons.storefront_rounded,
+            subtitle: 'الهاتف، العنوان، والألوان الرسمية',
+            onSelect: () => _handleItemTap(
+              'إعدادات النظام',
+              const SystemSettingsScreen(initialCategory: 'store'),
+              false,
+              null,
+            ),
+          ),
+        ],
+      ];
 
       await showDialog(
         context: context,
@@ -1755,9 +2013,9 @@ class _MainLayoutState extends State<MainLayout> {
   Future<void> _refreshAssistantAlertCount() async {
     if (!getIt.isRegistered<AppDatabase>()) return;
     try {
-      final count =
-          await OfflineSmartAssistantService(getIt<AppDatabase>())
-              .getCriticalAlertCount();
+      final count = await OfflineSmartAssistantService(
+        getIt<AppDatabase>(),
+      ).getCriticalAlertCount();
       if (mounted && count != _criticalAlertCount) {
         setState(() => _criticalAlertCount = count);
       }
@@ -1768,9 +2026,15 @@ class _MainLayoutState extends State<MainLayout> {
 
   void _navigateToAssistantRoute(AssistantActionRoute route) {
     final (String title, Widget screen) = switch (route) {
-      AssistantActionRoute.reports => ('تقارير المبيعات', const ReportsScreen()),
+      AssistantActionRoute.reports => (
+        'تقارير المبيعات',
+        const ReportsScreen(),
+      ),
       AssistantActionRoute.products => ('المنتجات', const ProductListScreen()),
-      AssistantActionRoute.inventory => ('المخزون والمنتجات', const InventoryScreen()),
+      AssistantActionRoute.inventory => (
+        'المخزون والمنتجات',
+        const InventoryScreen(),
+      ),
       AssistantActionRoute.purchases => ('المشتريات', const PurchasesScreen()),
       AssistantActionRoute.installments => (
         'الأقساط والذمم',
@@ -1781,7 +2045,10 @@ class _MainLayoutState extends State<MainLayout> {
         'إعدادات النظام',
         const SystemSettingsScreen(),
       ),
-      AssistantActionRoute.employees => ('الموظفين', const EmployeeListScreen()),
+      AssistantActionRoute.employees => (
+        'الموظفين',
+        const EmployeeListScreen(),
+      ),
       AssistantActionRoute.shifts => ('الورديات', const ShiftScreen()),
       AssistantActionRoute.partners => ('الشركاء', const PartnersScreen()),
       AssistantActionRoute.excelMigration => (
@@ -2071,29 +2338,32 @@ class _MainLayoutState extends State<MainLayout> {
   }
 
   _ContextualHotkeyItem _escHotkeyItem(String key) => _ContextualHotkeyItem(
-        key: key,
-        label: 'Esc إلغاء / رجوع',
-        icon: Icons.keyboard_return_rounded,
-      );
+    key: key,
+    label: 'Esc إلغاء / رجوع',
+    icon: Icons.keyboard_return_rounded,
+  );
 
   Widget _buildContextualHotkeyStrip() {
     final title = _activeTitle.toLowerCase();
     final bool isStocktake = title.contains('جرد');
     final bool isBlindReceive =
         title.contains('استلام بضاعة') || title.contains('شحنة جديدة');
-    final bool isProducts = !isStocktake &&
+    final bool isProducts =
+        !isStocktake &&
         !isBlindReceive &&
         (title.contains('منتجات') ||
             title.contains('تصنيفات') ||
             title.contains('مخزون') ||
             title.contains('بضاعة'));
-    final bool isDelivery = !isBlindReceive &&
+    final bool isDelivery =
+        !isBlindReceive &&
         (title.contains('دليفري') ||
             title.contains('توصيل') ||
             title.contains('طيار') ||
             title.contains('شحن'));
     final bool isCreatePurchase = title.contains('فاتورة مشتريات');
-    final bool isPurchases = !isCreatePurchase &&
+    final bool isPurchases =
+        !isCreatePurchase &&
         (title.contains('مشتريات') || title.contains('مورد'));
     final bool isCustomers = title.contains('عملاء');
     final bool isExpenses = title.contains('مصروفات');
@@ -2101,20 +2371,20 @@ class _MainLayoutState extends State<MainLayout> {
     final String stripKey = isStocktake
         ? 'contextual_hotkey_strip_stocktake'
         : isBlindReceive
-            ? 'contextual_hotkey_strip_blind_receive'
-            : isProducts
-                ? 'contextual_hotkey_strip_products'
-                : isDelivery
-                    ? 'contextual_hotkey_strip_delivery'
-                    : isCreatePurchase
-                        ? 'contextual_hotkey_strip_create_purchase'
-                        : isPurchases
-                            ? 'contextual_hotkey_strip_purchases'
-                            : isCustomers
-                                ? 'contextual_hotkey_strip_customers'
-                                : isExpenses
-                                    ? 'contextual_hotkey_strip_expenses'
-                                    : 'contextual_hotkey_strip_general';
+        ? 'contextual_hotkey_strip_blind_receive'
+        : isProducts
+        ? 'contextual_hotkey_strip_products'
+        : isDelivery
+        ? 'contextual_hotkey_strip_delivery'
+        : isCreatePurchase
+        ? 'contextual_hotkey_strip_create_purchase'
+        : isPurchases
+        ? 'contextual_hotkey_strip_purchases'
+        : isCustomers
+        ? 'contextual_hotkey_strip_customers'
+        : isExpenses
+        ? 'contextual_hotkey_strip_expenses'
+        : 'contextual_hotkey_strip_general';
 
     final List<_ContextualHotkeyItem> items;
     if (isStocktake) {
@@ -2449,7 +2719,10 @@ class _MainLayoutState extends State<MainLayout> {
                 onTap: _openCommandPalette,
                 borderRadius: BorderRadius.circular(6),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: AppColors.primary.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(6),
@@ -2484,13 +2757,23 @@ class _MainLayoutState extends State<MainLayout> {
                   onTap: () => HotkeyStripService.toggleTemporary(false),
                   borderRadius: BorderRadius.circular(6),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFF1E293B),
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: const Color(0xFF334155), width: 1),
+                      border: Border.all(
+                        color: const Color(0xFF334155),
+                        width: 1,
+                      ),
                     ),
-                    child: const Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: Colors.white70),
+                    child: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 16,
+                      color: Colors.white70,
+                    ),
                   ),
                 ),
               ),

@@ -371,19 +371,26 @@ class ThermalReceiptLivePreview extends StatelessWidget {
           const SizedBox(height: 2),
           _summaryRow('الباقي المسترد للعميل:', '50.00 ج.م'),
 
-          // Barcode Simulation (QR Code - Addendum 30.7)
+          // Barcode Simulation (Code128 for Invoice shortRef)
           if (config.showBarcode) ...[
             const SizedBox(height: 10),
             Center(
               child: Container(
-                width: 48,
-                height: 48,
+                width: 140,
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  border: Border.all(color: Colors.black87, width: 1.5),
+                  color: Colors.white,
+                  border: Border.all(color: Colors.black26),
                   borderRadius: BorderRadius.circular(4),
                 ),
-                child: const Center(
-                  child: Icon(Icons.qr_code_2_rounded, size: 40, color: Colors.black87),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: List.generate(24, (i) {
+                    final w = (i % 3 == 0) ? 2.5 : (i % 2 == 0 ? 1.5 : 1.0);
+                    return Container(width: w, color: Colors.black87);
+                  }),
                 ),
               ),
             ),

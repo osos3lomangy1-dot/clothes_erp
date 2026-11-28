@@ -6,6 +6,7 @@ import '../../../../core/di/injection.dart';
 import '../../../../core/services/excel_service.dart';
 import '../../../../core/utils/keyboard_focus_helper.dart';
 import '../../../../core/utils/money.dart';
+import '../../../../core/widgets/app_empty_state.dart';
 import '../../../../core/widgets/standard_date_filter_chips.dart';
 import '../../../auth/presentation/cubits/auth_cubit.dart';
 import '../../../auth/presentation/cubits/auth_state.dart';
@@ -687,20 +688,14 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                   child: state.status == ExpensesStatus.loading
                       ? const Center(child: CircularProgressIndicator())
                       : visibleExpenses.isEmpty
-                          ? Center(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.money_off_csred_rounded, size: 64, color: Colors.grey.shade400),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    _searchQuery.isNotEmpty
-                                        ? 'لا توجد مصروفات مطابقة للبحث'
-                                        : 'لا توجد مصروفات مسجلة خلال هذه الفترة',
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                                  ),
-                                ],
-                              ),
+                          ? AppEmptyState(
+                              icon: Icons.money_off_csred_rounded,
+                              title: _searchQuery.isNotEmpty
+                                  ? 'لا توجد مصروفات مطابقة للبحث'
+                                  : 'لا توجد مصروفات مسجلة خلال هذه الفترة',
+                              subtitle: _searchQuery.isNotEmpty
+                                  ? 'جرّب مسح نص البحث أو تغيير الفترة الزمنية.'
+                                  : 'سجّل مصروفات التشغيل (إيجار، كهرباء، رواتب، نثريات) لمتابعة صافي الربح بدقة.',
                             )
                           : ListView.separated(
                               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),

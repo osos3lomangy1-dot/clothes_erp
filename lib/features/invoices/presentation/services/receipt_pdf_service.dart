@@ -13,6 +13,7 @@ import '../../../../core/utils/money.dart';
 import '../../../customers/domain/entities/customer_entity.dart';
 import '../../../installments/domain/entities/customer_installment_entity.dart';
 import '../../../installments/domain/entities/installment_schedule_entry.dart';
+import '../../../installments/domain/services/installment_calculator.dart';
 import '../../../products/domain/entities/activity_type.dart';
 import '../../../settings/data/services/activity_settings_service.dart';
 import '../../data/services/receipt_settings_service.dart';
@@ -622,19 +623,22 @@ class ReceiptPdfService {
                   pw.SizedBox(height: 8),
                   pw.Center(
                     child: pw.BarcodeWidget(
-                      barcode: pw.Barcode.qrCode(),
-                      data: invoice.shortRef,
-                      width: 45,
-                      height: 45,
+                      barcode: pw.Barcode.code128(),
+                      data: invoice.shortRef.replaceAll(RegExp(r'[^\x20-\x7E]'), '').isNotEmpty
+                          ? invoice.shortRef.replaceAll(RegExp(r'[^\x20-\x7E]'), '')
+                          : 'INV',
+                      width: is58mm ? 112 : 165,
+                      height: is58mm ? 26 : 34,
                       drawText: false,
                     ),
                   ),
-                  pw.SizedBox(height: 2),
+                  pw.SizedBox(height: 3),
                   pw.Text(
                     '#${invoice.shortRef}',
-                    style: const pw.TextStyle(
-                      fontSize: 7,
-                      color: PdfColors.grey700,
+                    style: pw.TextStyle(
+                      fontSize: is58mm ? 6.5 : 7.5,
+                      color: PdfColors.grey800,
+                      fontWeight: pw.FontWeight.bold,
                     ),
                     textAlign: pw.TextAlign.center,
                   ),
@@ -2085,5 +2089,221 @@ class ReceiptPdfService {
       return file.path;
     }
     return null;
+  }
+
+  /// Generates a concise, organized A4 PDF statement for a customer's installment contract.
+  static Future<Uint8List> generateInstallmentShortStatementPdf({
+    required CustomerInstallmentEntity contract,
+    required List<InstallmentScheduleAllocation> allocations,
+    required String customerName,
+    String? customerPhone,
+    String? storeName,
+  }) async {
+    final regularFont = await _loadArabicFont();
+    final boldFont = await _loadArabicBoldFont();
+    final cfg = ReceiptSettingsService.current;
+    final effectiveStore = (storeName != null && storeName.trim().isNotEmpty)
+        ? storeName.trim()
+        : (cfg.storeName.trim().isNotEmpty ? cfg.storeName.trim() : 'متجر بيعة');
+
+    final doc = pw.Document();
+    final theme = pw.ThemeData.withFont(base: regularFont, bold: boldFont);
+    final dateFmt = DateFormat('yyyy/MM/dd');
+    final shortId = contract.id.length > 8
+        ? contract.id.substring(0, 8).toUpperCase()
+        : contract.id.toUpperCase();
+
+    final totalObligation = allocations.fold<int>(
+          0,
+          (sum, a) => sum + a.entry.amountPiasters,
+        ) +
+        contract.downPaymentPiasters;
+    final totalPaid = allocations.fold<int>(
+          0,
+          (sum, a) => sum + a.totalPaidPiasters,
+        ) +
+        contract.downPaymentPiasters;
+    final nextPending = allocations.where((a) => !a.isPaid).toList();
+    final nextInstallment = nextPending.isNotEmpty ? nextPending.first : null;
+
+    doc.addPage(
+      pw.MultiPage(
+        pageTheme: pw.PageTheme(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(24),
+          theme: theme,
+          textDirection: pw.TextDirection.rtl,
+        ),
+        build: (ctx) => [
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    effectiveStore,
+                    style: pw.TextStyle(
+                      fontSize: 18,
+                      fontWeight: pw.FontWeight.bold,
+                    ),
+                  ),
+                  pw.SizedBox(height: 4),
+                  pw.Text(
+                    'كشف حساب قسط مختصر للعميل',
+                    style: const pw.TextStyle(
+                      fontSize: 13,
+                      color: PdfColors.grey700,
+                    ),
+                  ),
+                ],
+              ),
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                children: [
+                  pw.Text(
+                    'عقد رقم: #$shortId',
+                    style: pw.TextStyle(
+                      fontSize: 12,
+                      fontWeight: pw.FontWeight.bold,
+                    ),
+                  ),
+                  pw.Text(
+                    'تاريخ الإصدار: ${dateFmt.format(DateTime.now())}',
+                    style: const pw.TextStyle(
+                      fontSize: 10,
+                      color: PdfColors.grey700,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 14),
+          pw.Container(
+            padding: const pw.EdgeInsets.all(12),
+            decoration: pw.BoxDecoration(
+              color: PdfColors.grey100,
+              borderRadius: pw.BorderRadius.circular(6),
+              border: pw.Border.all(color: PdfColors.grey300),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Text(
+                      'العميل: $customerName',
+                      style: pw.TextStyle(
+                        fontSize: 12,
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                    ),
+                    if (customerPhone != null && customerPhone.trim().isNotEmpty)
+                      pw.Text(
+                        'الهاتف: $customerPhone',
+                        style: const pw.TextStyle(fontSize: 11),
+                      ),
+                  ],
+                ),
+                pw.SizedBox(height: 8),
+                pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Text('إجمالي العقد: ${Money(totalObligation).toDisplay()} ج.م',
+                        style: const pw.TextStyle(fontSize: 11)),
+                    pw.Text('المقدم: ${Money(contract.downPaymentPiasters).toDisplay()} ج.م',
+                        style: const pw.TextStyle(fontSize: 11)),
+                    pw.Text('إجمالي المدفوع: ${Money(totalPaid).toDisplay()} ج.م',
+                        style: pw.TextStyle(
+                            fontSize: 11,
+                            fontWeight: pw.FontWeight.bold,
+                            color: PdfColors.green800)),
+                    pw.Text('المتبقي: ${Money(contract.remainingPiasters).toDisplay()} ج.م',
+                        style: pw.TextStyle(
+                            fontSize: 11,
+                            fontWeight: pw.FontWeight.bold,
+                            color: PdfColors.red800)),
+                  ],
+                ),
+                if (nextInstallment != null) ...[
+                  pw.SizedBox(height: 8),
+                  pw.Text(
+                    'القسط القادم: ${Money(nextInstallment.remainingPiasters).toDisplay()} ج.م — يستحق في ${dateFmt.format(nextInstallment.entry.dueDate)}',
+                    style: pw.TextStyle(
+                      fontSize: 11,
+                      fontWeight: pw.FontWeight.bold,
+                      color: PdfColors.blue900,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 14),
+          pw.TableHelper.fromTextArray(
+            headerStyle: pw.TextStyle(
+              fontSize: 10,
+              fontWeight: pw.FontWeight.bold,
+              color: PdfColors.white,
+            ),
+            headerDecoration: const pw.BoxDecoration(color: PdfColors.blueGrey800),
+            cellStyle: const pw.TextStyle(fontSize: 10),
+            cellAlignment: pw.Alignment.center,
+            headers: const [
+              '#',
+              'تاريخ الاستحقاق',
+              'قيمة القسط',
+              'المدفوع',
+              'المتبقي',
+              'الحالة',
+            ],
+            data: allocations.map((a) {
+              final status = a.isPaid
+                  ? 'مدفوع'
+                  : (DateTime.now().isAfter(a.entry.dueDate)
+                      ? 'متأخر'
+                      : 'قادم');
+              return [
+                '${a.entry.installmentNumber}',
+                dateFmt.format(a.entry.dueDate),
+                '${Money(a.entry.amountPiasters).toDisplay()} ج.م',
+                '${Money(a.totalPaidPiasters).toDisplay()} ج.م',
+                '${Money(a.remainingPiasters).toDisplay()} ج.م',
+                status,
+              ];
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+
+    return doc.save();
+  }
+
+  /// Prints or shares a concise PDF statement for a customer's installment contract.
+  static Future<void> printInstallmentShortStatement({
+    required CustomerInstallmentEntity contract,
+    required List<InstallmentScheduleAllocation> allocations,
+    required String customerName,
+    String? customerPhone,
+    String? storeName,
+  }) async {
+    final pdfBytes = await generateInstallmentShortStatementPdf(
+      contract: contract,
+      allocations: allocations,
+      customerName: customerName,
+      customerPhone: customerPhone,
+      storeName: storeName,
+    );
+    final shortId = contract.id.length > 8
+        ? contract.id.substring(0, 8).toUpperCase()
+        : contract.id.toUpperCase();
+    await Printing.layoutPdf(
+      name: 'كشف_حساب_قسط_$shortId',
+      onLayout: (PdfPageFormat format) async => pdfBytes,
+    );
   }
 }

@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
+import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
 import '../../../../core/widgets/standard_date_filter_chips.dart';
 import '../../../auth/presentation/cubits/auth_cubit.dart';
@@ -166,6 +167,41 @@ class _ShiftViewState extends State<_ShiftView> {
           ],
         ),
         actions: [
+          if (isAdmin && getIt.isRegistered<FeatureGate>())
+            StreamBuilder<Map<String, bool>>(
+              stream: getIt<FeatureGate>().watchFeatures(),
+              builder: (context, snapshot) {
+                final blindEnabled =
+                    snapshot.data?[FeatureKeys.blindShiftClosing] ?? false;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                  child: Row(
+                    children: [
+                      const Text(
+                        'الإغلاق الأعمى:',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Switch(
+                        key: const Key('blind_shift_toggle_switch'),
+                        value: blindEnabled,
+                        activeThumbColor: AppColors.primary,
+                        onChanged: (val) {
+                          getIt<FeatureGate>().setFeatureEnabled(
+                            FeatureKeys.blindShiftClosing,
+                            val,
+                            userId: currentUserId,
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           if (isAdmin)
             BlocBuilder<ShiftCubit, ShiftState>(
               builder: (context, state) {

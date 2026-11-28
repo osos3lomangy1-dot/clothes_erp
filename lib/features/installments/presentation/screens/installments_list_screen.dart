@@ -1,17 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
+import '../../../../core/widgets/app_empty_state.dart';
 import '../../../../core/widgets/custom_date_range_dialog.dart';
 import '../../../../core/widgets/keyboard_list_navigator.dart';
+import '../../../customers/domain/repositories/customer_repository.dart';
+import '../../../invoices/data/services/receipt_settings_service.dart';
 import '../../domain/entities/customer_installment_entity.dart';
 import '../../../reports/presentation/widgets/installments_report_section.dart';
 import '../../domain/entities/customer_installments_summary.dart';
 import '../../domain/facades/installments_facade.dart';
 import '../../domain/services/installment_calculator.dart';
+import '../../domain/services/installment_whatsapp_helper.dart';
 import '../../data/services/manager_pin_service.dart';
 import '../cubits/installments_list_cubit.dart';
 import 'installment_detail_screen.dart';
@@ -336,34 +341,23 @@ class _InstallmentsListViewState extends State<_InstallmentsListView> {
                 if (state.groupedByCustomer.isEmpty) {
                   final isFiltered =
                       state.searchQuery.isNotEmpty || state.filter != 'all';
-                  return Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.assignment_outlined,
-                            size: 64, color: Colors.grey.shade400),
-                        const SizedBox(height: 12),
-                        Text(
-                          isFiltered
-                              ? 'لا توجد عقود مطابقة للبحث'
-                              : 'لا توجد عقود تقسيط مسجلة حتى الآن',
-                          style: const TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                        if (isFiltered) ...[
-                          const SizedBox(height: 8),
-                          TextButton(
-                            onPressed: () {
-                              _searchController.clear();
-                              cubit.setSearchQuery('');
-                              cubit.setFilter('all');
-                              setState(() {});
-                            },
-                            child: const Text('إعادة تعيين الفلاتر'),
-                          ),
-                        ],
-                      ],
-                    ),
+                  return AppEmptyState(
+                    icon: Icons.assignment_outlined,
+                    title: isFiltered
+                        ? 'لا توجد عقود مطابقة للبحث'
+                        : 'لا توجد عقود تقسيط مسجلة حتى الآن',
+                    subtitle: isFiltered
+                        ? 'جرّب تغيير الفلتر أو مسح نص البحث لعرض العقود.'
+                        : 'عند إتمام عملية بيع بالتقسيط من الكاشير، ستظهر عقود العملاء هنا تلقائياً.',
+                    actionLabel: isFiltered ? 'إعادة تعيين الفلاتر' : null,
+                    onAction: isFiltered
+                        ? () {
+                            _searchController.clear();
+                            cubit.setSearchQuery('');
+                            cubit.setFilter('all');
+                            setState(() {});
+                          }
+                        : null,
                   );
                 }
 
@@ -934,21 +928,42 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
                       '${contract.durationMonths} أقساط (${InstallmentCalculator.formatIntervalLabel(contract.intervalDays)}) | متبقي: ${Money(contract.remainingPiasters).toDisplay()} ج.م | قسط: ${Money(contract.monthlyAmountPiasters).toDisplay()} ج.م$nextDueStr',
                       style: const TextStyle(fontSize: 12),
                     ),
-                    trailing: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: badge.backgroundColor,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        badge.label,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: badge.color,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (cStatus == 'active' || cStatus == 'overdue')
+                          IconButton(
+                            icon: const Icon(
+                              Icons.chat_rounded,
+                              color: Color(0xFF16A34A),
+                              size: 20,
+                            ),
+                            tooltip: 'تذكير واتساب',
+                            onPressed: () => _sendContractWhatsAppReminder(
+                              context,
+                              customerId: s.customerId,
+                              customerName: s.customerName,
+                              contract: contract,
+                              isOverdue: cStatus == 'overdue',
+                            ),
+                          ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: badge.backgroundColor,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            badge.label,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: badge.color,
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                     onTap: () => widget.onContractTap(contract),
                   );
@@ -959,6 +974,62 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
         );
       },
     );
+  }
+
+  Future<void> _sendContractWhatsAppReminder(
+    BuildContext context, {
+    required String customerId,
+    required String customerName,
+    required CustomerInstallmentEntity contract,
+    required bool isOverdue,
+  }) async {
+    String? phone;
+    if (getIt.isRegistered<CustomerRepository>()) {
+      final res = await getIt<CustomerRepository>().getCustomerById(customerId);
+      res.fold((_) {}, (c) => phone = c?.phone);
+    }
+
+    if (!context.mounted) return;
+    if (phone == null || phone!.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('لا يوجد رقم هاتف مسجل لهذا العميل'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    final storeName = ReceiptSettingsService.current.storeName.trim().isNotEmpty
+        ? ReceiptSettingsService.current.storeName.trim()
+        : 'متجر بيعة';
+
+    final uri = InstallmentWhatsAppHelper.buildWhatsAppUri(
+      phone: phone,
+      storeName: storeName,
+      customerName: customerName,
+      dueAmountPiasters: contract.monthlyAmountPiasters > 0
+          ? contract.monthlyAmountPiasters
+          : contract.remainingPiasters,
+      dueDate: contract.nextDueDate,
+      isOverdue: isOverdue,
+      overduePiasters: isOverdue ? contract.remainingPiasters : null,
+    );
+
+    if (uri == null) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('رقم هاتف العميل غير صالح لفتح واتساب'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
   }
 
   Widget _metricChip(IconData icon, String label) {

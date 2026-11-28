@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/constants/app_strings.dart';
 import '../../../../core/constants/retail_sector.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/di/injection.dart';
@@ -6266,6 +6268,37 @@ class _LicenseActivationCardState extends State<_LicenseActivationCard> {
     }
   }
 
+  Future<void> _requestActivationViaWhatsApp() async {
+    final mid = _licenseInfo?.machineId.trim() ?? '';
+    if (mid.isEmpty) return;
+
+    await Clipboard.setData(ClipboardData(text: mid));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'تم نسخ معرّف الجهاز إلى الحافظة، جاري فتح واتساب لطلب كود التفعيل...',
+          ),
+          backgroundColor: const Color(0xFF15803D),
+          duration: const Duration(seconds: 3),
+        ),
+      );
+    }
+
+    final message =
+        'السلام عليكم، أرغب في الحصول على كود تفعيل برنامج بيعة ERP (Bay3ah ERP).\n'
+        'معرّف الجهاز (Machine ID): $mid';
+    final encoded = Uri.encodeComponent(message);
+    final phone = AppStrings.supportWhatsAppNumber.replaceAll(RegExp(r'[^0-9]'), '');
+    final uri = phone.isNotEmpty
+        ? Uri.parse('https://wa.me/$phone?text=$encoded')
+        : Uri.parse('https://wa.me/?text=$encoded');
+
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     final info = _licenseInfo;
@@ -6376,6 +6409,23 @@ class _LicenseActivationCardState extends State<_LicenseActivationCard> {
                       onPressed: _copyMachineId,
                       icon: const Icon(Icons.copy_rounded, size: 16),
                       label: const Text('نسخ المعرّف', style: TextStyle(fontSize: 12)),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      key: const Key('whatsapp_activation_button'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF16A34A),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: _requestActivationViaWhatsApp,
+                      icon: const Icon(Icons.chat_rounded, size: 16),
+                      label: const Text(
+                        'طلب كود التفعيل عبر واتساب',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ],
                 ),

@@ -110,6 +110,14 @@ class PosScreen extends StatelessWidget {
   final Future<void> Function(InvoiceDetailsEntity invoice)? printReceiptOverride;
   const PosScreen({super.key, this.printReceiptOverride});
 
+  static Future<bool> Function(BuildContext)? _activeLeaveGuard;
+
+  static Future<bool> confirmLeaveIfNeeded(BuildContext context) async {
+    final guard = _activeLeaveGuard;
+    if (guard == null) return true;
+    return await guard(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     return MultiBlocProvider(
@@ -222,11 +230,90 @@ class _PosViewState extends State<_PosView> {
         },
       );
     }
+    PosScreen._activeLeaveGuard = _confirmLeavePosIfCartNotEmpty;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _searchFocusNode.requestFocus();
       }
     });
+  }
+
+  void _requestSearchFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _searchFocusNode.canRequestFocus) {
+        _searchFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _notifyBarcodeNotFound(String code) {
+    SystemSound.play(SystemSoundType.alert);
+    if (!mounted) return;
+    AppFloatingToast.show(
+      context,
+      message: 'الباركود غير مسجل: $code',
+      type: ToastType.error,
+    );
+  }
+
+  Future<bool> _confirmLeavePosIfCartNotEmpty(BuildContext dialogContext) async {
+    if (!mounted) return true;
+    final posCubit = context.read<PosCubit>();
+    if (posCubit.state.cart.isEmpty) return true;
+
+    final action = await showDialog<String>(
+      context: dialogContext,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: AppColors.warning),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'فاتورة مفتوحة غير محفوظة',
+                style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+            ),
+          ],
+        ),
+        content: const Text(
+          'توجد فاتورة مفتوحة لم تُحفظ، هل تريد المتابعة أو تعليق الفاتورة أولاً؟',
+          style: TextStyle(fontFamily: 'Cairo', fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('cancel'),
+            child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop('leave'),
+            child: const Text(
+              'المتابعة بدون حفظ',
+              style: TextStyle(fontFamily: 'Cairo', color: AppColors.error),
+            ),
+          ),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop('hold'),
+            icon: const Icon(Icons.pause_circle_outline_rounded, size: 18),
+            label: const Text(
+              'تعليق الفاتورة أولاً',
+              style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted) return false;
+    if (action == 'hold') {
+      _cartPanelKey.currentState?.addNewBillTab();
+      return true;
+    }
+    return action == 'leave';
   }
 
   void _loadLatestInvoice() {
@@ -833,9 +920,11 @@ class _PosViewState extends State<_PosView> {
       if (code.isNotEmpty && code.length >= 3) {
         if (!_searchFocusNode.hasFocus) {
           _handleBarcodeOrImeiCode(code).then((added) {
-            if (added && mounted) {
-              _searchFocusNode.requestFocus();
+            if (!mounted) return;
+            if (!added) {
+              _notifyBarcodeNotFound(code);
             }
+            _requestSearchFocus();
           });
           return true;
         }
@@ -856,6 +945,9 @@ class _PosViewState extends State<_PosView> {
 
   @override
   void dispose() {
+    if (identical(PosScreen._activeLeaveGuard, _confirmLeavePosIfCartNotEmpty)) {
+      PosScreen._activeLeaveGuard = null;
+    }
     _searchDebounceTimer?.cancel();
     _featuresSub?.cancel();
     _sectorSub?.cancel();
@@ -1087,8 +1179,33 @@ class _PosViewState extends State<_PosView> {
   }
 
   Widget _buildContent(BuildContext context) {
-    return BlocBuilder<ShiftCubit, ShiftState>(
-      builder: (context, shiftState) {
+    final hasCartItems = context.select<PosCubit, bool>(
+      (cubit) => cubit.state.cart.isNotEmpty,
+    );
+    return PopScope(
+      canPop: !hasCartItems,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final canLeave = await _confirmLeavePosIfCartNotEmpty(context);
+        if (canLeave && context.mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: BlocListener<PosCubit, PosState>(
+        listenWhen: (prev, curr) {
+          final itemAdded = curr.cart.length > prev.cart.length;
+          final cartCleared = prev.cart.isNotEmpty && curr.cart.isEmpty;
+          return itemAdded || cartCleared;
+        },
+        listener: (context, state) {
+          if (!mounted) return;
+          final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+          if (isCurrent) {
+            _requestSearchFocus();
+          }
+        },
+        child: BlocBuilder<ShiftCubit, ShiftState>(
+          builder: (context, shiftState) {
         final authState = context.watch<AuthCubit>().state;
         final isAdmin =
             authState is! AuthAuthenticated || authState.user.role == 'admin';
@@ -1178,7 +1295,9 @@ class _PosViewState extends State<_PosView> {
                             if (shiftState.shiftsEnabled && shiftState.activeShift != null) ...[
                               const SizedBox(width: 8),
                               InkWell(
-                                onTap: () {
+                                onTap: () async {
+                                  final canLeave = await _confirmLeavePosIfCartNotEmpty(context);
+                                  if (!canLeave || !context.mounted) return;
                                   Navigator.of(context).push(
                                     MaterialPageRoute(builder: (_) => const ShiftScreen()),
                                   );
@@ -1396,13 +1515,18 @@ class _PosViewState extends State<_PosView> {
                               },
                               onSubmitted: (val) async {
                                 _searchDebounceTimer?.cancel();
-                                if (val.trim().isNotEmpty) {
+                                final trimmed = val.trim();
+                                if (trimmed.isNotEmpty) {
                                   final cubit = context.read<PosCubit>();
-                                  final added = await _handleBarcodeOrImeiCode(val.trim());
-                                  if (added && mounted) {
+                                  final added = await _handleBarcodeOrImeiCode(trimmed);
+                                  if (!mounted) return;
+                                  if (added) {
                                     _searchCtrl.clear();
                                     cubit.searchProducts('');
+                                  } else {
+                                    _notifyBarcodeNotFound(trimmed);
                                   }
+                                  _requestSearchFocus();
                                 }
                               },
                             ),
@@ -1703,6 +1827,8 @@ class _PosViewState extends State<_PosView> {
           bottomNavigationBar: _buildHotkeyFooterStrip(),
         );
       },
+        ),
+      ),
     );
   }
 
@@ -5036,6 +5162,7 @@ class _CartPanelState extends State<_CartPanel> {
         title: _bills[_activeBillIndex].title,
       );
     }
+    context.findAncestorStateOfType<_PosViewState>()?._requestSearchFocus();
   }
 
   @override

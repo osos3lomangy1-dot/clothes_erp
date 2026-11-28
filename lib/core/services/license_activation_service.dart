@@ -6,8 +6,10 @@ import 'package:drift/drift.dart';
 
 import '../database/app_database.dart';
 import 'license_crypto_codec.dart';
+import 'trial_anchor_storage.dart';
 
 export 'license_crypto_codec.dart';
+export 'trial_anchor_storage.dart';
 
 enum LicenseState {
   trialActive,
@@ -53,9 +55,13 @@ class LicenseActivationService {
   static const int defaultTrialDays = 14;
 
   final AppDatabase _db;
+  final TrialAnchorStorage _anchorStorage;
   final _statusController = StreamController<LicenseInfo>.broadcast();
 
-  LicenseActivationService(this._db);
+  LicenseActivationService(
+    this._db, {
+    TrialAnchorStorage? anchorStorage,
+  }) : _anchorStorage = anchorStorage ?? TrialAnchorStorage();
 
   Stream<LicenseInfo> get onStatusChanged => _statusController.stream;
 
@@ -71,7 +77,40 @@ class LicenseActivationService {
         .getSingleOrNull();
 
     if (existingRow != null && existingRow.value.trim().isNotEmpty) {
-      return existingRow.value.trim();
+      final mid = existingRow.value.trim();
+      final anchors = await _anchorStorage.readExternalAnchors(machineId: mid);
+      final hasSavedMid = anchors.any(
+        (a) =>
+            a.savedMachineId != null &&
+            a.savedMachineId!.trim().toUpperCase() == mid.toUpperCase(),
+      );
+      if (!hasSavedMid) {
+        await _anchorStorage.writeExternalAnchors(
+          machineId: mid,
+          savedMachineId: mid,
+        );
+      }
+      return mid;
+    }
+
+    // Try recovering machineId from external signed anchors before generating a new one
+    final externalAnchors = await _anchorStorage.readExternalAnchors();
+    for (final anchor in externalAnchors) {
+      final recoveredMid =
+          (anchor.savedMachineId != null && anchor.savedMachineId!.trim().isNotEmpty)
+              ? anchor.savedMachineId!.trim().toUpperCase()
+              : anchor.machineId.trim().toUpperCase();
+      if (recoveredMid.isNotEmpty) {
+        await _db.into(_db.appMeta).insert(
+              AppMetaCompanion.insert(
+                key: 'license.machine_id',
+                value: recoveredMid,
+                updatedAt: DateTime.now(),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        return recoveredMid;
+      }
     }
 
     // Derive deterministic hardware fingerprint
@@ -112,6 +151,10 @@ class LicenseActivationService {
           ),
           mode: InsertMode.insertOrReplace,
         );
+    await _anchorStorage.writeExternalAnchors(
+      machineId: machineId,
+      savedMachineId: machineId,
+    );
 
     return machineId;
   }
@@ -121,39 +164,95 @@ class LicenseActivationService {
     final machineId = await getMachineId();
     final now = DateTime.now();
 
-    // 1. Anti-Clock Rollback Detection
+    // Read DB + external signed anchors (Windows Registry + %LOCALAPPDATA% backup)
     final lastSeenRow = await (_db.select(_db.appMeta)
           ..where((t) => t.key.equals('license.last_seen_date')))
         .getSingleOrNull();
+    final trialStartRow = await (_db.select(_db.appMeta)
+          ..where((t) => t.key.equals('license.trial_start')))
+        .getSingleOrNull();
 
-    if (lastSeenRow != null) {
-      final lastSeen = DateTime.tryParse(lastSeenRow.value);
-      if (lastSeen != null && now.isBefore(lastSeen.subtract(const Duration(minutes: 5)))) {
-        final info = LicenseInfo(
-          state: LicenseState.clockTampered,
-          machineId: machineId,
-          daysRemaining: 0,
-          licenseType: 'none',
-          tier: 'none',
-          isActivated: false,
-          statusMessage: 'تم اكتشاف تلاعب في ساعة النظام. يرجى ضبط توقيت ويندوز أو إدخال كود التفعيل.',
-        );
-        _statusController.add(info);
-        return info;
+    final dbLastSeen =
+        lastSeenRow != null ? DateTime.tryParse(lastSeenRow.value) : null;
+    final dbTrialStart =
+        trialStartRow != null ? DateTime.tryParse(trialStartRow.value) : null;
+
+    final externalAnchors = await _anchorStorage.readExternalAnchors(
+      machineId: machineId,
+    );
+
+    final allLastSeen = <DateTime>[
+      ?dbLastSeen,
+      ...externalAnchors.map((a) => a.lastSeenDate).whereType<DateTime>(),
+    ];
+    DateTime? latestLastSeen;
+    for (final dt in allLastSeen) {
+      if (latestLastSeen == null || dt.isAfter(latestLastSeen)) {
+        latestLastSeen = dt;
       }
     }
 
-    // Record last seen date
+    // 1. Anti-Clock Rollback Detection across all 3 sources
+    if (latestLastSeen != null &&
+        now.isBefore(latestLastSeen.subtract(const Duration(minutes: 5)))) {
+      final info = LicenseInfo(
+        state: LicenseState.clockTampered,
+        machineId: machineId,
+        daysRemaining: 0,
+        licenseType: 'none',
+        tier: 'none',
+        isActivated: false,
+        statusMessage:
+            'تم اكتشاف تلاعب في ساعة النظام. يرجى ضبط توقيت ويندوز أو إدخال كود التفعيل.',
+      );
+      _statusController.add(info);
+      return info;
+    }
+
+    // Resolve oldest valid trial_start across all 3 sources (or initialize to now)
+    final allTrialStarts = <DateTime>[
+      ?dbTrialStart,
+      ...externalAnchors.map((a) => a.trialStart).whereType<DateTime>(),
+    ];
+    DateTime trialStart = now;
+    if (allTrialStarts.isNotEmpty) {
+      trialStart = allTrialStarts.first;
+      for (final dt in allTrialStarts.skip(1)) {
+        if (dt.isBefore(trialStart)) {
+          trialStart = dt;
+        }
+      }
+    }
+
+    final effectiveLastSeen =
+        (latestLastSeen != null && latestLastSeen.isAfter(now))
+            ? latestLastSeen
+            : now;
+
+    // Synchronize trial_start and last_seen_date to all 3 sources
     await _db.into(_db.appMeta).insert(
           AppMetaCompanion.insert(
             key: 'license.last_seen_date',
-            value: now.toIso8601String(),
+            value: effectiveLastSeen.toIso8601String(),
             updatedAt: now,
           ),
           mode: InsertMode.insertOrReplace,
         );
+    await _db.into(_db.appMeta).insert(
+          AppMetaCompanion.insert(
+            key: 'license.trial_start',
+            value: trialStart.toIso8601String(),
+            updatedAt: now,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+    await _anchorStorage.writeExternalAnchors(
+      machineId: machineId,
+      trialStart: trialStart,
+      lastSeenDate: effectiveLastSeen,
+    );
 
-    // 2. Check for active license key
+    // 2. Check for active license key (in appMeta, or auto-recover from external anchors)
     final statusRow = await (_db.select(_db.appMeta)
           ..where((t) => t.key.equals('license.status')))
         .getSingleOrNull();
@@ -161,18 +260,41 @@ class LicenseActivationService {
           ..where((t) => t.key.equals('license.key')))
         .getSingleOrNull();
 
-    if (statusRow?.value == 'active' && keyRow != null && keyRow.value.trim().isNotEmpty) {
-      final key = keyRow.value.trim();
-      final verification = verifyKey(key, expectedMachineId: machineId);
+    String? activeKey;
+    if (statusRow?.value == 'active' &&
+        keyRow != null &&
+        keyRow.value.trim().isNotEmpty) {
+      activeKey = keyRow.value.trim();
+    } else {
+      for (final anchor in externalAnchors) {
+        final candidate = anchor.licenseKey?.trim();
+        if (candidate != null && candidate.isNotEmpty) {
+          final verified = verifyKey(candidate, expectedMachineId: machineId);
+          if (verified != null) {
+            activeKey = candidate;
+            await _persistActivatedLicenseToDb(
+              cleanKey: candidate,
+              verification: verified,
+              now: now,
+            );
+            break;
+          }
+        }
+      }
+    }
+
+    if (activeKey != null) {
+      final verification = verifyKey(activeKey, expectedMachineId: machineId);
 
       if (verification != null) {
-        final isLifetime = verification.type == 'lifetime' || verification.expiryDate == null;
+        final isLifetime =
+            verification.type == 'lifetime' || verification.expiryDate == null;
         if (isLifetime) {
           final info = LicenseInfo(
             state: LicenseState.licensedLifetime,
             machineId: machineId,
             daysRemaining: 9999,
-            licenseKey: key,
+            licenseKey: activeKey,
             licenseType: 'lifetime',
             tier: verification.tier,
             isActivated: true,
@@ -188,7 +310,7 @@ class LicenseActivationService {
               state: LicenseState.licensedExpiring,
               machineId: machineId,
               daysRemaining: remaining,
-              licenseKey: key,
+              licenseKey: activeKey,
               licenseType: verification.type,
               tier: verification.tier,
               expiryDate: exp,
@@ -203,25 +325,6 @@ class LicenseActivationService {
     }
 
     // 3. Fallback: Free Trial Lifecycle (14 days)
-    final trialStartRow = await (_db.select(_db.appMeta)
-          ..where((t) => t.key.equals('license.trial_start')))
-        .getSingleOrNull();
-
-    DateTime trialStart;
-    if (trialStartRow == null) {
-      trialStart = now;
-      await _db.into(_db.appMeta).insert(
-            AppMetaCompanion.insert(
-              key: 'license.trial_start',
-              value: trialStart.toIso8601String(),
-              updatedAt: now,
-            ),
-            mode: InsertMode.insertOrReplace,
-          );
-    } else {
-      trialStart = DateTime.tryParse(trialStartRow.value) ?? now;
-    }
-
     final trialEnd = trialStart.add(const Duration(days: defaultTrialDays));
     final remainingDays = trialEnd.difference(now).inDays;
 
@@ -275,7 +378,26 @@ class LicenseActivationService {
       throw Exception('كود التفعيل منتهي الصلاحية.');
     }
 
-    // Persist activated license
+    // Persist activated license in appMeta and external anchors
+    await _persistActivatedLicenseToDb(
+      cleanKey: cleanKey,
+      verification: verification,
+      now: now,
+    );
+    await _anchorStorage.writeExternalAnchors(
+      machineId: machineId,
+      licenseKey: cleanKey,
+      savedMachineId: machineId,
+    );
+
+    return await checkLicenseStatus();
+  }
+
+  Future<void> _persistActivatedLicenseToDb({
+    required String cleanKey,
+    required DecodedLicensePayload verification,
+    required DateTime now,
+  }) async {
     await _db.into(_db.appMeta).insert(
           AppMetaCompanion.insert(
             key: 'license.status',
@@ -322,8 +444,6 @@ class LicenseActivationService {
             mode: InsertMode.insertOrReplace,
           );
     }
-
-    return await checkLicenseStatus();
   }
 
   /// Cryptographic offline key verification.

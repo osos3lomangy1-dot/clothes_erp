@@ -62,20 +62,19 @@ void main() {
       // Verify prompt label before input
       expect(find.text('يرجى كتابة رصيد الدرج المعدود لاحتساب المطابقة الرقابية'), findsOneWidget);
 
-      // Enter matching cash: 700
+      // Enter matching/shortage/surplus cash: blind mode must NOT leak variance before closing
       await tester.enterText(textFieldFinder, '700');
       await tester.pump();
-      expect(find.textContaining('[مطابق]'), findsOneWidget);
+      expect(find.textContaining('[مطابق]'), findsNothing);
+      expect(find.text('يرجى كتابة رصيد الدرج المعدود لاحتساب المطابقة الرقابية'), findsOneWidget);
 
-      // Enter shortage cash: 650 (short by 50)
       await tester.enterText(textFieldFinder, '650');
       await tester.pump();
-      expect(find.textContaining('[عجز بالسالب]'), findsOneWidget);
+      expect(find.textContaining('[عجز بالسالب]'), findsNothing);
 
-      // Enter surplus cash: 750 (surplus of 50)
       await tester.enterText(textFieldFinder, '750');
       await tester.pump();
-      expect(find.textContaining('[فائض بالموجب]'), findsOneWidget);
+      expect(find.textContaining('[فائض بالموجب]'), findsNothing);
     });
 
     testWidgets('standard shift closing prefills expected cash and displays full breakdown', (tester) async {

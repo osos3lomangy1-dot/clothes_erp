@@ -131,7 +131,7 @@ class _CloseShiftDialogState extends State<CloseShiftDialog> {
     Color diffColor;
     String diffLabel;
     IconData diffIcon;
-    if (!hasInput) {
+    if (_isBlindClosing || !hasInput) {
       diffColor = const Color(0xFF64748B);
       diffLabel = 'يرجى كتابة رصيد الدرج المعدود لاحتساب المطابقة الرقابية';
       diffIcon = Icons.edit_note_rounded;

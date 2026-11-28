@@ -313,6 +313,7 @@ class ZReportDialog extends StatelessWidget {
                     // Thermal Slip Print Button
                     Expanded(
                       child: ElevatedButton.icon(
+                        key: const Key('z_report_thermal_print_button'),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primary,
                           foregroundColor: Colors.white,

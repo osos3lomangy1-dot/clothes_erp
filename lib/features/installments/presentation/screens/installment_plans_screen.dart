@@ -4,6 +4,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
+import '../../../../core/widgets/app_empty_state.dart';
 import '../../domain/entities/installment_plan_entity.dart';
 import '../../domain/services/installment_calculator.dart';
 import '../cubits/installment_plans_cubit.dart';
@@ -149,42 +150,13 @@ class _InstallmentPlansViewState extends State<_InstallmentPlansView> {
           }
 
           if (state.plans.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.08),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(Icons.playlist_add_rounded, size: 56, color: AppColors.primary),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'لا توجد خطط تقسيط معرفة حتى الآن',
-                    style: TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'أنشئ خطط تقسيط مرنة (مثل: 6 أشهر بدون فوائد، 12 شهر بفائدة 10%)',
-                    style: TextStyle(fontFamily: 'Cairo', fontSize: 13, color: Colors.grey.shade600),
-                  ),
-                  const SizedBox(height: 20),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                    onPressed: () => _showPlanDialog(context, cubit),
-                    icon: const Icon(Icons.add_rounded),
-                    label: Text('إضافة أول خطة', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
-                  ),
-                ],
-              ),
+            return AppEmptyState(
+              icon: Icons.playlist_add_rounded,
+              title: 'لا توجد خطط تقسيط معرفة حتى الآن',
+              subtitle:
+                  'أنشئ خطط تقسيط مرنة (مثل: 6 أشهر بدون فوائد، 12 شهر بفائدة 10%)',
+              actionLabel: 'إضافة أول خطة',
+              onAction: () => _showPlanDialog(context, cubit),
             );
           }
 

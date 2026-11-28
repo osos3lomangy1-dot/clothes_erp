@@ -2,18 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
+import '../../../invoices/data/services/receipt_settings_service.dart';
 import '../../data/services/manager_pin_service.dart';
 import '../../domain/entities/customer_installment_entity.dart';
 import '../../domain/entities/installment_payment_entity.dart';
 import '../../domain/entities/installment_schedule_entry.dart';
 import '../../domain/facades/installments_facade.dart';
 import '../../domain/services/installment_calculator.dart';
+import '../../domain/services/installment_whatsapp_helper.dart';
 import '../../../invoices/domain/entities/invoice_details_entity.dart';
 import '../../../invoices/domain/entities/invoice_item_details_entity.dart';
 import '../../../invoices/domain/repositories/invoices_repository.dart';
@@ -788,6 +791,49 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                       contract,
                     ),
           ),
+        if (canPay)
+          OutlinedButton.icon(
+            key: const Key('installment_whatsapp_reminder_btn'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF16A34A),
+              side: const BorderSide(color: Color(0xFF16A34A)),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            icon: const Icon(Icons.chat_rounded, size: 20),
+            label: const Text(
+              'تذكير واتساب',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+              ),
+            ),
+            onPressed: () => _sendWhatsAppReminder(context, state, contract),
+          ),
+        OutlinedButton.icon(
+          key: const Key('installment_short_statement_btn'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppColors.onSurface,
+            side: const BorderSide(color: AppColors.outlineVariant),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          icon: const Icon(Icons.summarize_outlined, size: 20),
+          label: const Text(
+            'طباعة / كشف حساب مختصر',
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              fontSize: 14,
+            ),
+          ),
+          onPressed: () => _printShortStatement(context, state, contract),
+        ),
         if (contract.status == 'legal_case') ...[
           // Option 1: تحصيل وتسوية قضائية (تم التخليص)
           ElevatedButton.icon(
@@ -1027,6 +1073,100 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
         ),
       );
     }
+  }
+
+  Future<void> _sendWhatsAppReminder(
+    BuildContext context,
+    InstallmentDetailState state,
+    CustomerInstallmentEntity contract,
+  ) async {
+    String? phone;
+    String customerName = state.customerName ?? 'عميلنا العزيز';
+    if (getIt.isRegistered<CustomerRepository>()) {
+      final res = await getIt<CustomerRepository>().getCustomerById(contract.customerId);
+      res.fold((_) {}, (c) {
+        phone = c?.phone;
+        if (c != null && c.name.trim().isNotEmpty) customerName = c.name;
+      });
+    }
+
+    if (!context.mounted) return;
+    if (phone == null || phone!.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('لا يوجد رقم هاتف مسجل لهذا العميل'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    final storeName = ReceiptSettingsService.current.storeName.trim().isNotEmpty
+        ? ReceiptSettingsService.current.storeName.trim()
+        : 'متجر بيعة';
+
+    final pending = state.allocations.where((a) => !a.isPaid).toList();
+    final nextAlloc = pending.isNotEmpty ? pending.first : null;
+    final now = DateTime.now();
+    final isOverdue = nextAlloc != null
+        ? DateTime(now.year, now.month, now.day).isAfter(
+            DateTime(
+              nextAlloc.entry.dueDate.year,
+              nextAlloc.entry.dueDate.month,
+              nextAlloc.entry.dueDate.day,
+            ),
+          )
+        : contract.statusAt(now) == 'overdue';
+
+    final uri = InstallmentWhatsAppHelper.buildWhatsAppUri(
+      phone: phone,
+      storeName: storeName,
+      customerName: customerName,
+      dueAmountPiasters: nextAlloc?.remainingPiasters ?? contract.monthlyAmountPiasters,
+      dueDate: nextAlloc?.entry.dueDate ?? contract.nextDueDate,
+      isOverdue: isOverdue,
+      overduePiasters: isOverdue
+          ? (nextAlloc?.remainingPiasters ?? contract.remainingPiasters)
+          : null,
+    );
+
+    if (uri == null) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('رقم هاتف العميل غير صالح لفتح واتساب'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+  }
+
+  Future<void> _printShortStatement(
+    BuildContext context,
+    InstallmentDetailState state,
+    CustomerInstallmentEntity contract,
+  ) async {
+    String? phone;
+    String customerName = state.customerName ?? 'عميل';
+    if (getIt.isRegistered<CustomerRepository>()) {
+      final res = await getIt<CustomerRepository>().getCustomerById(contract.customerId);
+      res.fold((_) {}, (c) {
+        phone = c?.phone;
+        if (c != null && c.name.trim().isNotEmpty) customerName = c.name;
+      });
+    }
+
+    await ReceiptPdfService.printInstallmentShortStatement(
+      contract: contract,
+      allocations: state.allocations,
+      customerName: customerName,
+      customerPhone: phone,
+    );
   }
 
   void _confirmCancelContract(

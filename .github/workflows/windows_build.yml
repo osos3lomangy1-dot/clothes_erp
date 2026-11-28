@@ -165,11 +165,15 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $match = Select-String -Path pubspec.yaml -Pattern "^version:\s+(.+?)(\+|$)"
-          $version = $match.Matches.Groups[1].Value.Trim()
+          $match = Select-String -Path pubspec.yaml -Pattern "^version:\s*(.+)$"
+          $rawVersion = $match.Matches.Groups[1].Value.Trim()
+          $parts = $rawVersion -split '\+'
+          $version = $parts[0].Trim()
           if (-not $version) { $version = "1.0.0" }
+          $buildNumber = if ($parts.Length -gt 1 -and ($parts[1].Trim() -match '^\d+$')) { [int]$parts[1].Trim() } else { 0 }
           "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "App version: $version"
+          "APP_BUILD_NUMBER=$buildNumber" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "App version: $version (build $buildNumber)"
 
       - name: Package Release (ZIP)
         shell: pwsh
@@ -289,6 +293,63 @@ jobs:
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        continue-on-error: true
+
+      - name: Publish version.json Fallback to Releases Repo
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          if (-not $env:RELEASES_TOKEN) {
+            Write-Warning "RELEASES_REPO_TOKEN is not set; skipping version.json publish."
+            exit 0
+          }
+          $appVersion = $env:APP_VERSION
+          $buildNumber = [int]($env:APP_BUILD_NUMBER ? $env:APP_BUILD_NUMBER : 0)
+          $releaseNotes = @"
+          ## تحديث نظام بيعة ERP v$appVersion
+          - **مركز التقارير والتحليل:** تنظيم التقارير في 3 أقسام (الملخص المالي، كشف اليوم والتفاصيل، المخزون والأصناف) مع شريط تاريخ موحد.
+          - **الفواتير والمرتجعات:** دمج الشاشتين مع زر استرجاع سريع مباشر على كل فاتورة ودعم البحث بالمبلغ.
+          - **الأقساط والعروض:** إضافة تبويب إحصائيات والتحصيل داخل الأقساط وتبويب أداء العروض داخل العروض.
+          - **ملفات الإكسيل (.xlsx):** تنسيق احترافي موحد + تصدير تقارير الفترة الشامل (9 شيتات) + شيتات جديدة للتصدير الشامل (19 شيت).
+          - **المساعد الذكي والنسخ السحابي:** توجيه تنبيهات المخزون للمخزن، زر تجاهل التنبيهات، وتفعيل النسخ الاحتياطي على Google Drive.
+          "@
+          $payloadObj = [ordered]@{
+            latest_version      = $appVersion
+            latest_build_number = $buildNumber
+            download_url        = "https://github.com/osos3lomangy1-dot/osos3lomangy1-dot.github.io/releases/download/v$appVersion/Bay3ahERP_Setup_v$appVersion.exe"
+            release_notes       = $releaseNotes
+            is_force_update     = $false
+            enabled             = $true
+          }
+          $jsonContent = $payloadObj | ConvertTo-Json -Depth 4
+          $base64Content = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($jsonContent))
+          $apiUrl = "https://api.github.com/repos/osos3lomangy1-dot/osos3lomangy1-dot.github.io/contents/version.json"
+          $headers = @{
+            Authorization = "Bearer $($env:RELEASES_TOKEN)"
+            Accept        = "application/vnd.github+json"
+            "User-Agent"  = "Bay3ahERP-CI"
+          }
+
+          $existingSha = $null
+          try {
+            $existing = Invoke-RestMethod -Uri $apiUrl -Headers $headers -Method Get
+            $existingSha = $existing.sha
+          } catch {
+            Write-Host "version.json does not exist yet or could not be fetched; creating new."
+          }
+
+          $bodyObj = @{
+            message = "chore: publish version.json for v$appVersion+$buildNumber"
+            content = $base64Content
+          }
+          if ($existingSha) {
+            $bodyObj.sha = $existingSha
+          }
+          $bodyJson = $bodyObj | ConvertTo-Json -Depth 4
+          Invoke-RestMethod -Uri $apiUrl -Headers $headers -Method Put -Body $bodyJson -ContentType "application/json; charset=utf-8" | Out-Null
+          Write-Host "✅ Published version.json for v$appVersion+$buildNumber"
         continue-on-error: true
 
       - name: Upload Latest Release to Google Drive (Replace Old)
