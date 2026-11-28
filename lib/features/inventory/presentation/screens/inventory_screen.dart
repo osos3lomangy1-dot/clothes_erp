@@ -5,9 +5,11 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/retail_sector.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
+import '../../../../core/layout/main_layout.dart';
 import '../../../../core/services/excel_service.dart';
 import '../../../../core/utils/money.dart';
 import '../../../../core/widgets/app_feedback.dart';
+import '../../../../core/widgets/keyboard_list_navigator.dart';
 import '../../../auth/presentation/cubits/auth_cubit.dart';
 import '../../../auth/presentation/cubits/auth_state.dart';
 import '../../../barcode_printing/domain/models/barcode_label_item.dart';
@@ -39,6 +41,7 @@ class InventoryScreen extends StatefulWidget {
 
 class _InventoryScreenState extends State<InventoryScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   String _searchQuery = '';
   _InventoryStatusFilter _statusFilter = _InventoryStatusFilter.all;
   _InventoryCulinaryFilter _culinaryFilter = _InventoryCulinaryFilter.all;
@@ -108,6 +111,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
   void dispose() {
     _sectorSub?.cancel();
     _activitySub?.cancel();
+    _searchFocusNode.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -260,7 +264,16 @@ class _InventoryScreenState extends State<InventoryScreen> {
       create: (context) => getIt<InventoryCubit>()..loadInventory(),
       child: Builder(
         builder: (context) {
-          return Scaffold(
+          return KeyboardListNavigator(
+            searchFocusNode: _searchFocusNode,
+            onEscape: () {
+              if (_searchController.text.isNotEmpty) {
+                _searchController.clear();
+                setState(() => _searchQuery = '');
+              }
+              FocusManager.instance.primaryFocus?.unfocus();
+            },
+            child: Scaffold(
             backgroundColor: AppColors.surface,
             appBar: AppBar(
               backgroundColor: Colors.white,
@@ -300,12 +313,18 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   icon: Icon(Icons.analytics_rounded, color: AppColors.primary),
                   tooltip: 'تقارير المخزون الذكية (النواقص والرواكد وحركة الأصناف)',
                   onPressed: () {
-                    Navigator.push(
+                    if (!MainLayout.navigateToSidebarScreen(
                       context,
-                      MaterialPageRoute(
-                        builder: (_) => const SmartInventoryReportsScreen(),
-                      ),
-                    );
+                      title: 'التقارير والتحليل',
+                      screen: const SmartInventoryReportsScreen(),
+                    )) {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const SmartInventoryReportsScreen(),
+                        ),
+                      );
+                    }
                   },
                 ),
                 if (_isHospitality)
@@ -580,6 +599,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                 builder: (context, c) {
                                   final searchField = TextField(
                                     controller: _searchController,
+                                    focusNode: _searchFocusNode,
                                     decoration: InputDecoration(
                                       hintText: _isHospitality
                                           ? 'ابحث باسم الوجبة، الخامة، الكود، أو القسم...'
@@ -876,6 +896,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 return const SizedBox.shrink();
               },
             ),
+          ),
           );
         },
       ),

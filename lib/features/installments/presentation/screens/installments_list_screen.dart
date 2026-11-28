@@ -6,10 +6,12 @@ import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
 import '../../../../core/widgets/custom_date_range_dialog.dart';
+import '../../../../core/widgets/keyboard_list_navigator.dart';
 import '../../domain/entities/customer_installment_entity.dart';
 import '../../../reports/presentation/widgets/installments_report_section.dart';
 import '../../domain/entities/customer_installments_summary.dart';
 import '../../domain/facades/installments_facade.dart';
+import '../../domain/services/installment_calculator.dart';
 import '../../data/services/manager_pin_service.dart';
 import '../cubits/installments_list_cubit.dart';
 import 'installment_detail_screen.dart';
@@ -37,6 +39,9 @@ class _InstallmentsListView extends StatefulWidget {
 
 class _InstallmentsListViewState extends State<_InstallmentsListView> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  String? _selectedContractId;
+  bool _showPlans = false;
 
   @override
   void initState() {
@@ -59,6 +64,7 @@ class _InstallmentsListViewState extends State<_InstallmentsListView> {
 
   @override
   void dispose() {
+    _searchFocusNode.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -67,7 +73,32 @@ class _InstallmentsListViewState extends State<_InstallmentsListView> {
   Widget build(BuildContext context) {
     final cubit = context.read<InstallmentsListCubit>();
 
-    return DefaultTabController(
+    if (_selectedContractId != null) {
+      return InstallmentDetailScreen(
+        contractId: _selectedContractId!,
+        onBack: () {
+          setState(() => _selectedContractId = null);
+          cubit.loadGrouped();
+        },
+      );
+    }
+    if (_showPlans) {
+      return InstallmentPlansScreen(
+        onBack: () => setState(() => _showPlans = false),
+      );
+    }
+
+    return KeyboardListNavigator(
+      searchFocusNode: _searchFocusNode,
+      onEscape: () {
+        if (_searchController.text.isNotEmpty) {
+          _searchController.clear();
+          cubit.setSearchQuery('');
+          setState(() {});
+        }
+        FocusManager.instance.primaryFocus?.unfocus();
+      },
+      child: DefaultTabController(
       length: 2,
       child: Scaffold(
         backgroundColor: AppColors.surface,
@@ -102,12 +133,7 @@ class _InstallmentsListViewState extends State<_InstallmentsListView> {
             IconButton(
               icon: Icon(Icons.list_alt_rounded, color: AppColors.primary),
               tooltip: 'خطط التقسيط',
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                      builder: (_) => const InstallmentPlansScreen()),
-                );
-              },
+              onPressed: () => setState(() => _showPlans = true),
             ),
             IconButton(
               icon: const Icon(Icons.refresh_rounded, color: AppColors.onSurface),
@@ -144,6 +170,7 @@ class _InstallmentsListViewState extends State<_InstallmentsListView> {
               children: [
                 TextField(
                   controller: _searchController,
+                  focusNode: _searchFocusNode,
                   onChanged: cubit.setSearchQuery,
                   decoration: InputDecoration(
                     hintText: 'ابحث باسم العميل أو رقم العقد...',
@@ -350,12 +377,7 @@ class _InstallmentsListViewState extends State<_InstallmentsListView> {
                     return CustomerInstallmentsCard(
                       summary: summary,
                       onContractTap: (contract) {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => InstallmentDetailScreen(
-                                contractId: contract.id),
-                          ),
-                        ).then((_) => cubit.loadGrouped());
+                        setState(() => _selectedContractId = contract.id);
                       },
                     );
                   },
@@ -372,6 +394,7 @@ class _InstallmentsListViewState extends State<_InstallmentsListView> {
           ],
         ),
       ),
+    ),
     );
   }
 
@@ -861,7 +884,7 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
                           _metricChip(
                             Icons.description_rounded,
                             s.contractsCount == 1
-                                ? 'المدة: ${s.contracts.first.durationMonths} شهور'
+                                ? 'الأقساط: ${s.contracts.first.durationMonths} (${InstallmentCalculator.formatIntervalLabel(s.contracts.first.intervalDays)})'
                                 : '${s.contractsCount} عقود',
                           ),
                           _metricChip(
@@ -870,7 +893,7 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
                           ),
                           _metricChip(
                             Icons.calendar_month_rounded,
-                            'قسط شهري: ${Money(s.totalMonthlyAmountPiasters).toDisplay()} ج.م',
+                            'قيمة القسط: ${Money(s.totalMonthlyAmountPiasters).toDisplay()} ج.م',
                           ),
                           if (earliestDue != null)
                             _metricChip(
@@ -908,7 +931,7 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
                     title: Text('عقد #$shortId',
                         style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Text(
-                      'المدة: ${contract.durationMonths} شهور | متبقي: ${Money(contract.remainingPiasters).toDisplay()} ج.م | قسط: ${Money(contract.monthlyAmountPiasters).toDisplay()} ج.م$nextDueStr',
+                      '${contract.durationMonths} أقساط (${InstallmentCalculator.formatIntervalLabel(contract.intervalDays)}) | متبقي: ${Money(contract.remainingPiasters).toDisplay()} ج.م | قسط: ${Money(contract.monthlyAmountPiasters).toDisplay()} ج.م$nextDueStr',
                       style: const TextStyle(fontSize: 12),
                     ),
                     trailing: Container(

@@ -61,7 +61,8 @@ class _FakeRestSyncService implements RestSyncService {
   @override
   bool get isSyncing => false;
   @override
-  Future<SyncResult> syncPendingData() async => const SyncResult(total: 0, synced: 0, failed: 0);
+  Future<SyncResult> syncPendingData() async =>
+      const SyncResult(total: 0, synced: 0, failed: 0);
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -99,10 +100,7 @@ class _SpyPosCubit extends Cubit<PosState> implements PosCubit {
   }
 
   @override
-  void loadCart({
-    required List<SaleItemEntity> cart,
-    dynamic customer,
-  }) {
+  void loadCart({required List<SaleItemEntity> cart, dynamic customer}) {
     emit(PosLoaded(cart: cart, customer: customer));
   }
 
@@ -111,7 +109,8 @@ class _SpyPosCubit extends Cubit<PosState> implements PosCubit {
 }
 
 class _FakeShiftCubit extends Cubit<ShiftState> implements ShiftCubit {
-  _FakeShiftCubit() : super(const ShiftState(shiftsEnabled: false, status: ShiftStatus.loaded));
+  _FakeShiftCubit()
+    : super(const ShiftState(shiftsEnabled: false, status: ShiftStatus.loaded));
   @override
   Future<void> loadShiftData() async {}
   @override
@@ -173,9 +172,9 @@ void main() {
   });
 
   group('Addendum 20.2: ShortcutSettingsService Configuration', () {
-    test('verifies default shortcuts: Alt+P for POS and F1 for guide', () {
+    test('verifies default shortcuts: F4 for POS and F1 for guide', () {
       final all = shortcutService.getAllShortcuts();
-      expect(all['openPos'], equals('Alt+P'));
+      expect(all['openPos'], equals('F4'));
       expect(all['openShortcuts'], equals('F1'));
       expect(all['quickPayCash'], equals('F5'));
       expect(all['quickPayCard'], equals('F6'));
@@ -184,28 +183,33 @@ void main() {
       expect(all['completeSale'], equals('F12'));
 
       final posAct = shortcutService.getActivator('openPos');
-      expect(posAct.trigger, equals(LogicalKeyboardKey.keyP));
-      expect(posAct.alt, isTrue);
+      expect(posAct.trigger, equals(LogicalKeyboardKey.f4));
+      expect(posAct.alt, isFalse);
 
       final guideAct = shortcutService.getActivator('openShortcuts');
       expect(guideAct.trigger, equals(LogicalKeyboardKey.f1));
       expect(guideAct.alt, isFalse);
     });
 
-    test('loadShortcuts restores custom shortcut overrides from app_meta', () async {
-      await shortcutService.setShortcut('openPos', 'F3');
-      expect(shortcutService.getShortcut('openPos'), equals('F3'));
+    test(
+      'loadShortcuts restores custom shortcut overrides from app_meta',
+      () async {
+        await shortcutService.setShortcut('openPos', 'F3');
+        expect(shortcutService.getShortcut('openPos'), equals('F3'));
 
-      // Create a fresh service instance and test loading from DB
-      final freshService = ShortcutSettingsService(db);
-      await freshService.loadShortcuts();
-      expect(freshService.getShortcut('openPos'), equals('F3'));
-      expect(freshService.getShortcut('openShortcuts'), equals('F1'));
-    });
+        // Create a fresh service instance and test loading from DB
+        final freshService = ShortcutSettingsService(db);
+        await freshService.loadShortcuts();
+        expect(freshService.getShortcut('openPos'), equals('F3'));
+        expect(freshService.getShortcut('openShortcuts'), equals('F1'));
+      },
+    );
   });
 
   group('Addendum 20.2: MainLayout Global Hardware Key Handling', () {
-    testWidgets('Pressing Alt+P in MainLayout switches directly to PosScreen', (tester) async {
+    testWidgets('Pressing F4 in MainLayout switches directly to PosScreen', (
+      tester,
+    ) async {
       final originalOnError = FlutterError.onError;
       FlutterError.onError = (FlutterErrorDetails details) {
         if (details.toString().contains('overflowed')) return;
@@ -241,10 +245,8 @@ void main() {
       expect(find.text('شاشة لوحة التحكم الحالية'), findsOneWidget);
       expect(find.byType(PosScreen), findsNothing);
 
-      // Simulate global hardware Alt+P press
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      // Simulate global hardware F4 press
+      await tester.sendKeyEvent(LogicalKeyboardKey.f4);
       await tester.pumpAndSettle();
 
       // MainLayout transitions to PosScreen
@@ -254,7 +256,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     });
 
-    testWidgets('Pressing Ctrl+M opens OfflineSmartAssistantDialog only once', (tester) async {
+    testWidgets('Pressing Ctrl+M opens OfflineSmartAssistantDialog only once', (
+      tester,
+    ) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -311,9 +315,7 @@ void main() {
               value: _FakeAuthCubit(adminUser),
               child: const MainLayout(
                 currentRoute: '/dashboard',
-                child: Scaffold(
-                  body: Center(child: Text('محتوى لوحة التحكم')),
-                ),
+                child: Scaffold(body: Center(child: Text('محتوى لوحة التحكم'))),
               ),
             ),
           ),
@@ -349,9 +351,7 @@ void main() {
               value: _FakeAuthCubit(adminUser),
               child: const MainLayout(
                 currentRoute: '/dashboard',
-                child: Scaffold(
-                  body: Center(child: Text('محتوى لوحة التحكم')),
-                ),
+                child: Scaffold(body: Center(child: Text('محتوى لوحة التحكم'))),
               ),
             ),
           ),
@@ -370,69 +370,73 @@ void main() {
     });
   });
 
-  group('Addendum 20.2: PosScreen Hardware Key Interception during Focused Input', () {
-    testWidgets('F5, F6, F10, and F12 work even when search input is focused',
-        (tester) async {
-      final originalOnError = FlutterError.onError;
-      FlutterError.onError = (FlutterErrorDetails details) {
-        if (details.toString().contains('overflowed')) return;
-        originalOnError?.call(details);
-      };
-      addTearDown(() => FlutterError.onError = originalOnError);
+  group(
+    'Addendum 20.2: PosScreen Hardware Key Interception during Focused Input',
+    () {
+      testWidgets('F5, F6, F10, and F12 work even when search input is focused', (
+        tester,
+      ) async {
+        final originalOnError = FlutterError.onError;
+        FlutterError.onError = (FlutterErrorDetails details) {
+          if (details.toString().contains('overflowed')) return;
+          originalOnError?.call(details);
+        };
+        addTearDown(() => FlutterError.onError = originalOnError);
 
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Directionality(
-            textDirection: TextDirection.rtl,
-            child: BlocProvider<AuthCubit>.value(
-              value: _FakeAuthCubit(adminUser),
-              child: const PosScreen(),
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Directionality(
+              textDirection: TextDirection.rtl,
+              child: BlocProvider<AuthCubit>.value(
+                value: _FakeAuthCubit(adminUser),
+                child: const PosScreen(),
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      // Ensure search field has focus
-      final searchFieldFinder = find.byKey(const Key('pos_search_field'));
-      expect(searchFieldFinder, findsOneWidget);
-      await tester.tap(searchFieldFinder);
-      await tester.pump();
+        // Ensure search field has focus
+        final searchFieldFinder = find.byKey(const Key('pos_search_field'));
+        expect(searchFieldFinder, findsOneWidget);
+        await tester.tap(searchFieldFinder);
+        await tester.pump();
 
-      final searchWidget = tester.widget<TextField>(searchFieldFinder);
-      expect(searchWidget.focusNode?.hasFocus, isTrue);
+        final searchWidget = tester.widget<TextField>(searchFieldFinder);
+        expect(searchWidget.focusNode?.hasFocus, isTrue);
 
-      // 1. Press F12 while search input is focused -> triggers checkout
-      await tester.sendKeyEvent(LogicalKeyboardKey.f12);
-      await tester.pumpAndSettle();
-      expect(spyPosCubit.checkoutCalled, isTrue);
+        // 1. Press F12 while search input is focused -> triggers checkout
+        await tester.sendKeyEvent(LogicalKeyboardKey.f12);
+        await tester.pumpAndSettle();
+        expect(spyPosCubit.checkoutCalled, isTrue);
 
-      // 2. Press F10 -> Adds exactly one held bill tab (debounced against double trigger)
-      expect(find.text('فاتورة 1'), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
-      await tester.pumpAndSettle();
-      expect(find.text('فاتورة 2'), findsOneWidget);
-      expect(find.text('فاتورة 3'), findsNothing);
+        // 2. Press F10 -> Adds exactly one held bill tab (debounced against double trigger)
+        expect(find.text('فاتورة 1'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+        await tester.pumpAndSettle();
+        expect(find.text('فاتورة 2'), findsOneWidget);
+        expect(find.text('فاتورة 3'), findsNothing);
 
-      // 3. Press F6 -> Selects Card payment
-      await tester.sendKeyEvent(LogicalKeyboardKey.f6);
-      await tester.pumpAndSettle();
+        // 3. Press F6 -> Selects Card payment
+        await tester.sendKeyEvent(LogicalKeyboardKey.f6);
+        await tester.pumpAndSettle();
 
-      // 4. Press F5 -> Selects Cash payment
-      await tester.sendKeyEvent(LogicalKeyboardKey.f5);
-      await tester.pumpAndSettle();
+        // 4. Press F5 -> Selects Cash payment
+        await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+        await tester.pumpAndSettle();
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 100));
-    });
-  });
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 100));
+      });
+    },
+  );
 }

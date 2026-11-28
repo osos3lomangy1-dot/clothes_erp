@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:excel/excel.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
+
+import '../../../../core/services/safe_excel_reader.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../../core/services/excel_style_helper.dart';
@@ -97,20 +99,20 @@ class PreOrderExcelService {
     }
     if (bytes == null) return null;
 
-    final excel = Excel.decodeBytes(bytes);
-    if (excel.tables.isEmpty) return null;
+    final workbook = SafeExcelReader.read(bytes);
+    if (workbook.sheets.isEmpty) return null;
 
     // العثور على الشيت المناسب
-    Sheet? sheet;
-    for (final key in excel.tables.keys) {
+    List<List<String>>? rows;
+    for (final key in workbook.sheets.keys) {
       if (key.contains('أصناف') || key.contains('حجز') || key.toLowerCase().contains('order')) {
-        sheet = excel.tables[key];
+        rows = workbook.sheets[key];
         break;
       }
     }
-    sheet ??= excel.tables.values.first;
+    rows ??= workbook.sheets.values.first;
 
-    if (sheet.rows.isEmpty) return [];
+    if (rows.isEmpty) return [];
 
     // التعرف التلقائي على الأعمدة
     int headerRowIndex = 0;
@@ -123,10 +125,10 @@ class PreOrderExcelService {
     int colUrl = -1;
     int colNotes = -1;
 
-    for (int r = 0; r < sheet.rows.length && r < 5; r++) {
-      final row = sheet.rows[r];
+    for (int r = 0; r < rows.length && r < 5; r++) {
+      final row = rows[r];
       for (int c = 0; c < row.length; c++) {
-        final val = _cellToString(row[c]).toLowerCase().trim();
+        final val = row[c].toLowerCase().trim();
         if (val.contains('صنف') || val.contains('اسم') || val.contains('name') || val.contains('منتج')) {
           if (colName == -1) colName = c;
         } else if (val.contains('مقاس') || val.contains('لون') || val.contains('وصف') || val.contains('size') || val.contains('color')) {
@@ -163,22 +165,22 @@ class PreOrderExcelService {
 
     final parsedItems = <PreOrderItemEntity>[];
 
-    for (int r = headerRowIndex + 1; r < sheet.rows.length; r++) {
-      final row = sheet.rows[r];
+    for (int r = headerRowIndex + 1; r < rows.length; r++) {
+      final row = rows[r];
       if (row.isEmpty) continue;
 
-      final name = colName < row.length ? _cellToString(row[colName]) : '';
+      final name = colName < row.length ? row[colName] : '';
       if (name.trim().isEmpty) continue; // تخطي الصفوف الفارغة
 
-      final desc = colDesc < row.length ? _cellToString(row[colDesc]) : '';
-      final qtyRaw = colQty < row.length ? _cellToInt(row[colQty]) : 1;
+      final desc = colDesc < row.length ? row[colDesc] : '';
+      final qtyRaw = colQty < row.length ? _strToInt(row[colQty]) : 1;
       final quantity = qtyRaw > 0 ? qtyRaw : 1;
 
-      final costNum = colCost < row.length ? _cellToDouble(row[colCost]) : 0.0;
-      final commNum = colCommission < row.length ? _cellToDouble(row[colCommission]) : 0.0;
-      final saleNum = colSale < row.length ? _cellToDouble(row[colSale]) : 0.0;
-      final url = colUrl < row.length ? _cellToString(row[colUrl]) : '';
-      final notes = colNotes < row.length ? _cellToString(row[colNotes]) : '';
+      final costNum = colCost < row.length ? _strToDouble(row[colCost]) : 0.0;
+      final commNum = colCommission < row.length ? _strToDouble(row[colCommission]) : 0.0;
+      final saleNum = colSale < row.length ? _strToDouble(row[colSale]) : 0.0;
+      final url = colUrl < row.length ? row[colUrl] : '';
+      final notes = colNotes < row.length ? row[colNotes] : '';
 
       int costPiasters = (costNum * 100).round();
       int commPiasters = (commNum * 100).round();
@@ -426,22 +428,13 @@ class PreOrderExcelService {
     }
   }
 
-  static String _cellToString(Data? cell) {
-    if (cell == null || cell.value == null) return '';
-    final val = cell.value;
-    if (val is TextCellValue) return val.value.text ?? '';
-    return val.toString().trim();
-  }
-
-  static double _cellToDouble(Data? cell) {
-    if (cell == null || cell.value == null) return 0.0;
-    final str = _cellToString(cell).replaceAll(RegExp(r'[^\d.]'), '');
+  static double _strToDouble(String raw) {
+    final str = raw.replaceAll(RegExp(r'[^\d.]'), '');
     return double.tryParse(str) ?? 0.0;
   }
 
-  static int _cellToInt(Data? cell) {
-    if (cell == null || cell.value == null) return 0;
-    final str = _cellToString(cell).replaceAll(RegExp(r'[^\d]'), '');
+  static int _strToInt(String raw) {
+    final str = raw.replaceAll(RegExp(r'[^\d]'), '');
     return int.tryParse(str) ?? 0;
   }
 }

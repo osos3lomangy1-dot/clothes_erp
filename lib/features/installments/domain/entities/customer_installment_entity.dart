@@ -2,6 +2,115 @@ import 'package:equatable/equatable.dart';
 
 import '../services/installment_calculator.dart';
 
+class PreservedInstallmentEntry extends Equatable {
+  final int installmentNumber;
+  final DateTime dueDate;
+  final int amountPiasters;
+  final int paidPiasters;
+  final DateTime? paidAt;
+
+  const PreservedInstallmentEntry({
+    required this.installmentNumber,
+    required this.dueDate,
+    required this.amountPiasters,
+    required this.paidPiasters,
+    this.paidAt,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'installmentNumber': installmentNumber,
+        'dueDate': dueDate.toIso8601String(),
+        'amountPiasters': amountPiasters,
+        'paidPiasters': paidPiasters,
+        'paidAt': paidAt?.toIso8601String(),
+      };
+
+  factory PreservedInstallmentEntry.fromMap(Map<String, dynamic> map) {
+    return PreservedInstallmentEntry(
+      installmentNumber: (map['installmentNumber'] as num?)?.toInt() ?? 1,
+      dueDate: DateTime.tryParse(map['dueDate'] as String? ?? '') ?? DateTime.now(),
+      amountPiasters: (map['amountPiasters'] as num?)?.toInt() ?? 0,
+      paidPiasters: (map['paidPiasters'] as num?)?.toInt() ?? 0,
+      paidAt: map['paidAt'] != null ? DateTime.tryParse(map['paidAt'] as String) : null,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+        installmentNumber,
+        dueDate,
+        amountPiasters,
+        paidPiasters,
+        paidAt,
+      ];
+}
+
+class ContractRescheduleInfo extends Equatable {
+  final DateTime rescheduledAt;
+  final int previousRemainingPiasters;
+  final int extensionFeePiasters;
+  final int rescheduledRemainingPiasters;
+  final int newInstallmentsCount;
+  final int newIntervalDays;
+  final DateTime newFirstDueDate;
+  final List<PreservedInstallmentEntry> preservedPaidEntries;
+
+  const ContractRescheduleInfo({
+    required this.rescheduledAt,
+    required this.previousRemainingPiasters,
+    required this.extensionFeePiasters,
+    required this.rescheduledRemainingPiasters,
+    required this.newInstallmentsCount,
+    required this.newIntervalDays,
+    required this.newFirstDueDate,
+    this.preservedPaidEntries = const [],
+  });
+
+  Map<String, dynamic> toMap() => {
+        'rescheduledAt': rescheduledAt.toIso8601String(),
+        'previousRemainingPiasters': previousRemainingPiasters,
+        'extensionFeePiasters': extensionFeePiasters,
+        'rescheduledRemainingPiasters': rescheduledRemainingPiasters,
+        'newInstallmentsCount': newInstallmentsCount,
+        'newIntervalDays': newIntervalDays,
+        'newFirstDueDate': newFirstDueDate.toIso8601String(),
+        'preservedPaidEntries': preservedPaidEntries.map((e) => e.toMap()).toList(),
+      };
+
+  factory ContractRescheduleInfo.fromMap(Map<String, dynamic> map) {
+    final rawEntries = (map['preservedPaidEntries'] as List?) ?? const [];
+    return ContractRescheduleInfo(
+      rescheduledAt:
+          DateTime.tryParse(map['rescheduledAt'] as String? ?? '') ?? DateTime.now(),
+      previousRemainingPiasters:
+          (map['previousRemainingPiasters'] as num?)?.toInt() ?? 0,
+      extensionFeePiasters: (map['extensionFeePiasters'] as num?)?.toInt() ?? 0,
+      rescheduledRemainingPiasters:
+          (map['rescheduledRemainingPiasters'] as num?)?.toInt() ?? 0,
+      newInstallmentsCount: (map['newInstallmentsCount'] as num?)?.toInt() ?? 1,
+      newIntervalDays: (map['newIntervalDays'] as num?)?.toInt() ?? 0,
+      newFirstDueDate:
+          DateTime.tryParse(map['newFirstDueDate'] as String? ?? '') ?? DateTime.now(),
+      preservedPaidEntries: rawEntries
+          .whereType<Map>()
+          .map((e) => PreservedInstallmentEntry.fromMap(Map<String, dynamic>.from(e)))
+          .toList(),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+        rescheduledAt,
+        previousRemainingPiasters,
+        extensionFeePiasters,
+        rescheduledRemainingPiasters,
+        newInstallmentsCount,
+        newIntervalDays,
+        newFirstDueDate,
+        preservedPaidEntries,
+      ];
+}
+
 class CustomerInstallmentEntity extends Equatable {
   final String id;
   final String branchId;
@@ -25,6 +134,9 @@ class CustomerInstallmentEntity extends Equatable {
   final bool promissoryNoteDelivered;
   final DateTime? promissoryNoteDeliveredAt;
   final bool hasPromissoryNote;
+  final int intervalDays; // 0 = monthly (calendar months), > 0 = custom days
+  final ContractRescheduleInfo? rescheduleInfo;
+  final String? contractNotes;
 
   const CustomerInstallmentEntity({
     required this.id,
@@ -49,6 +161,9 @@ class CustomerInstallmentEntity extends Equatable {
     this.promissoryNoteDelivered = false,
     this.promissoryNoteDeliveredAt,
     this.hasPromissoryNote = true,
+    this.intervalDays = 0,
+    this.rescheduleInfo,
+    this.contractNotes,
   });
 
   String statusAt(DateTime now) {
@@ -64,11 +179,30 @@ class CustomerInstallmentEntity extends Equatable {
   DateTime? get nextDueDate {
     if (remainingPiasters <= 0) return null;
     if (status == 'completed' || status == 'cancelled') return null;
+    if (rescheduleInfo != null) {
+      final resched = rescheduleInfo!;
+      final totalNew = resched.rescheduledRemainingPiasters;
+      final paidAfter = (totalNew - remainingPiasters).clamp(0, totalNew);
+      final paidNewCount = (monthlyAmountPiasters > 0)
+          ? (paidAfter ~/ monthlyAmountPiasters)
+          : 0;
+      final nextIndex = paidNewCount.clamp(0, resched.newInstallmentsCount - 1);
+      if (nextIndex == 0) return resched.newFirstDueDate;
+      return InstallmentCalculator.addInstallmentInterval(
+        resched.newFirstDueDate,
+        nextIndex,
+        intervalDays: resched.newIntervalDays,
+      );
+    }
     if (monthlyAmountPiasters <= 0) return endDate;
     final paidPiasters = totalPiasters - remainingPiasters;
     final paidCount = (paidPiasters > 0) ? (paidPiasters ~/ monthlyAmountPiasters) : 0;
     final nextMonthIndex = (paidCount + 1).clamp(1, durationMonths);
-    return InstallmentCalculator.addMonths(startDate, nextMonthIndex);
+    return InstallmentCalculator.addInstallmentInterval(
+      startDate,
+      nextMonthIndex,
+      intervalDays: intervalDays,
+    );
   }
 
   CustomerInstallmentEntity copyWith({
@@ -94,6 +228,9 @@ class CustomerInstallmentEntity extends Equatable {
     bool? promissoryNoteDelivered,
     DateTime? promissoryNoteDeliveredAt,
     bool? hasPromissoryNote,
+    int? intervalDays,
+    ContractRescheduleInfo? rescheduleInfo,
+    String? contractNotes,
   }) {
     return CustomerInstallmentEntity(
       id: id ?? this.id,
@@ -118,6 +255,9 @@ class CustomerInstallmentEntity extends Equatable {
       promissoryNoteDelivered: promissoryNoteDelivered ?? this.promissoryNoteDelivered,
       promissoryNoteDeliveredAt: promissoryNoteDeliveredAt ?? this.promissoryNoteDeliveredAt,
       hasPromissoryNote: hasPromissoryNote ?? this.hasPromissoryNote,
+      intervalDays: intervalDays ?? this.intervalDays,
+      rescheduleInfo: rescheduleInfo ?? this.rescheduleInfo,
+      contractNotes: contractNotes ?? this.contractNotes,
     );
   }
 
@@ -145,5 +285,8 @@ class CustomerInstallmentEntity extends Equatable {
         promissoryNoteDelivered,
         promissoryNoteDeliveredAt,
         hasPromissoryNote,
+        intervalDays,
+        rescheduleInfo,
+        contractNotes,
       ];
 }

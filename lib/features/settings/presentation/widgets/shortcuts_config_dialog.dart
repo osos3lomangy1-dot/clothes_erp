@@ -176,11 +176,73 @@ class _ShortcutsConfigDialogState extends State<ShortcutsConfigDialog> {
     if (conflictingAction != null) {
       final conflictDef = ShortcutSettingsService.definitions.firstWhere(
         (d) => d.action == conflictingAction,
-        orElse: () => ShortcutDefinition(action: conflictingAction, label: conflictingAction, category: '', defaultCombo: ''),
+        orElse: () => ShortcutDefinition(
+          action: conflictingAction,
+          label: conflictingAction,
+          category: '',
+          defaultCombo: '',
+        ),
       );
+      final targetAction = _editingAction!;
+      final oldTargetCombo = _shortcuts[targetAction] ?? '';
       setState(() {
-        _conflictWarning = 'تنبيه: هذا الاختصار ($combo) مستخدم بالفعل لـ "${conflictDef.label}"';
+        _editingAction = null;
+        _conflictWarning =
+            'تنبيه: هذا الاختصار ($combo) مستخدم بالفعل لـ "${conflictDef.label}"';
       });
+      final shouldReassign = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Row(
+            children: [
+              const Icon(Icons.warning_amber_rounded, color: AppColors.warning),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'تعارض في الاختصار',
+                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () => Navigator.pop(ctx, false),
+              ),
+            ],
+          ),
+          content: Text(
+            'الاختصار ($combo) مستخدم حالياً لوظيفة:\n"${conflictDef.label}"\n\nهل تريد إلغاء التغيير أم نقل الاختصار إلى الوظيفة الجديدة؟',
+            style: const TextStyle(fontFamily: 'Cairo', fontSize: 13, height: 1.5),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text(
+                'نقل الاختصار إليها',
+                style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (shouldReassign != true || !mounted) return;
+      await _service.setShortcut(conflictingAction, oldTargetCombo);
+      await _service.setShortcut(targetAction, combo);
+      if (!mounted) return;
+      setState(() {
+        _shortcuts[conflictingAction] = oldTargetCombo;
+        _shortcuts[targetAction] = combo;
+        _conflictWarning = null;
+      });
+      return;
     }
 
     await _service.setShortcut(_editingAction!, combo);

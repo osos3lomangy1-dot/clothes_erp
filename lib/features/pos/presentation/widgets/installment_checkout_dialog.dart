@@ -4,7 +4,9 @@ import 'package:intl/intl.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/errors/failures.dart';
+import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
+import '../../../auth/data/datasources/auth_local_data_source.dart';
 import '../../../customers/domain/entities/customer_entity.dart';
 import '../../../installments/data/services/manager_pin_service.dart';
 import '../../../installments/domain/entities/customer_installments_summary.dart';
@@ -18,6 +20,7 @@ class InstallmentCheckoutConfig {
   final int interestBp;
   final InstallmentInterestModel interestModel;
   final int durationMonths;
+  final int intervalDays;
   final String pin;
   final bool isCustom;
 
@@ -27,6 +30,7 @@ class InstallmentCheckoutConfig {
     required this.interestBp,
     required this.interestModel,
     required this.durationMonths,
+    this.intervalDays = 0,
     required this.pin,
     this.isCustom = false,
   });
@@ -56,12 +60,158 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
   InstallmentPlanEntity? _selectedPlan;
   InstallmentInterestModel _selectedModel =
       InstallmentInterestModel.percentTotal;
+  int _selectedIntervalPreset = 0;
   late final TextEditingController _downPaymentCtrl;
   late final TextEditingController _customMonthsCtrl;
   late final TextEditingController _customInterestPctCtrl;
+  late final TextEditingController _customIntervalDaysCtrl;
   final _pinCtrl = TextEditingController();
   String? _error;
   bool _isValidating = false;
+  bool _pinChecked = false;
+  bool _isPinSet = true;
+  bool _isCurrentUserAdmin = false;
+
+  void _syncIntervalFromPlan(InstallmentPlanEntity? plan) {
+    final days = plan?.intervalDays ?? 0;
+    if (days <= 0) {
+      _selectedIntervalPreset = 0;
+    } else if (days == 7 || days == 15) {
+      _selectedIntervalPreset = days;
+    } else {
+      _selectedIntervalPreset = -1;
+      _customIntervalDaysCtrl.text = '$days';
+    }
+  }
+
+  Future<void> _checkPinStatus() async {
+    if (!widget.pinRequired) {
+      _pinChecked = true;
+      _isPinSet = true;
+      return;
+    }
+    bool pinSet = true;
+    bool isAdmin = false;
+    try {
+      if (getIt.isRegistered<ManagerPinService>()) {
+        pinSet = await getIt<ManagerPinService>().isPinSet();
+      }
+      if (getIt.isRegistered<FeatureGate>()) {
+        isAdmin = await getIt<FeatureGate>().isCurrentUserAdmin();
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _pinChecked = true;
+      _isPinSet = pinSet;
+      _isCurrentUserAdmin = isAdmin;
+    });
+  }
+
+  Future<void> _openSetManagerPinDialog() async {
+    final pin1Ctrl = TextEditingController();
+    final pin2Ctrl = TextEditingController();
+    String? dlgErr;
+    final savedPin = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(Icons.lock_reset_rounded, color: AppColors.primary),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'تعيين كلمة سر المدير (PIN)',
+                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () => Navigator.pop(ctx),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: pin1Ctrl,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: 'الرقم السري الجديد (4 أرقام على الأقل)',
+                  labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 12.5),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: pin2Ctrl,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: 'تأكيد الرقم السري',
+                  labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 12.5),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+              if (dlgErr != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  dlgErr!,
+                  style: const TextStyle(fontFamily: 'Cairo', color: AppColors.error, fontSize: 12),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () async {
+                final p1 = pin1Ctrl.text.trim();
+                final p2 = pin2Ctrl.text.trim();
+                if (p1.length < 4) {
+                  setDlgState(() => dlgErr = 'يجب أن يتكون الرقم السري من 4 أرقام على الأقل');
+                  return;
+                }
+                if (p1 != p2) {
+                  setDlgState(() => dlgErr = 'الرقمان غير متطابقين');
+                  return;
+                }
+                final userId = getIt.isRegistered<AuthLocalDataSource>()
+                    ? ((await getIt<AuthLocalDataSource>().getCachedUser())?.id ?? 'admin')
+                    : 'admin';
+                final res = await getIt<ManagerPinService>().setPin(pin: p1, userId: userId);
+                if (!ctx.mounted) return;
+                res.fold(
+                  (f) => setDlgState(() => dlgErr = f.message),
+                  (_) => Navigator.pop(ctx, p1),
+                );
+              },
+              child: const Text('حفظ', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+    pin1Ctrl.dispose();
+    pin2Ctrl.dispose();
+    if (savedPin != null && mounted) {
+      setState(() {
+        _isPinSet = true;
+        _pinCtrl.text = savedPin;
+        _error = null;
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -81,10 +231,14 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
     _downPaymentCtrl = TextEditingController(text: initialDown);
     _customMonthsCtrl = TextEditingController(text: '6');
     _customInterestPctCtrl = TextEditingController(text: '10');
+    _customIntervalDaysCtrl = TextEditingController(text: '7');
+    _syncIntervalFromPlan(_selectedPlan);
+    _checkPinStatus();
 
     _downPaymentCtrl.addListener(() => setState(() {}));
     _customMonthsCtrl.addListener(() => setState(() {}));
     _customInterestPctCtrl.addListener(() => setState(() {}));
+    _customIntervalDaysCtrl.addListener(() => setState(() {}));
   }
 
   @override
@@ -92,6 +246,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
     _downPaymentCtrl.dispose();
     _customMonthsCtrl.dispose();
     _customInterestPctCtrl.dispose();
+    _customIntervalDaysCtrl.dispose();
     _pinCtrl.dispose();
     super.dispose();
   }
@@ -110,6 +265,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
   void _onPlanChanged(InstallmentPlanEntity newPlan) {
     setState(() {
       _selectedPlan = newPlan;
+      _syncIntervalFromPlan(newPlan);
       if (newPlan.downPaymentPiasters > 0) {
         _downPaymentCtrl.text =
             (newPlan.downPaymentPiasters / 100).toStringAsFixed(0);
@@ -136,8 +292,8 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
 
     if (_isCustomMode) {
       final months = int.tryParse(_customMonthsCtrl.text.trim());
-      if (months == null || months < 1 || months > 60) {
-        setState(() => _error = 'مدة التقسيط يجب أن تكون بين شهر و 60 شهراً');
+      if (months == null || months < 1 || months > 120) {
+        setState(() => _error = 'عدد الأقساط يجب أن يكون بين 1 و 120 قسطاً');
         return;
       }
       final interest = double.tryParse(_customInterestPctCtrl.text.trim());
@@ -154,6 +310,18 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
       }
       durationMonths = _selectedPlan!.durationMonths;
       interestBp = _selectedPlan!.interestBp;
+    }
+
+    int intervalDays = 0;
+    if (_selectedIntervalPreset == -1) {
+      final parsedDays = int.tryParse(_customIntervalDaysCtrl.text.trim());
+      if (parsedDays == null || parsedDays < 1 || parsedDays > 365) {
+        setState(() => _error = 'الفاصل الزمني بين الأقساط يجب أن يكون بين يوم و 365 يوماً');
+        return;
+      }
+      intervalDays = parsedDays;
+    } else {
+      intervalDays = _selectedIntervalPreset;
     }
 
     if (widget.pinRequired && _pinCtrl.text.trim().isEmpty) {
@@ -194,6 +362,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
         interestBp: interestBp,
         interestModel: _selectedModel,
         durationMonths: durationMonths,
+        intervalDays: intervalDays,
         pin: _pinCtrl.text.trim(),
         isCustom: _isCustomMode,
       ),
@@ -217,6 +386,10 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
 
     final int effectiveInterestBp = (effectiveInterestPct * 100).round().clamp(0, 20000);
 
+    final int effectiveIntervalDays = _selectedIntervalPreset == -1
+        ? (int.tryParse(_customIntervalDaysCtrl.text.trim()) ?? 7).clamp(1, 365)
+        : _selectedIntervalPreset;
+
     final scheduleResult = InstallmentCalculator.calculateSchedule(
       principalPiasters: widget.totalPiasters,
       durationMonths: effectiveDuration,
@@ -224,11 +397,16 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
       interestValue: effectiveInterestBp,
       downPaymentPiasters: downPiasters,
       startDate: DateTime.now(),
+      intervalDays: effectiveIntervalDays,
     );
 
     int totalInterestPiasters = 0;
     int monthlyAmountPiasters = 0;
-    DateTime firstDueDate = InstallmentCalculator.addMonths(DateTime.now(), 1);
+    DateTime firstDueDate = InstallmentCalculator.addInstallmentInterval(
+      DateTime.now(),
+      1,
+      intervalDays: effectiveIntervalDays,
+    );
     scheduleResult.fold((_) {}, (entries) {
       if (entries.isNotEmpty) {
         totalInterestPiasters = entries.fold<int>(0, (s, e) => s + e.interestComponentPiasters);
@@ -478,9 +656,13 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                         controller: _customMonthsCtrl,
                         keyboardType: TextInputType.number,
                         decoration: InputDecoration(
-                          labelText: 'مدة التقسيط (شهور) *',
+                          labelText: effectiveIntervalDays == 0
+                              ? 'مدة التقسيط (شهور) *'
+                              : 'عدد الأقساط *',
                           labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
-                          helperText: 'من 1 إلى 60 شهراً',
+                          helperText: effectiveIntervalDays == 0
+                              ? 'من 1 إلى 120 شهراً'
+                              : 'من 1 إلى 120 قسط',
                           helperStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 10),
                           prefixIcon: const Icon(Icons.calendar_month_outlined, size: 20),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -508,6 +690,58 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                 ),
                 const SizedBox(height: 12),
               ],
+
+              // Payment Interval Selector
+              Text(
+                'دورية السداد',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final option in const [
+                    (0, 'شهري'),
+                    (7, 'أسبوعي (7 أيام)'),
+                    (10, 'كل 10 أيام'),
+                    (15, 'كل 15 يوم'),
+                    (-1, 'مخصص'),
+                  ])
+                    ChoiceChip(
+                      label: Text(
+                        option.$2,
+                        style: const TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                      ),
+                      selected: _selectedIntervalPreset == option.$1,
+                      onSelected: (_) =>
+                          setState(() => _selectedIntervalPreset = option.$1),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
+              ),
+              if (_selectedIntervalPreset == -1) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _customIntervalDaysCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'عدد الأيام بين كل قسط *',
+                    labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+                    helperText: 'مثال: 7 للأسبوعي، 10، 14، 20 يوماً (من 1 إلى 365)',
+                    helperStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 10),
+                    prefixIcon: const Icon(Icons.event_repeat_rounded, size: 20),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
 
               // Interest model selector
               DropdownButtonFormField<InstallmentInterestModel>(
@@ -639,10 +873,15 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Expanded(
-                          child: Text('القسط الشهري التقديري:', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade600)),
+                          child: Text(
+                            effectiveIntervalDays == 0
+                                ? 'القسط الشهري التقديري:'
+                                : 'قيمة القسط (${InstallmentCalculator.formatIntervalLabel(effectiveIntervalDays)}):',
+                            style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade600),
+                          ),
                         ),
                         Text(
-                          '${Money(monthlyAmountPiasters).toDisplay()} ج.م / شهر',
+                          '${Money(monthlyAmountPiasters).toDisplay()} ج.م / ${effectiveIntervalDays == 0 ? 'شهر' : InstallmentCalculator.formatIntervalLabel(effectiveIntervalDays)}',
                           style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.primary),
                         ),
                       ],
@@ -677,7 +916,56 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                 ),
               ),
 
-              if (widget.pinRequired) ...[
+              if (widget.pinRequired && _pinChecked && !_isPinSet) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningContainer,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.warning.withValues(alpha: 0.45)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.lock_person_rounded, color: AppColors.warning, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _isCurrentUserAdmin
+                                  ? 'لم يتم تعيين كلمة سر المدير (PIN) بعد. عيّنها الآن لإتمام عملية التقسيط.'
+                                  : 'لم يتم تعيين كلمة سر المدير بعد — يرجى مراجعة المدير لتعيين كلمة السر.',
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.onSurface,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_isCurrentUserAdmin) ...[
+                        const SizedBox(height: 10),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: _openSetManagerPinDialog,
+                          icon: const Icon(Icons.key_rounded, size: 16),
+                          label: const Text(
+                            'تعيين كلمة سر المدير الآن',
+                            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ] else if (widget.pinRequired) ...[
                 const SizedBox(height: 14),
                 TextField(
                   controller: _pinCtrl,
@@ -729,7 +1017,9 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           ),
-          onPressed: _isValidating ? null : _submit,
+          onPressed: (_isValidating || (widget.pinRequired && _pinChecked && !_isPinSet))
+              ? null
+              : _submit,
           child: _isValidating
               ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
               : const Text('تأكيد التقسيط', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),

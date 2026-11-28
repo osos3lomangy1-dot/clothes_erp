@@ -46,11 +46,41 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
   // Plans
   // ---------------------------------------------------------------------------
 
+  static const _planIntervalsStorageKey = 'installments.plan_intervals';
+
+  Future<Map<String, int>> _loadPlanIntervals() async {
+    final row = await (_db.select(_db.appMeta)
+          ..where((t) => t.key.equals(_planIntervalsStorageKey)))
+        .getSingleOrNull();
+    if (row == null || row.value.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(row.value) as Map<String, dynamic>;
+      return decoded.map(
+        (k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0),
+      );
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _savePlanInterval(String planId, int intervalDays) async {
+    final map = await _loadPlanIntervals();
+    map[planId] = intervalDays < 0 ? 0 : intervalDays;
+    await _db.into(_db.appMeta).insertOnConflictUpdate(
+          AppMetaCompanion.insert(
+            key: _planIntervalsStorageKey,
+            value: jsonEncode(map),
+            updatedAt: DateTime.now(),
+          ),
+        );
+  }
+
   @override
   Future<Either<Failure, InstallmentPlanEntity>> createPlan({
     required String name,
     String? description,
     required int durationMonths,
+    int intervalDays = 0,
     required int downPaymentPiasters,
     required int interestBp,
   }) async {
@@ -85,6 +115,7 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       name: name.trim(),
       description: description,
       durationMonths: durationMonths,
+      intervalDays: intervalDays < 0 ? 0 : intervalDays,
       downPaymentPiasters: downPaymentPiasters,
       interestBp: interestBp,
       isActive: true,
@@ -108,6 +139,9 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
             updatedAt: now,
           ),
         );
+        if (intervalDays > 0) {
+          await _savePlanInterval(planId, intervalDays);
+        }
       },
       branchId: branchId,
       entity: 'installment_plans',
@@ -135,7 +169,8 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       ..where((t) => t.deletedAt.isNull())
       ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
       .get();
-    return Right(rows.map(_mapPlan).toList());
+    final intervals = await _loadPlanIntervals();
+    return Right(rows.map((r) => _mapPlan(r, intervals)).toList());
   }
 
   @override
@@ -186,6 +221,7 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
             updatedAt: Value(now),
           ),
         );
+        await _savePlanInterval(plan.id, plan.intervalDays);
       },
       branchId: branchId,
       entity: 'installment_plans',
@@ -266,6 +302,7 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
     required DateTime startDate,
     required String pin,
     List<PaymentSplit>? downPaymentSplits,
+    int intervalDays = 0,
   }) async {
     if (!await _featureGate.isEnabled(FeatureKeys.installments)) {
       return Left(FeatureDisabledFailure(FeatureKeys.installments));
@@ -336,6 +373,7 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       interestValue: interestBp,
       downPaymentPiasters: downPaymentPiasters,
       startDate: startDate,
+      intervalDays: intervalDays,
     );
     if (scheduleResult.isLeft()) {
       return Left(scheduleResult.fold((f) => f, (_) => const ServerFailure('خطأ في حساب جدول الأقساط')));
@@ -346,7 +384,11 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
     final totalInterest = entries.fold<int>(0, (s, e) => s + e.interestComponentPiasters);
     final monthlyAmount = entries.isNotEmpty ? entries.first.amountPiasters : (financedPrincipal ~/ durationMonths);
     final initialRemaining = financedPrincipal + totalInterest;
-    final endDate = InstallmentCalculator.addMonths(startDate, durationMonths);
+    final endDate = InstallmentCalculator.addInstallmentInterval(
+      startDate,
+      durationMonths,
+      intervalDays: intervalDays,
+    );
 
     final contractId = const Uuid().v4();
     final branchId = await _branchProvider.getBranchId();
@@ -373,6 +415,7 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       createdBy: userId,
       createdAt: now,
       updatedAt: now,
+      intervalDays: intervalDays,
     );
 
     // Atomic transaction: contract + optional down payment
@@ -484,6 +527,22 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
           'durationMonths': durationMonths,
         }),
       );
+      if (intervalDays > 0) {
+        final notes = await _loadPromissoryNotes();
+        notes[contractId] = {
+          'delivered': false,
+          'deliveredAt': null,
+          'hasNote': true,
+          'intervalDays': intervalDays,
+        };
+        await _db.into(_db.appMeta).insertOnConflictUpdate(
+          AppMetaCompanion.insert(
+            key: _promissoryNotesStorageKey,
+            value: jsonEncode(notes),
+            updatedAt: now,
+          ),
+        );
+      }
     } catch (e) {
       return Left(ServerFailure(e.toString()));
     }
@@ -513,10 +572,17 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
     bool hasNote = true,
   }) async {
     final notes = await _loadPromissoryNotes();
+    final existing = notes[contractId];
+    final existingInterval = existing?['intervalDays'];
+    final existingReschedule = existing?['reschedule'];
+    final existingContractNotes = existing?['contractNotes'];
     notes[contractId] = {
       'delivered': delivered,
       'deliveredAt': deliveredAt?.toIso8601String(),
       'hasNote': hasNote,
+      'intervalDays': ?existingInterval,
+      'reschedule': ?existingReschedule,
+      'contractNotes': ?existingContractNotes,
     };
     final now = DateTime.now();
     await _db.into(_db.appMeta).insertOnConflictUpdate(
@@ -836,6 +902,221 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
     }
     await _savePromissoryNote(contractId, delivered, deliveredAt, hasNote: hasNote);
     return const Right(unit);
+  }
+
+  @override
+  Future<Either<Failure, CustomerInstallmentEntity>> rescheduleContract({
+    required String contractId,
+    required int newInstallmentsCount,
+    required int newIntervalDays,
+    required DateTime newFirstDueDate,
+    int extensionFeePiasters = 0,
+    String? notes,
+    required String pin,
+  }) async {
+    if (!await _featureGate.isEnabled(FeatureKeys.installments)) {
+      return Left(FeatureDisabledFailure(FeatureKeys.installments));
+    }
+
+    final pinRes = await _pinService.verifyPin(
+      pin: pin,
+      operation: 'reschedule_contract',
+    );
+    if (!pinRes.ok) {
+      return Left(AuthFailure(pinRes.error ?? 'فشل التحقق من الرقم السري'));
+    }
+
+    if (newInstallmentsCount < 1) {
+      return const Left(ServerFailure('عدد الأقساط الجديدة يجب أن يكون 1 على الأقل'));
+    }
+    if (extensionFeePiasters < 0) {
+      return const Left(ServerFailure('رسوم التمديد لا يمكن أن تكون سالبة'));
+    }
+    if (newIntervalDays < 0) {
+      return const Left(ServerFailure('دورية السداد غير صالحة'));
+    }
+
+    final contractRes = await getContract(contractId);
+    if (contractRes.isLeft()) {
+      return Left(contractRes.fold((f) => f, (_) => const ServerFailure('العقد غير موجود')));
+    }
+    final contract = contractRes.getOrElse(() => throw Exception());
+
+    if (contract.status == 'completed' ||
+        contract.status == 'cancelled' ||
+        contract.status == 'written_off' ||
+        contract.status == 'cancelled_bad_debt' ||
+        contract.remainingPiasters <= 0) {
+      return const Left(
+        ServerFailure('لا يمكن إعادة جدولة عقد مكتمل أو ملغى أو بدون رصيد متبقي'),
+      );
+    }
+
+    final paymentsRes = await listPayments(contractId);
+    final payments = paymentsRes.getOrElse(() => []);
+    final currentBuilt = InstallmentCalculator.buildScheduleWithReschedule(
+      contract: contract,
+      payments: payments,
+    );
+
+    final preservedPaidEntries = <PreservedInstallmentEntry>[];
+    for (final alloc in currentBuilt.allocations) {
+      if (alloc.totalPaidPiasters > 0) {
+        preservedPaidEntries.add(
+          PreservedInstallmentEntry(
+            installmentNumber: preservedPaidEntries.length + 1,
+            dueDate: alloc.entry.dueDate,
+            amountPiasters: alloc.totalPaidPiasters,
+            paidPiasters: alloc.totalPaidPiasters,
+            paidAt: alloc.paidAt,
+          ),
+        );
+      }
+    }
+
+    final totalDuration = preservedPaidEntries.length + newInstallmentsCount;
+    if (totalDuration > 120) {
+      return Left(
+        ServerFailure(
+          'إجمالي أقساط العقد ($totalDuration) يتجاوز الحد الأقصى المسموح به (120 قسطاً)',
+        ),
+      );
+    }
+
+    final newScheduleRes = InstallmentCalculator.calculateRescheduledSchedule(
+      remainingPiasters: contract.remainingPiasters,
+      extensionFeePiasters: extensionFeePiasters,
+      installmentsCount: newInstallmentsCount,
+      firstDueDate: newFirstDueDate,
+      intervalDays: newIntervalDays,
+      startInstallmentNumber: preservedPaidEntries.length + 1,
+    );
+    if (newScheduleRes.isLeft()) {
+      return Left(newScheduleRes.fold((f) => f, (_) => const ServerFailure('خطأ في الحساب')));
+    }
+    final newSchedule = newScheduleRes.getOrElse(() => []);
+    final newRemaining = contract.remainingPiasters + extensionFeePiasters;
+    final newMonthlyAmount = newSchedule.first.amountPiasters;
+    final newEndDate = newSchedule.last.dueDate;
+
+    final now = DateTime.now();
+    final newStatus =
+        (contract.status == 'overdue' && !now.isAfter(newEndDate))
+            ? 'active'
+            : (contract.status == 'legal_case' ? 'legal_case' : 'active');
+    final dbStatus = newStatus == 'legal_case' ? 'active' : newStatus;
+
+    final branchId = await _branchProvider.getBranchId();
+    final user = await _auth.getCachedUser();
+    final userId = user?.id ?? 'admin';
+
+    final rescheduleInfo = ContractRescheduleInfo(
+      rescheduledAt: now,
+      previousRemainingPiasters: contract.remainingPiasters,
+      extensionFeePiasters: extensionFeePiasters,
+      rescheduledRemainingPiasters: newRemaining,
+      newInstallmentsCount: newInstallmentsCount,
+      newIntervalDays: newIntervalDays,
+      newFirstDueDate: DateTime(
+        newFirstDueDate.year,
+        newFirstDueDate.month,
+        newFirstDueDate.day,
+      ),
+      preservedPaidEntries: preservedPaidEntries,
+    );
+
+    final dateStr =
+        '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')}';
+    final remStr = (contract.remainingPiasters / 100.0).toStringAsFixed(2);
+    final feePart = extensionFeePiasters > 0
+        ? ' + رسوم تمديد ${(extensionFeePiasters / 100.0).toStringAsFixed(2)} ج.م'
+        : '';
+    final customNotePart =
+        notes != null && notes.trim().isNotEmpty ? ' — ${notes.trim()}' : '';
+    final newNoteLine =
+        'تمديد / إعادة جدولة ($dateStr): المتبقي $remStr ج.م على $newInstallmentsCount قسط (${InstallmentCalculator.formatIntervalLabel(newIntervalDays)})$feePart$customNotePart';
+
+    final updatedContractNotes =
+        contract.contractNotes != null && contract.contractNotes!.trim().isNotEmpty
+            ? '${contract.contractNotes!.trim()}\n$newNoteLine'
+            : newNoteLine;
+
+    try {
+      await _txWriter.write(
+        writeFn: () async {
+          await (_db.update(_db.customerInstallments)
+                ..where((t) => t.id.equals(contractId)))
+              .write(
+            CustomerInstallmentsCompanion(
+              remainingPiasters: Value(newRemaining),
+              durationMonths: Value(totalDuration),
+              monthlyAmountPiasters: Value(newMonthlyAmount),
+              endDate: Value(newEndDate),
+              status: Value(dbStatus),
+              updatedAt: Value(now),
+            ),
+          );
+
+          final metaMap = await _loadPromissoryNotes();
+          final existing = Map<String, dynamic>.from(metaMap[contractId] ?? {});
+          existing['delivered'] ??= contract.promissoryNoteDelivered;
+          existing['hasNote'] ??= contract.hasPromissoryNote;
+          existing['intervalDays'] = newIntervalDays;
+          existing['reschedule'] = rescheduleInfo.toMap();
+          existing['contractNotes'] = updatedContractNotes;
+          metaMap[contractId] = existing;
+
+          await _db.into(_db.appMeta).insertOnConflictUpdate(
+            AppMetaCompanion.insert(
+              key: _promissoryNotesStorageKey,
+              value: jsonEncode(metaMap),
+              updatedAt: now,
+            ),
+          );
+        },
+        branchId: branchId,
+        entity: 'customer_installments',
+        entityId: contractId,
+        operation: 'reschedule',
+        userId: userId,
+        oldValue: jsonEncode({
+          'remainingPiasters': contract.remainingPiasters,
+          'durationMonths': contract.durationMonths,
+          'endDate': contract.endDate.toIso8601String(),
+        }),
+        newValue: jsonEncode({
+          'remainingPiasters': newRemaining,
+          'durationMonths': totalDuration,
+          'endDate': newEndDate.toIso8601String(),
+        }),
+        auditAction: 'installment_contract_rescheduled',
+        payload: jsonEncode({
+          'contractId': contractId,
+          'previousRemainingPiasters': contract.remainingPiasters,
+          'extensionFeePiasters': extensionFeePiasters,
+          'newRemainingPiasters': newRemaining,
+          'newInstallmentsCount': newInstallmentsCount,
+          'newIntervalDays': newIntervalDays,
+          'newFirstDueDate': newFirstDueDate.toIso8601String(),
+        }),
+      );
+    } catch (e) {
+      return Left(ServerFailure('فشل إعادة جدولة العقد: $e'));
+    }
+
+    return Right(
+      contract.copyWith(
+        remainingPiasters: newRemaining,
+        durationMonths: totalDuration,
+        monthlyAmountPiasters: newMonthlyAmount,
+        endDate: newEndDate,
+        status: dbStatus,
+        updatedAt: now,
+        intervalDays: newIntervalDays,
+        rescheduleInfo: rescheduleInfo,
+        contractNotes: updatedContractNotes,
+      ),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1386,6 +1667,7 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
     required int interestValue,
     required int downPaymentPiasters,
     required DateTime startDate,
+    int intervalDays = 0,
   }) {
     return InstallmentCalculator.calculateSchedule(
       principalPiasters: principalPiasters,
@@ -1394,6 +1676,7 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       interestValue: interestValue,
       downPaymentPiasters: downPaymentPiasters,
       startDate: startDate,
+      intervalDays: intervalDays,
     );
   }
 
@@ -1401,12 +1684,17 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
   // Helpers
   // ---------------------------------------------------------------------------
 
-  InstallmentPlanEntity _mapPlan(InstallmentPlan row) => InstallmentPlanEntity(
+  InstallmentPlanEntity _mapPlan(
+    InstallmentPlan row, [
+    Map<String, int>? intervalsMap,
+  ]) =>
+      InstallmentPlanEntity(
         id: row.id,
         branchId: row.branchId,
         name: row.name,
         description: row.description,
         durationMonths: row.durationMonths,
+        intervalDays: intervalsMap?[row.id] ?? 0,
         downPaymentPiasters: row.downPaymentPiasters,
         interestBp: row.interestBp,
         isActive: row.isActive,
@@ -1425,6 +1713,13 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
     final DateTime? noteDeliveredAt = noteInfo?['deliveredAt'] != null
         ? DateTime.tryParse(noteInfo!['deliveredAt'] as String)
         : null;
+
+    final int intervalDays = (noteInfo?['intervalDays'] as num?)?.toInt() ?? 0;
+    final rawReschedule = noteInfo?['reschedule'];
+    final ContractRescheduleInfo? rescheduleInfo = rawReschedule is Map
+        ? ContractRescheduleInfo.fromMap(Map<String, dynamic>.from(rawReschedule))
+        : null;
+    final String? contractNotes = noteInfo?['contractNotes'] as String?;
 
     return CustomerInstallmentEntity(
       id: row.id,
@@ -1449,6 +1744,9 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       promissoryNoteDelivered: noteDelivered,
       promissoryNoteDeliveredAt: noteDeliveredAt,
       hasPromissoryNote: hasNote,
+      intervalDays: intervalDays,
+      rescheduleInfo: rescheduleInfo,
+      contractNotes: contractNotes,
     );
   }
 

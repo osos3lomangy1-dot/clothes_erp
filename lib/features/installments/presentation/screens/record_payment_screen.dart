@@ -254,7 +254,7 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
                             Text(
                               state.nextInstallmentNumber != null
                                   ? 'المستحق للقسط #${state.nextInstallmentNumber}'
-                                  : 'قيمة القسط الشهري',
+                                  : 'قيمة القسط',
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: Colors.grey,

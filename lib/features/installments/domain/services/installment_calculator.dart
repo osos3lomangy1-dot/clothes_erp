@@ -1,6 +1,7 @@
 import 'package:dartz/dartz.dart';
 
 import '../../../../core/errors/failures.dart';
+import '../entities/customer_installment_entity.dart';
 import '../entities/installment_payment_entity.dart';
 import '../entities/installment_schedule_entry.dart';
 
@@ -108,6 +109,29 @@ class InstallmentCalculator {
     return DateTime(targetYear, targetMonth, targetDay);
   }
 
+  /// Computes the due date for installment [index] (1-based).
+  /// When [intervalDays] <= 0, uses calendar months ([addMonths]).
+  /// When [intervalDays] > 0 (e.g., 7 = weekly, 10 = every 10 days),
+  /// adds [index * intervalDays] days.
+  static DateTime addInstallmentInterval(
+    DateTime date,
+    int index, {
+    int intervalDays = 0,
+  }) {
+    if (intervalDays > 0) {
+      final base = DateTime(date.year, date.month, date.day);
+      return base.add(Duration(days: index * intervalDays));
+    }
+    return addMonths(date, index);
+  }
+
+  static String formatIntervalLabel(int intervalDays) {
+    if (intervalDays <= 0) return 'شهري';
+    if (intervalDays == 7) return 'أسبوعي (كل 7 أيام)';
+    if (intervalDays == 15) return 'نصف شهري (كل 15 يوم)';
+    return 'كل $intervalDays يوم';
+  }
+
   static Either<Failure, List<InstallmentScheduleEntry>> calculateSchedule({
     required int principalPiasters,
     required int durationMonths,
@@ -115,6 +139,7 @@ class InstallmentCalculator {
     required int interestValue,
     required int downPaymentPiasters,
     required DateTime startDate,
+    int intervalDays = 0,
   }) {
     if (durationMonths < 1) {
       return const Left(ServerFailure('durationMonths must be >= 1'));
@@ -132,6 +157,7 @@ class InstallmentCalculator {
       durationMonths: durationMonths,
       interestModel: interestModel,
       interestValue: interestValue,
+      intervalDays: intervalDays,
     );
     if (totalInterest < 0) {
       return const Left(ServerFailure('invalid interest'));
@@ -152,7 +178,11 @@ class InstallmentCalculator {
       allocatedPrincipal += principalPart;
       entries.add(InstallmentScheduleEntry(
         installmentNumber: i,
-        dueDate: addMonths(startDate, i),
+        dueDate: addInstallmentInterval(
+          startDate,
+          i,
+          intervalDays: intervalDays,
+        ),
         amountPiasters: amount,
         principalComponentPiasters: principalPart,
         interestComponentPiasters: interestPart,
@@ -323,6 +353,7 @@ class InstallmentCalculator {
     required int durationMonths,
     required InstallmentInterestModel interestModel,
     required int interestValue,
+    int intervalDays = 0,
   }) {
     switch (interestModel) {
       case InstallmentInterestModel.fixed:
@@ -331,8 +362,183 @@ class InstallmentCalculator {
         // interestValue = basis points of financed remaining amount (e.g. 1000 = 10%)
         return (financedPrincipal * interestValue) ~/ 10000;
       case InstallmentInterestModel.percentMonthly:
+        // When intervalDays > 0, convert total schedule span to equivalent months:
+        // (installmentsCount * intervalDays) / 30.0
+        if (intervalDays > 0) {
+          final effectiveMonths = (durationMonths * intervalDays) / 30.0;
+          return ((financedPrincipal * interestValue * effectiveMonths) / 10000.0).round();
+        }
         // interestValue = basis points per month applied to financed principal over duration
         return (financedPrincipal * interestValue * durationMonths) ~/ 10000;
     }
+  }
+
+  /// Generates schedule entries for the rescheduled portion of a contract.
+  static Either<Failure, List<InstallmentScheduleEntry>>
+  calculateRescheduledSchedule({
+    required int remainingPiasters,
+    int extensionFeePiasters = 0,
+    required int installmentsCount,
+    required DateTime firstDueDate,
+    int intervalDays = 0,
+    int startInstallmentNumber = 1,
+  }) {
+    if (installmentsCount < 1) {
+      return const Left(ServerFailure('عدد الأقساط الجديدة يجب أن يكون 1 على الأقل'));
+    }
+    if (remainingPiasters < 0 || extensionFeePiasters < 0) {
+      return const Left(ServerFailure('قيم إعادة الجدولة غير صالحة'));
+    }
+
+    final basePrincipal = remainingPiasters ~/ installmentsCount;
+    final baseFee = extensionFeePiasters ~/ installmentsCount;
+    var allocatedPrincipal = 0;
+    var allocatedFee = 0;
+
+    final firstDueNormalized =
+        DateTime(firstDueDate.year, firstDueDate.month, firstDueDate.day);
+    final entries = <InstallmentScheduleEntry>[];
+
+    for (var idx = 0; idx < installmentsCount; idx++) {
+      final isLast = idx == installmentsCount - 1;
+      final principalPart = isLast
+          ? (remainingPiasters - allocatedPrincipal)
+          : basePrincipal;
+      final feePart = isLast
+          ? (extensionFeePiasters - allocatedFee)
+          : baseFee;
+      allocatedPrincipal += principalPart;
+      allocatedFee += feePart;
+
+      final dueDate = idx == 0
+          ? firstDueNormalized
+          : addInstallmentInterval(
+              firstDueNormalized,
+              idx,
+              intervalDays: intervalDays,
+            );
+
+      entries.add(
+        InstallmentScheduleEntry(
+          installmentNumber: startInstallmentNumber + idx,
+          dueDate: dueDate,
+          amountPiasters: principalPart + feePart,
+          principalComponentPiasters: principalPart,
+          interestComponentPiasters: feePart,
+        ),
+      );
+    }
+
+    return Right(entries);
+  }
+
+  /// Builds the full schedule and payment allocations for a contract,
+  /// preserving pre-reschedule paid installments intact if rescheduled.
+  static ({
+    List<InstallmentScheduleEntry> schedule,
+    List<InstallmentScheduleAllocation> allocations,
+    int totalContractInterestPiasters,
+    int paidTowardsScheduleCashPiasters,
+  }) buildScheduleWithReschedule({
+    required CustomerInstallmentEntity contract,
+    required List<InstallmentPaymentEntity> payments,
+  }) {
+    final nonDownPaymentsTotal = payments
+        .where((p) => p.receiptNumber != 'DOWN_PAYMENT')
+        .fold<int>(0, (sum, p) => sum + p.amountPiasters);
+    final paidTowardsScheduleCash = payments
+        .where(
+          (p) =>
+              p.receiptNumber != 'DOWN_PAYMENT' &&
+              p.receiptNumber != 'INTEREST_WAIVER' &&
+              p.paymentMethod != 'waiver',
+        )
+        .fold<int>(0, (sum, p) => sum + p.amountPiasters);
+    final totalScheduledObligation =
+        contract.remainingPiasters + nonDownPaymentsTotal;
+    final exactTotalInterest =
+        (totalScheduledObligation - contract.principalPiasters).clamp(
+          0,
+          totalScheduledObligation,
+        );
+
+    final resched = contract.rescheduleInfo;
+    if (resched == null) {
+      final scheduleRes = calculateSchedule(
+        principalPiasters: contract.totalPiasters,
+        durationMonths: contract.durationMonths,
+        interestModel: InstallmentInterestModel.fixed,
+        interestValue: exactTotalInterest,
+        downPaymentPiasters: contract.downPaymentPiasters,
+        startDate: contract.startDate,
+        intervalDays: contract.intervalDays,
+      );
+      final schedule = scheduleRes.getOrElse(() => []);
+      final allocations = allocatePaymentsToSchedule(
+        schedule: schedule,
+        payments: payments,
+      );
+      return (
+        schedule: schedule,
+        allocations: allocations,
+        totalContractInterestPiasters: exactTotalInterest,
+        paidTowardsScheduleCashPiasters: paidTowardsScheduleCash,
+      );
+    }
+
+    // 1. Preserved paid installments from before the reschedule
+    final oldEntries = <InstallmentScheduleEntry>[];
+    final oldAllocations = <InstallmentScheduleAllocation>[];
+    for (var i = 0; i < resched.preservedPaidEntries.length; i++) {
+      final p = resched.preservedPaidEntries[i];
+      final entry = InstallmentScheduleEntry(
+        installmentNumber: i + 1,
+        dueDate: p.dueDate,
+        amountPiasters: p.paidPiasters,
+        principalComponentPiasters: p.paidPiasters,
+        interestComponentPiasters: 0,
+      );
+      oldEntries.add(entry);
+      oldAllocations.add(
+        InstallmentScheduleAllocation(
+          entry: entry,
+          paidRegularPiasters: p.paidPiasters,
+          paidFromExcessPiasters: 0,
+          paidAt: p.paidAt,
+        ),
+      );
+    }
+
+    // 2. New rescheduled installments
+    final newEntriesRes = calculateRescheduledSchedule(
+      remainingPiasters: resched.previousRemainingPiasters,
+      extensionFeePiasters: resched.extensionFeePiasters,
+      installmentsCount: resched.newInstallmentsCount,
+      firstDueDate: resched.newFirstDueDate,
+      intervalDays: resched.newIntervalDays,
+      startInstallmentNumber: oldEntries.length + 1,
+    );
+    final newEntries = newEntriesRes.getOrElse(() => []);
+
+    final postReschedulePayments = payments
+        .where(
+          (p) =>
+              !p.paidAt.isBefore(resched.rescheduledAt) &&
+              p.receiptNumber != 'DOWN_PAYMENT' &&
+              p.receiptNumber != 'INTEREST_WAIVER' &&
+              p.paymentMethod != 'waiver',
+        )
+        .toList();
+    final newAllocations = allocatePaymentsToSchedule(
+      schedule: newEntries,
+      payments: postReschedulePayments,
+    );
+
+    return (
+      schedule: [...oldEntries, ...newEntries],
+      allocations: [...oldAllocations, ...newAllocations],
+      totalContractInterestPiasters: exactTotalInterest,
+      paidTowardsScheduleCashPiasters: paidTowardsScheduleCash,
+    );
   }
 }

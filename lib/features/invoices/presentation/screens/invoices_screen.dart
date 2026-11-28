@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/utils/money.dart';
+import '../../../../core/widgets/keyboard_list_navigator.dart';
 import '../../../../core/widgets/standard_date_filter_chips.dart';
 import '../../../returns/presentation/screens/return_screen.dart';
 import '../../domain/entities/invoice_details_entity.dart';
@@ -49,11 +50,13 @@ class _InvoicesView extends StatefulWidget {
 
 class _InvoicesViewState extends State<_InvoicesView> {
   final _searchController = TextEditingController();
+  final _searchFocusNode = FocusNode();
   String _activeDateFilter = 'all';
   DateTimeRange? _customRange;
 
   @override
   void dispose() {
+    _searchFocusNode.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -121,7 +124,16 @@ class _InvoicesViewState extends State<_InvoicesView> {
   Widget build(BuildContext context) {
     final dateFormat = DateFormat('yyyy/MM/dd - hh:mm a');
 
-    return Scaffold(
+    return KeyboardListNavigator(
+      searchFocusNode: _searchFocusNode,
+      onEscape: () {
+        if (_searchController.text.isNotEmpty) {
+          _searchController.clear();
+          context.read<InvoicesCubit>().search('');
+        }
+        FocusManager.instance.primaryFocus?.unfocus();
+      },
+      child: Scaffold(
       backgroundColor: AppColors.surface,
       appBar: widget.embedded
           ? null
@@ -156,6 +168,7 @@ class _InvoicesViewState extends State<_InvoicesView> {
               builder: (context, constraints) {
                 final searchField = TextField(
                   controller: _searchController,
+                  focusNode: _searchFocusNode,
                   onChanged: (q) => context.read<InvoicesCubit>().search(q),
                   decoration: InputDecoration(
                     hintText:
@@ -323,6 +336,7 @@ class _InvoicesViewState extends State<_InvoicesView> {
           ],
         ),
       ),
+    ),
     );
   }
 
@@ -395,7 +409,7 @@ class _InvoicesViewState extends State<_InvoicesView> {
                       runSpacing: 4,
                       children: [
                         Text(
-                          'فاتورة #',
+                          'فاتورة #${invoice.shortRef}',
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 14,
@@ -455,7 +469,7 @@ class _InvoicesViewState extends State<_InvoicesView> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'كاشير: ',
+                      'كاشير: ${invoice.cashierName}',
                       style: const TextStyle(
                         color: Color(0xFF64748B),
                         fontSize: 11,
@@ -500,7 +514,7 @@ class _InvoicesViewState extends State<_InvoicesView> {
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
-                        ' ج.م',
+                        '${Money(invoice.total).toDisplay()} ج.م',
                         style: TextStyle(
                           fontWeight: FontWeight.w900,
                           fontSize: 14.5,
@@ -514,7 +528,7 @@ class _InvoicesViewState extends State<_InvoicesView> {
                       ),
                     ),
                     Text(
-                      ' قطعة',
+                      '${invoice.items.fold<int>(0, (sum, item) => sum + item.qty)} قطعة',
                       style: const TextStyle(
                         color: Color(0xFF64748B),
                         fontSize: 10.5,

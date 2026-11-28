@@ -227,6 +227,16 @@ class _CustomerViewState extends State<_CustomerView> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.f2): () =>
             _searchFocusNode.requestFocus(),
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+            _searchFocusNode.requestFocus(),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+            FocusScope.of(context).nextFocus(),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            FocusScope.of(context).nextFocus(),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+            FocusScope.of(context).previousFocus(),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            FocusScope.of(context).previousFocus(),
         const SingleActivator(LogicalKeyboardKey.f3): () {
           if (_canManageCustomers(context)) {
             showCustomerDialog(context);

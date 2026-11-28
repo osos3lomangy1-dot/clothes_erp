@@ -353,6 +353,172 @@ void main() {
       expect(info, isNotNull);
       expect(info!.isForceUpdate, isTrue);
     });
+
+    test('retries without Authorization header on 401, 403, and 404', () async {
+      for (final statusCode in [401, 403, 404]) {
+        int callCount = 0;
+        final mockClient = MockClient((request) async {
+          callCount++;
+          if (callCount == 1) {
+            expect(request.headers['Authorization'], 'Bearer bad_token');
+            return http.Response('{"message": "error"}', statusCode);
+          }
+          expect(request.headers.containsKey('Authorization'), isFalse);
+          return http.Response(
+            jsonEncode({
+              'tag_name': 'v1.2.0',
+              'html_url': 'https://github.com/test-owner/test-repo',
+              'body': 'تحديث',
+              'assets': [
+                {
+                  'name': 'setup.exe',
+                  'browser_download_url': 'https://github.com/download/setup.exe',
+                }
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        });
+
+        final info = await AppUpdateService.fetchFromGitHubReleases(
+          client: mockClient,
+          repo: 'test-owner/test-repo',
+          token: 'bad_token',
+        );
+
+        expect(callCount, 2, reason: 'Should retry once on $statusCode');
+        expect(info, isNotNull);
+        expect(info!.latestVersion, '1.2.0');
+      }
+    });
+
+    test('falls back to /releases?per_page=5 when /releases/latest returns 404 and picks first non-draft release with valid asset', () async {
+      final requestedPaths = <String>[];
+      final mockClient = MockClient((request) async {
+        requestedPaths.add('${request.url.path}${request.url.hasQuery ? '?${request.url.query}' : ''}');
+        if (request.url.path.endsWith('/releases/latest')) {
+          return http.Response('{"message": "Not Found"}', 404);
+        }
+        if (request.url.path.endsWith('/releases') &&
+            request.url.queryParameters['per_page'] == '5') {
+          final releases = [
+            {
+              'tag_name': 'v1.4.0-draft',
+              'draft': true,
+              'prerelease': false,
+              'assets': [
+                {
+                  'name': 'draft.exe',
+                  'browser_download_url': 'https://github.com/download/draft.exe',
+                }
+              ],
+            },
+            {
+              'tag_name': 'v1.3.5',
+              'draft': false,
+              'prerelease': false,
+              'assets': [], // No valid installer asset
+            },
+            {
+              'tag_name': 'v1.3.0-beta+7',
+              'draft': false,
+              'prerelease': true,
+              'body': 'إصدار تجريبي',
+              'assets': [
+                {
+                  'name': 'app.msix',
+                  'browser_download_url': 'https://github.com/download/app.msix',
+                }
+              ],
+            },
+          ];
+          return http.Response(
+            jsonEncode(releases),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final info = await AppUpdateService.fetchFromGitHubReleases(
+        client: mockClient,
+        repo: 'test-owner/test-repo',
+      );
+
+      expect(requestedPaths, [
+        '/repos/test-owner/test-repo/releases/latest',
+        '/repos/test-owner/test-repo/releases?per_page=5',
+      ]);
+      expect(info, isNotNull);
+      expect(info!.latestVersion, '1.3.0-beta');
+      expect(info.latestBuildNumber, 7);
+      expect(info.downloadUrl, 'https://github.com/download/app.msix');
+    });
+
+    test('falls back to version.json when api.github.com is unreachable or rate-limited', () async {
+      // Case 1: Rate limit (403)
+      final rateLimitClient = MockClient((request) async {
+        if (request.url.host == 'api.github.com') {
+          return http.Response('{"message": "API rate limit exceeded"}', 403);
+        }
+        if (request.url.toString() ==
+            'https://osos3lomangy1-dot.github.io/version.json') {
+          return http.Response(
+            jsonEncode({
+              'latest_version': '2.1.0',
+              'latest_build_number': 21,
+              'download_url': 'https://osos3lomangy1-dot.github.io/setup.exe',
+              'release_notes': 'تحديث عبر version.json',
+              'is_force_update': false,
+              'enabled': true,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final rateLimitInfo = await AppUpdateService.fetchFromGitHubReleases(
+        client: rateLimitClient,
+      );
+      expect(rateLimitInfo, isNotNull);
+      expect(rateLimitInfo!.latestVersion, '2.1.0');
+      expect(rateLimitInfo.latestBuildNumber, 21);
+      expect(
+        rateLimitInfo.downloadUrl,
+        'https://osos3lomangy1-dot.github.io/setup.exe',
+      );
+
+      // Case 2: Network exception on api.github.com
+      final unreachableClient = MockClient((request) async {
+        if (request.url.host == 'api.github.com') {
+          throw Exception('SocketException: Connection timed out');
+        }
+        if (request.url.toString() ==
+            'https://osos3lomangy1-dot.github.io/version.json') {
+          return http.Response(
+            jsonEncode({
+              'version': '2.2.0',
+              'build_number': 22,
+              'download_url': 'https://osos3lomangy1-dot.github.io/setup_v2.2.0.zip',
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final unreachableInfo = await AppUpdateService.fetchFromGitHubReleases(
+        client: unreachableClient,
+      );
+      expect(unreachableInfo, isNotNull);
+      expect(unreachableInfo!.latestVersion, '2.2.0');
+      expect(unreachableInfo.latestBuildNumber, 22);
+    });
   });
 }
 

@@ -1201,4 +1201,90 @@ void main() {
       expect(summary.monthlyCollected, 100000);
     });
   });
+
+  group('Reschedule / Extend Contract', () {
+    test('rescheduleContract preserves paid installments, updates appMeta & schedule, and validates <= 120 total', () async {
+      await seedSaleAndCustomer(saleId: 's-resched', customerId: 'c-resched');
+      final now = DateTime.now();
+      final cRes = await facade.createContract(
+        saleId: 's-resched',
+        customerId: 'c-resched',
+        totalPiasters: 120000,
+        downPaymentPiasters: 20000,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 5,
+        startDate: now.subtract(const Duration(days: 60)),
+        pin: managerPin,
+      );
+      final contract = cRes.getOrElse(() => throw Exception());
+      // Remaining = 100,000 (5 x 20,000). Pay 2 installments = 40,000.
+      await facade.recordPayment(
+        contractId: contract.id,
+        amountPiasters: 40000,
+        paymentMethod: 'cash',
+        pin: managerPin,
+        paidAt: now.subtract(const Duration(days: 10)),
+      );
+
+      // Exceeding 120 total installments must fail
+      final tooLongRes = await facade.rescheduleContract(
+        contractId: contract.id,
+        newInstallmentsCount: 119, // 2 preserved + 119 = 121 > 120
+        newIntervalDays: 30,
+        newFirstDueDate: now.add(const Duration(days: 15)),
+        pin: managerPin,
+      );
+      expect(tooLongRes.isLeft(), isTrue);
+
+      // Reschedule remaining 60,000 + 6,000 fee = 66,000 over 3 biweekly installments (22,000 each)
+      final firstNewDue = DateTime(now.year, now.month, now.day).add(const Duration(days: 15));
+      final reschedRes = await facade.rescheduleContract(
+        contractId: contract.id,
+        newInstallmentsCount: 3,
+        newIntervalDays: 15,
+        newFirstDueDate: firstNewDue,
+        extensionFeePiasters: 6000,
+        notes: 'تمديد بطلب العميل',
+        pin: managerPin,
+      );
+      expect(reschedRes.isRight(), isTrue);
+
+      final updated = (await facade.getContract(contract.id)).getOrElse(() => throw Exception());
+      expect(updated.remainingPiasters, 66000);
+      expect(updated.monthlyAmountPiasters, 22000);
+      expect(updated.durationMonths, 5); // 2 preserved + 3 new
+      expect(updated.intervalDays, 15);
+      expect(updated.endDate, firstNewDue.add(const Duration(days: 30)));
+      expect(updated.rescheduleInfo, isNotNull);
+      expect(updated.rescheduleInfo!.preservedPaidEntries.length, 2);
+      expect(updated.rescheduleInfo!.newInstallmentsCount, 3);
+      expect(updated.contractNotes, contains('تمديد / إعادة جدولة'));
+      expect(updated.contractNotes, contains('تمديد بطلب العميل'));
+
+      // Pay 1 new installment (22,000) after reschedule
+      await facade.recordPayment(
+        contractId: contract.id,
+        amountPiasters: 22000,
+        paymentMethod: 'cash',
+        pin: managerPin,
+        paidAt: DateTime.now().add(const Duration(seconds: 1)),
+      );
+
+      final afterPay = (await facade.getContract(contract.id)).getOrElse(() => throw Exception());
+      final payments = (await facade.listPayments(contract.id)).getOrElse(() => []);
+      final built = InstallmentCalculator.buildScheduleWithReschedule(
+        contract: afterPay,
+        payments: payments,
+      );
+
+      expect(built.schedule.length, 5);
+      expect(built.allocations[0].isPaid, isTrue);
+      expect(built.allocations[1].isPaid, isTrue);
+      expect(built.allocations[2].isPaid, isTrue);
+      expect(built.allocations[2].entry.amountPiasters, 22000);
+      expect(built.allocations[3].isPaid, isFalse);
+      expect(built.allocations[4].isPaid, isFalse);
+    });
+  });
 }

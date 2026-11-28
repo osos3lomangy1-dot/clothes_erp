@@ -544,7 +544,7 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
           children: [
             OutlinedButton.icon(
               onPressed: _busy ? null : _resetWizard,
-              icon: const Icon(Icons.arrow_back_rounded),
+              icon: const Icon(Icons.arrow_forward_rounded),
               label: const Text('رجوع'),
             ),
             ElevatedButton.icon(
@@ -1025,7 +1025,7 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
           children: [
             OutlinedButton.icon(
               onPressed: _busy ? null : () => setState(() => _step = 1),
-              icon: const Icon(Icons.arrow_back_rounded),
+              icon: const Icon(Icons.arrow_forward_rounded),
               label: const Text('تعديل الربط'),
             ),
             ElevatedButton.icon(

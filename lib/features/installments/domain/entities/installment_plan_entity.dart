@@ -1,4 +1,4 @@
-﻿import 'package:equatable/equatable.dart';
+import 'package:equatable/equatable.dart';
 
 class InstallmentPlanEntity extends Equatable {
   final String id;
@@ -6,6 +6,7 @@ class InstallmentPlanEntity extends Equatable {
   final String name;
   final String? description;
   final int durationMonths;
+  final int intervalDays;
   final int downPaymentPiasters;
   final int interestBp;
   final bool isActive;
@@ -19,6 +20,7 @@ class InstallmentPlanEntity extends Equatable {
     required this.name,
     this.description,
     required this.durationMonths,
+    this.intervalDays = 0,
     required this.downPaymentPiasters,
     required this.interestBp,
     required this.isActive,
@@ -28,5 +30,5 @@ class InstallmentPlanEntity extends Equatable {
   });
 
   @override
-  List<Object?> get props => [id, branchId, name, description, durationMonths, downPaymentPiasters, interestBp, isActive, createdAt, updatedAt, deletedAt];
+  List<Object?> get props => [id, branchId, name, description, durationMonths, intervalDays, downPaymentPiasters, interestBp, isActive, createdAt, updatedAt, deletedAt];
 }

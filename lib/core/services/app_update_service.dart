@@ -118,6 +118,134 @@ class AppUpdateService {
     return false;
   }
 
+  static const String _fallbackVersionJsonUrl =
+      'https://osos3lomangy1-dot.github.io/version.json';
+  static const Duration _requestTimeout = Duration(seconds: 20);
+
+  static Future<http.Response> _getWithAuthRetry(
+    http.Client httpClient,
+    Uri url,
+    Map<String, String> headers,
+  ) async {
+    var response = await httpClient
+        .get(url, headers: headers)
+        .timeout(_requestTimeout);
+
+    if (headers.containsKey('Authorization') &&
+        (response.statusCode == 401 ||
+            response.statusCode == 403 ||
+            response.statusCode == 404)) {
+      final publicHeaders = Map<String, String>.from(headers)
+        ..remove('Authorization');
+      response = await httpClient
+          .get(url, headers: publicHeaders)
+          .timeout(_requestTimeout);
+    }
+    return response;
+  }
+
+  static bool _hasValidInstallerAsset(Map<String, dynamic> data) {
+    final assets = (data['assets'] as List?) ?? const [];
+    for (final asset in assets) {
+      if (asset is Map<String, dynamic>) {
+        final name = (asset['name'] as String? ?? '').toLowerCase();
+        final browserUrl = asset['browser_download_url'] as String? ?? '';
+        if (browserUrl.isNotEmpty &&
+            (name.endsWith('.exe') ||
+                name.endsWith('.msix') ||
+                name.endsWith('.zip'))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static AppUpdateInfo? _parseGitHubRelease(Map<String, dynamic> data) {
+    final tagName = (data['tag_name'] as String? ?? '').trim();
+    if (tagName.isEmpty) return null;
+
+    final cleanTag = tagName.startsWith('v') || tagName.startsWith('V')
+        ? tagName.substring(1).trim()
+        : tagName;
+
+    String versionStr = cleanTag;
+    int buildNum = 0;
+
+    if (cleanTag.contains('+')) {
+      final parts = cleanTag.split('+');
+      versionStr = parts[0].trim();
+      buildNum = int.tryParse(parts[1].trim()) ?? 0;
+    }
+
+    final assets = (data['assets'] as List?) ?? [];
+    String downloadUrl = data['html_url'] as String? ?? '';
+
+    String? exeUrl;
+    String? msixUrl;
+    String? zipUrl;
+
+    for (final asset in assets) {
+      if (asset is Map<String, dynamic>) {
+        final name = (asset['name'] as String? ?? '').toLowerCase();
+        final browserUrl = asset['browser_download_url'] as String? ?? '';
+        if (name.endsWith('.exe')) {
+          exeUrl = browserUrl;
+        } else if (name.endsWith('.msix')) {
+          msixUrl = browserUrl;
+        } else if (name.endsWith('.zip')) {
+          zipUrl = browserUrl;
+        }
+      }
+    }
+
+    downloadUrl = exeUrl ?? msixUrl ?? zipUrl ?? downloadUrl;
+    final releaseNotes = data['body'] as String? ?? '';
+
+    return AppUpdateInfo(
+      latestVersion: versionStr,
+      latestBuildNumber: buildNum,
+      downloadUrl: downloadUrl,
+      releaseNotes: releaseNotes,
+      isForceUpdate: releaseNotes.contains('[FORCE_UPDATE]') ||
+          releaseNotes.contains('إجباري'),
+      enabled: true,
+    );
+  }
+
+  static Future<AppUpdateInfo?> _fetchFromVersionJson(
+    http.Client httpClient,
+  ) async {
+    try {
+      final response = await httpClient
+          .get(
+            Uri.parse(_fallbackVersionJsonUrl),
+            headers: const {
+              'Accept': 'application/json',
+              'User-Agent': 'clothes_erp-updater',
+            },
+          )
+          .timeout(_requestTimeout);
+
+      if (response.statusCode != 200) {
+        debugPrint(
+          'AppUpdateService: version.json fallback returned status ${response.statusCode}',
+        );
+        return null;
+      }
+
+      final rawBody = utf8.decode(response.bodyBytes);
+      final decoded = jsonDecode(rawBody);
+      if (decoded is! Map<String, dynamic>) return null;
+      final info = AppUpdateInfo.fromMap(decoded);
+      if (info.latestVersion.trim().isEmpty) return null;
+      return info;
+    } catch (e) {
+      debugPrint('AppUpdateService: Error fetching version.json fallback: $e');
+      return null;
+    }
+  }
+
   static Future<AppUpdateInfo?> fetchFromGitHubReleases({
     http.Client? client,
     String? repo,
@@ -128,7 +256,10 @@ class AppUpdateService {
 
     if (effectiveRepo.isEmpty) return null;
 
-    final url = Uri.parse('https://api.github.com/repos/$effectiveRepo/releases/latest');
+    final latestUrl =
+        Uri.parse('https://api.github.com/repos/$effectiveRepo/releases/latest');
+    final releasesListUrl =
+        Uri.parse('https://api.github.com/repos/$effectiveRepo/releases?per_page=5');
     final headers = <String, String>{
       'Accept': 'application/vnd.github.v3+json',
       'User-Agent': 'clothes_erp-updater',
@@ -139,78 +270,55 @@ class AppUpdateService {
 
     final httpClient = client ?? http.Client();
     try {
-      var response = await httpClient.get(url, headers: headers).timeout(
-        const Duration(seconds: 10),
-      );
+      var shouldTryFallbackJson = false;
+      try {
+        final response =
+            await _getWithAuthRetry(httpClient, latestUrl, headers);
 
-      // If a baked-in token expired (e.g. CI/CD ephemeral token -> 401),
-      // retry once without Authorization header for public releases.
-      if (response.statusCode == 401 && headers.containsKey('Authorization')) {
-        final publicHeaders = Map<String, String>.from(headers)
-          ..remove('Authorization');
-        response = await httpClient
-            .get(url, headers: publicHeaders)
-            .timeout(const Duration(seconds: 10));
-      }
-
-      if (response.statusCode != 200) {
-        debugPrint('AppUpdateService: GitHub returned status ${response.statusCode}');
-        return null;
-      }
-
-      final rawBody = utf8.decode(response.bodyBytes);
-      final data = jsonDecode(rawBody) as Map<String, dynamic>;
-      final tagName = (data['tag_name'] as String? ?? '').trim();
-      if (tagName.isEmpty) return null;
-
-      final cleanTag = tagName.startsWith('v') || tagName.startsWith('V')
-          ? tagName.substring(1).trim()
-          : tagName;
-
-      String versionStr = cleanTag;
-      int buildNum = 0;
-
-      if (cleanTag.contains('+')) {
-        final parts = cleanTag.split('+');
-        versionStr = parts[0].trim();
-        buildNum = int.tryParse(parts[1].trim()) ?? 0;
-      }
-
-      final assets = (data['assets'] as List?) ?? [];
-      String downloadUrl = data['html_url'] as String? ?? '';
-
-      String? exeUrl;
-      String? msixUrl;
-      String? zipUrl;
-
-      for (final asset in assets) {
-        if (asset is Map<String, dynamic>) {
-          final name = (asset['name'] as String? ?? '').toLowerCase();
-          final browserUrl = asset['browser_download_url'] as String? ?? '';
-          if (name.endsWith('.exe')) {
-            exeUrl = browserUrl;
-          } else if (name.endsWith('.msix')) {
-            msixUrl = browserUrl;
-          } else if (name.endsWith('.zip')) {
-            zipUrl = browserUrl;
+        if (response.statusCode == 200) {
+          final rawBody = utf8.decode(response.bodyBytes);
+          final data = jsonDecode(rawBody) as Map<String, dynamic>;
+          final parsed = _parseGitHubRelease(data);
+          if (parsed != null) return parsed;
+        } else if (response.statusCode == 404) {
+          debugPrint(
+            'AppUpdateService: /releases/latest returned 404, trying /releases?per_page=5',
+          );
+          final listResponse =
+              await _getWithAuthRetry(httpClient, releasesListUrl, headers);
+          if (listResponse.statusCode == 200) {
+            final rawList = utf8.decode(listResponse.bodyBytes);
+            final decodedList = jsonDecode(rawList);
+            if (decodedList is List) {
+              for (final item in decodedList) {
+                if (item is Map<String, dynamic>) {
+                  if (item['draft'] == true) continue;
+                  if (!_hasValidInstallerAsset(item)) continue;
+                  final parsed = _parseGitHubRelease(item);
+                  if (parsed != null) return parsed;
+                }
+              }
+            }
+          } else {
+            debugPrint(
+              'AppUpdateService: GitHub /releases?per_page=5 returned status ${listResponse.statusCode}',
+            );
           }
+          shouldTryFallbackJson = true;
+        } else {
+          debugPrint(
+            'AppUpdateService: GitHub returned status ${response.statusCode}',
+          );
+          shouldTryFallbackJson = true;
         }
+      } catch (e) {
+        debugPrint('AppUpdateService: Error fetching from GitHub Releases: $e');
+        shouldTryFallbackJson = true;
       }
 
-      downloadUrl = exeUrl ?? msixUrl ?? zipUrl ?? downloadUrl;
-      final releaseNotes = data['body'] as String? ?? '';
-
-      return AppUpdateInfo(
-        latestVersion: versionStr,
-        latestBuildNumber: buildNum,
-        downloadUrl: downloadUrl,
-        releaseNotes: releaseNotes,
-        isForceUpdate: releaseNotes.contains('[FORCE_UPDATE]') ||
-            releaseNotes.contains('إجباري'),
-        enabled: true,
-      );
-    } catch (e) {
-      debugPrint('AppUpdateService: Error fetching from GitHub Releases: $e');
+      if (shouldTryFallbackJson) {
+        return await _fetchFromVersionJson(httpClient);
+      }
       return null;
     } finally {
       if (client == null) {

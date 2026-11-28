@@ -13,6 +13,7 @@ import '../../features/partners/domain/entities/partner_entity.dart';
 import '../../features/products/domain/entities/activity_type.dart';
 import '../../features/settings/data/services/activity_settings_service.dart';
 import '../constants/retail_sector.dart';
+import 'safe_excel_reader.dart';
 import '../database/app_database.dart';
 import '../database/branch_provider.dart';
 import '../database/tx_writer.dart';
@@ -1927,31 +1928,31 @@ class ExcelWorkbookService {
   /// Inspects any arbitrary `.xlsx` file so the UI can show sheets, headers,
   /// sample rows, and suggested column mappings.
   ExcelWorkbookInspection inspectWorkbook(Uint8List bytes) {
-    final excel = Excel.decodeBytes(bytes);
+    final workbook = SafeExcelReader.read(bytes);
     final infos = <ExcelSheetInfo>[];
 
-    for (final entry in excel.tables.entries) {
+    for (final entry in workbook.sheets.entries) {
       final name = entry.key;
-      final sheet = entry.value;
+      final rows = entry.value;
       if (name == sheetInstructions || name == sheetDashboard) continue;
-      if (sheet.rows.isEmpty) continue;
+      if (rows.isEmpty) continue;
 
-      final headerRow = sheet.rows.first;
+      final headerRow = rows.first;
       final headers = <String>[];
       for (var i = 0; i < headerRow.length; i++) {
-        final txt = _cellText(headerRow[i]);
+        final txt = headerRow[i].trim();
         headers.add(txt.isEmpty ? 'عمود ${i + 1}' : txt);
       }
 
       // Trim trailing empty columns
       while (headers.isNotEmpty &&
           headers.last.startsWith('عمود ') &&
-          sheet.rows
+          rows
               .skip(1)
               .every(
                 (r) =>
                     headers.length - 1 >= r.length ||
-                    _cellText(r[headers.length - 1]).isEmpty,
+                    r[headers.length - 1].trim().isEmpty,
               )) {
         headers.removeLast();
       }
@@ -1959,11 +1960,11 @@ class ExcelWorkbookService {
 
       final samples = <List<String>>[];
       int nonEmptyCount = 0;
-      for (var r = 1; r < sheet.rows.length; r++) {
-        final row = sheet.rows[r];
+      for (var r = 1; r < rows.length; r++) {
+        final row = rows[r];
         final values = List<String>.generate(
           headers.length,
-          (c) => c < row.length ? _cellText(row[c]) : '',
+          (c) => c < row.length ? row[c].trim() : '',
         );
         if (values.every((v) => v.isEmpty)) continue;
         nonEmptyCount++;
@@ -2263,7 +2264,7 @@ class ExcelWorkbookService {
     List<ExcelColumnMapping> mappings, {
     bool lenientMode = false,
   }) async {
-    final excel = Excel.decodeBytes(bytes);
+    final workbook = SafeExcelReader.read(bytes);
 
     final newProducts = <MigrationProductRow>[];
     final productConflicts = <MigrationProductConflict>[];
@@ -2312,13 +2313,13 @@ class ExcelWorkbookService {
     final seenSuppliersInFile = <String>{};
 
     for (final mapping in mappings) {
-      final sheet = excel.tables[mapping.sheetName];
-      if (sheet == null || sheet.rows.length <= 1) continue;
+      final rows = workbook.sheets[mapping.sheetName];
+      if (rows == null || rows.length <= 1) continue;
 
       switch (mapping.entity) {
         case ExcelImportEntity.products:
           _parseProductsSheet(
-            sheet: sheet,
+            rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
             variantBySku: variantBySku,
@@ -2332,7 +2333,7 @@ class ExcelWorkbookService {
           break;
         case ExcelImportEntity.customers:
           _parseCustomersSheet(
-            sheet: sheet,
+            rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
             customerByPhone: customerByPhone,
@@ -2345,7 +2346,7 @@ class ExcelWorkbookService {
           break;
         case ExcelImportEntity.suppliers:
           _parseSuppliersSheet(
-            sheet: sheet,
+            rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
             supplierByKey: supplierByKey,
@@ -2357,7 +2358,7 @@ class ExcelWorkbookService {
           break;
         case ExcelImportEntity.installments:
           _parseInstallmentsSheet(
-            sheet: sheet,
+            rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
             newInstallments: newInstallments,
@@ -2366,7 +2367,7 @@ class ExcelWorkbookService {
           break;
         case ExcelImportEntity.expenses:
           _parseExpensesSheet(
-            sheet: sheet,
+            rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
             newExpenses: newExpenses,
@@ -2376,7 +2377,7 @@ class ExcelWorkbookService {
           break;
         case ExcelImportEntity.historicalSales:
           _parseHistoricalSalesSheet(
-            sheet: sheet,
+            rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
             newSales: newHistoricalSales,
@@ -2402,7 +2403,7 @@ class ExcelWorkbookService {
   }
 
   void _parseProductsSheet({
-    required Sheet sheet,
+    required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
     required Map<String, ProductVariant> variantBySku,
@@ -2427,8 +2428,8 @@ class ExcelWorkbookService {
       return;
     }
 
-    for (var r = 1; r < sheet.rows.length; r++) {
-      final row = sheet.rows[r];
+    for (var r = 1; r < rows.length; r++) {
+      final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
 
@@ -2532,7 +2533,7 @@ class ExcelWorkbookService {
   }
 
   void _parseCustomersSheet({
-    required Sheet sheet,
+    required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
     required Map<String, Customer> customerByPhone,
@@ -2556,8 +2557,8 @@ class ExcelWorkbookService {
       return;
     }
 
-    for (var r = 1; r < sheet.rows.length; r++) {
-      final row = sheet.rows[r];
+    for (var r = 1; r < rows.length; r++) {
+      final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
 
@@ -2639,7 +2640,7 @@ class ExcelWorkbookService {
   }
 
   void _parseSuppliersSheet({
-    required Sheet sheet,
+    required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
     required Map<String, Supplier> supplierByKey,
@@ -2661,8 +2662,8 @@ class ExcelWorkbookService {
       return;
     }
 
-    for (var r = 1; r < sheet.rows.length; r++) {
-      final row = sheet.rows[r];
+    for (var r = 1; r < rows.length; r++) {
+      final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
 
@@ -2726,7 +2727,7 @@ class ExcelWorkbookService {
   }
 
   void _parseInstallmentsSheet({
-    required Sheet sheet,
+    required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
     required List<MigrationInstallmentRow> newInstallments,
@@ -2753,8 +2754,8 @@ class ExcelWorkbookService {
       return;
     }
 
-    for (var r = 1; r < sheet.rows.length; r++) {
-      final row = sheet.rows[r];
+    for (var r = 1; r < rows.length; r++) {
+      final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
 
@@ -2859,7 +2860,7 @@ class ExcelWorkbookService {
   }
 
   void _parseExpensesSheet({
-    required Sheet sheet,
+    required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
     required List<MigrationExpenseRow> newExpenses,
@@ -2880,8 +2881,8 @@ class ExcelWorkbookService {
       return;
     }
 
-    for (var r = 1; r < sheet.rows.length; r++) {
-      final row = sheet.rows[r];
+    for (var r = 1; r < rows.length; r++) {
+      final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
 
@@ -2951,7 +2952,7 @@ class ExcelWorkbookService {
   }
 
   void _parseHistoricalSalesSheet({
-    required Sheet sheet,
+    required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
     required List<MigrationHistoricalSaleRow> newSales,
@@ -2971,8 +2972,8 @@ class ExcelWorkbookService {
       return;
     }
 
-    for (var r = 1; r < sheet.rows.length; r++) {
-      final row = sheet.rows[r];
+    for (var r = 1; r < rows.length; r++) {
+      final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
 
@@ -3603,32 +3604,15 @@ class ExcelWorkbookService {
     ExcelStyleHelper.setColumnWidths(sheet, widths);
   }
 
-  String _valueAt(List<Data?> row, int? colIndex) {
+  String _valueAt(List<String> row, int? colIndex) {
     if (colIndex == null || colIndex < 0 || colIndex >= row.length) return '';
-    return _cellText(row[colIndex]);
+    return row[colIndex].trim();
   }
 
-  bool _isRowEmpty(List<Data?> row) {
-    if (row.every((c) => _cellText(c).isEmpty)) return true;
-    final firstCell = _cellText(row.firstOrNull);
+  bool _isRowEmpty(List<String> row) {
+    if (row.every((c) => c.trim().isEmpty)) return true;
+    final firstCell = row.firstOrNull?.trim() ?? '';
     return firstCell.startsWith('الإجمالي');
-  }
-
-  String _cellText(Data? data) {
-    final val = data?.value;
-    if (val == null) return '';
-    return switch (val) {
-      TextCellValue() => val.value.toString().trim(),
-      IntCellValue() => val.value.toString(),
-      DoubleCellValue() => val.value.toString(),
-      BoolCellValue() => val.value.toString(),
-      DateCellValue() =>
-        '${val.year.toString().padLeft(4, '0')}-${val.month.toString().padLeft(2, '0')}-${val.day.toString().padLeft(2, '0')}',
-      DateTimeCellValue() =>
-        '${val.year.toString().padLeft(4, '0')}-${val.month.toString().padLeft(2, '0')}-${val.day.toString().padLeft(2, '0')}',
-      FormulaCellValue() => val.formula.trim(),
-      _ => val.toString().trim(),
-    };
   }
 
   String _normalizeHeader(String text) {

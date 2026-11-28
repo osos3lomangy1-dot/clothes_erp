@@ -585,6 +585,53 @@ class _FirstLaunchSetupScreenState extends State<FirstLaunchSetupScreen> {
     );
   }
 
+  (Color, Color, List<String>) _presetVisualMeta(StorePreset preset) {
+    switch (preset) {
+      case StorePreset.fashion:
+        return (
+          const Color(0xFF4F46E5),
+          const Color(0xFF7C3AED),
+          const ['تيشيرتات', 'جينز', 'أحذية'],
+        );
+      case StorePreset.electronics:
+        return (
+          const Color(0xFF0284C7),
+          const Color(0xFF0EA5E9),
+          const ['موبايلات', 'شواحن', 'إكسسوارات'],
+        );
+      case StorePreset.grocery:
+        return (
+          const Color(0xFF059669),
+          const Color(0xFF10B981),
+          const ['مواد غذائية', 'ألبان', 'مشروبات'],
+        );
+      case StorePreset.hospitality:
+        return (
+          const Color(0xFFD97706),
+          const Color(0xFFF59E0B),
+          const ['وجبات', 'مشروبات', 'تيك أواي'],
+        );
+      case StorePreset.pharmacy:
+        return (
+          const Color(0xFF0F766E),
+          const Color(0xFF14B8A6),
+          const ['أدوية', 'تجميل', 'عناية شخصية'],
+        );
+      case StorePreset.homeTextiles:
+        return (
+          const Color(0xFF0D9488),
+          const Color(0xFF14B8A6),
+          const ['مفروشات', 'أدوات منزلية', 'ديكور'],
+        );
+      case StorePreset.custom:
+        return (
+          const Color(0xFF334155),
+          const Color(0xFF475569),
+          const ['أصناف متنوعة', 'باركود', 'خصومات'],
+        );
+    }
+  }
+
   // ─── Step 1: Preset Selection ───
   Widget _buildStep1PresetSelection() {
     final presets = StorePreset.onboardingPresets;
@@ -613,130 +660,165 @@ class _FirstLaunchSetupScreenState extends State<FirstLaunchSetupScreen> {
                 crossAxisCount: isWide ? 3 : 2,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
-                childAspectRatio: isWide ? 1.32 : 1.1,
+                childAspectRatio: isWide ? 1.08 : 0.96,
               ),
               itemBuilder: (context, index) {
                 final preset = presets[index];
                 final isSelected = _selectedPreset == preset;
                 final chips = _presetFeatureChips(preset);
+                final (c1, c2, examples) = _presetVisualMeta(preset);
 
                 return InkWell(
                   key: Key('preset_card_${preset.code}'),
                   onTap: () => _selectPreset(preset),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 200),
-                    padding: const EdgeInsets.all(12),
+                    clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       color: isSelected
-                          ? AppColors.primary.withValues(alpha: 0.08)
+                          ? c1.withValues(alpha: 0.06)
                           : AppColors.surfaceContainerLowest,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: isSelected
-                            ? AppColors.primary
-                            : AppColors.outlineVariant,
+                        color: isSelected ? c1 : AppColors.outlineVariant,
                         width: isSelected ? 2 : 1,
                       ),
                       boxShadow: isSelected
                           ? [
                               BoxShadow(
-                                color: AppColors.primary.withValues(alpha: 0.12),
-                                blurRadius: 8,
-                                offset: const Offset(0, 2),
+                                color: c1.withValues(alpha: 0.16),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
                               ),
                             ]
                           : null,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? AppColors.primary
-                                    : AppColors.primary.withValues(alpha: 0.1),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(
-                                preset.icon,
-                                size: 20,
-                                color: isSelected
-                                    ? Colors.white
-                                    : AppColors.primary,
-                              ),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: isSelected
+                                  ? [c1, c2]
+                                  : [
+                                      c1.withValues(alpha: 0.14),
+                                      c2.withValues(alpha: 0.08),
+                                    ],
                             ),
-                            const Spacer(),
-                            if (isSelected)
-                              Icon(
-                                Icons.check_circle_rounded,
-                                color: AppColors.primary,
-                                size: 20,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? Colors.white.withValues(alpha: 0.22)
+                                      : Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Icon(
+                                  preset.icon,
+                                  size: 24,
+                                  color: isSelected ? Colors.white : c1,
+                                ),
                               ),
-                          ],
+                              const Spacer(),
+                              if (isSelected)
+                                const Icon(
+                                  Icons.check_circle_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                            ],
+                          ),
                         ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              preset.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.bold,
-                                color: isSelected
-                                    ? AppColors.primary
-                                    : AppColors.onSurface,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              preset.description,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: AppColors.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                        Wrap(
-                          spacing: 4,
-                          runSpacing: 4,
-                          children: chips
-                              .take(3)
-                              .map(
-                                (label) => Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? AppColors.primary.withValues(alpha: 0.14)
-                                        : AppColors.surfaceContainer,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    label,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w600,
-                                      color: isSelected
-                                          ? AppColors.primary
-                                          : AppColors.onSurfaceVariant,
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      preset.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: isSelected
+                                            ? c1
+                                            : AppColors.onSurface,
+                                      ),
                                     ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      preset.description,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        color: AppColors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  'أمثلة: ${examples.join(' • ')}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: c1.withValues(alpha: 0.85),
                                   ),
                                 ),
-                              )
-                              .toList(),
+                                Wrap(
+                                  spacing: 4,
+                                  runSpacing: 4,
+                                  children: chips
+                                      .take(3)
+                                      .map(
+                                        (label) => Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: isSelected
+                                                ? c1.withValues(alpha: 0.14)
+                                                : AppColors.surfaceContainer,
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            label,
+                                            style: TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: isSelected
+                                                  ? c1
+                                                  : AppColors.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -1155,6 +1237,7 @@ class _FirstLaunchSetupScreenState extends State<FirstLaunchSetupScreen> {
             ),
             onPressed: _isSubmitting ? null : _goToPrevStep,
             icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+            iconAlignment: IconAlignment.start,
             label: const Text('السابق', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         const Spacer(),
@@ -1169,6 +1252,7 @@ class _FirstLaunchSetupScreenState extends State<FirstLaunchSetupScreen> {
             ),
             onPressed: _goToNextStep,
             icon: const Icon(Icons.arrow_back_rounded, size: 18),
+            iconAlignment: IconAlignment.end,
             label: const Text('التالي', style: TextStyle(fontWeight: FontWeight.bold)),
           )
         else

@@ -19,6 +19,8 @@ dependencies:
   bloc: ^8.1.4
   equatable: ^2.0.7
   excel: ^4.0.6
+  archive: ^3.6.1
+  xml: ^6.6.1
   file_picker: ^8.1.2
   drift: ^2.20.0
   drift_flutter: ^0.2.0

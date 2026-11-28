@@ -23,7 +23,13 @@ class ShortcutSettingsService {
   ShortcutSettingsService(this._db);
 
   static const Map<String, String> defaultShortcuts = {
-    'openPos': 'Alt+P',
+    'openPos': 'F4',
+    'openInvoices': 'Alt+I',
+    'openInstallments': 'Alt+Q',
+    'openProducts': 'Alt+G',
+    'openInventory': 'Alt+N',
+    'openExpenses': 'Alt+E',
+    'openReports': 'Alt+T',
     'openAddProduct': 'Alt+A',
     'openBlindReceive': 'Alt+R',
     'openCreatePurchase': 'Alt+B',
@@ -133,7 +139,43 @@ class ShortcutSettingsService {
       action: 'openPos',
       label: 'الانتقال الفوري لشاشة الكاشير من أي مكان',
       category: 'navigation',
-      defaultCombo: 'Alt+P',
+      defaultCombo: 'F4',
+    ),
+    ShortcutDefinition(
+      action: 'openInvoices',
+      label: 'الانتقال لشاشة الفواتير والمرتجعات',
+      category: 'navigation',
+      defaultCombo: 'Alt+I',
+    ),
+    ShortcutDefinition(
+      action: 'openInstallments',
+      label: 'الانتقال لشاشة إدارة الأقساط',
+      category: 'navigation',
+      defaultCombo: 'Alt+Q',
+    ),
+    ShortcutDefinition(
+      action: 'openProducts',
+      label: 'الانتقال لشاشة المنتجات والتصنيفات',
+      category: 'navigation',
+      defaultCombo: 'Alt+G',
+    ),
+    ShortcutDefinition(
+      action: 'openInventory',
+      label: 'الانتقال لشاشة إدارة المخزون',
+      category: 'navigation',
+      defaultCombo: 'Alt+N',
+    ),
+    ShortcutDefinition(
+      action: 'openExpenses',
+      label: 'الانتقال لشاشة إدارة المصروفات',
+      category: 'navigation',
+      defaultCombo: 'Alt+E',
+    ),
+    ShortcutDefinition(
+      action: 'openReports',
+      label: 'الانتقال لشاشة التقارير والتحليل',
+      category: 'navigation',
+      defaultCombo: 'Alt+T',
     ),
     ShortcutDefinition(
       action: 'openAddProduct',

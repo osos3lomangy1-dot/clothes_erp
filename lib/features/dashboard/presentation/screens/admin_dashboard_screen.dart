@@ -211,9 +211,15 @@ class _QuickSetupGuideCardState extends State<QuickSetupGuideCard> {
                           key: step.key,
                           borderRadius: BorderRadius.circular(10),
                           onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(builder: (_) => step.screen),
-                            );
+                            if (!MainLayout.navigateToSidebarScreen(
+                              context,
+                              title: step.title,
+                              screen: step.screen,
+                            )) {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(builder: (_) => step.screen),
+                              );
+                            }
                           },
                           child: Container(
                             padding: const EdgeInsets.all(10),

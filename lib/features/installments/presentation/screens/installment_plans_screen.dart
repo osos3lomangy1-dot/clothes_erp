@@ -5,22 +5,27 @@ import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
 import '../../domain/entities/installment_plan_entity.dart';
+import '../../domain/services/installment_calculator.dart';
 import '../cubits/installment_plans_cubit.dart';
 
 class InstallmentPlansScreen extends StatelessWidget {
-  const InstallmentPlansScreen({super.key});
+  final VoidCallback? onBack;
+
+  const InstallmentPlansScreen({super.key, this.onBack});
 
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
       create: (context) => getIt<InstallmentPlansCubit>(),
-      child: const _InstallmentPlansView(),
+      child: _InstallmentPlansView(onBack: onBack),
     );
   }
 }
 
 class _InstallmentPlansView extends StatefulWidget {
-  const _InstallmentPlansView();
+  final VoidCallback? onBack;
+
+  const _InstallmentPlansView({this.onBack});
 
   @override
   State<_InstallmentPlansView> createState() => _InstallmentPlansViewState();
@@ -72,9 +77,9 @@ class _InstallmentPlansViewState extends State<_InstallmentPlansView> {
         surfaceTintColor: Colors.transparent,
         shape: const Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: AppColors.onSurface),
+          icon: const Icon(Icons.arrow_forward_rounded, color: AppColors.onSurface),
           tooltip: 'رجوع',
-          onPressed: () => Navigator.of(context).maybePop(),
+          onPressed: widget.onBack ?? () => Navigator.of(context).maybePop(),
         ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -215,7 +220,7 @@ class _InstallmentPlansViewState extends State<_InstallmentPlansView> {
       context: context,
       builder: (dialogCtx) => _PlanFormDialog(
         plan: plan,
-        onSave: (name, description, durationMonths, downPaymentPiasters, interestBp) async {
+        onSave: (name, description, durationMonths, intervalDays, downPaymentPiasters, interestBp) async {
           if (plan != null) {
             final updated = InstallmentPlanEntity(
               id: plan.id,
@@ -223,6 +228,7 @@ class _InstallmentPlansViewState extends State<_InstallmentPlansView> {
               name: name,
               description: description,
               durationMonths: durationMonths,
+              intervalDays: intervalDays,
               downPaymentPiasters: downPaymentPiasters,
               interestBp: interestBp,
               isActive: plan.isActive,
@@ -235,6 +241,7 @@ class _InstallmentPlansViewState extends State<_InstallmentPlansView> {
               name: name,
               description: description,
               durationMonths: durationMonths,
+              intervalDays: intervalDays,
               downPaymentPiasters: downPaymentPiasters,
               interestBp: interestBp,
             );
@@ -290,6 +297,7 @@ class _PlanFormDialog extends StatefulWidget {
     String name,
     String? description,
     int durationMonths,
+    int intervalDays,
     int downPaymentPiasters,
     int interestBp,
   ) onSave;
@@ -307,8 +315,10 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
   late final TextEditingController _nameController;
   late final TextEditingController _descController;
   late final TextEditingController _durationController;
+  late final TextEditingController _customIntervalController;
   late final TextEditingController _downPaymentController;
   late final TextEditingController _interestPercentController;
+  int _intervalPreset = 0;
   bool _isZeroInterest = false;
 
   @override
@@ -318,6 +328,17 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
     _nameController = TextEditingController(text: p?.name ?? '');
     _descController = TextEditingController(text: p?.description ?? '');
     _durationController = TextEditingController(text: p != null ? '${p.durationMonths}' : '6');
+    final initialInterval = p?.intervalDays ?? 0;
+    if (initialInterval <= 0) {
+      _intervalPreset = 0;
+    } else if (initialInterval == 7 || initialInterval == 15) {
+      _intervalPreset = initialInterval;
+    } else {
+      _intervalPreset = -1;
+    }
+    _customIntervalController = TextEditingController(
+      text: initialInterval > 0 ? '$initialInterval' : '10',
+    );
     _downPaymentController = TextEditingController(
       text: p != null ? '${p.downPaymentPiasters ~/ 100}' : '0',
     );
@@ -328,6 +349,7 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
     );
 
     _durationController.addListener(() => setState(() {}));
+    _customIntervalController.addListener(() => setState(() {}));
     _downPaymentController.addListener(() => setState(() {}));
     _interestPercentController.addListener(() => setState(() {}));
   }
@@ -404,14 +426,14 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
               ),
               const SizedBox(height: 12),
 
-              // Duration in Months + Quick Presets
+              // Installments Count + Quick Presets + Payment Interval
               TextField(
                 controller: _durationController,
                 keyboardType: TextInputType.number,
                 decoration: InputDecoration(
-                  labelText: 'المدة بالشهور',
+                  labelText: 'عدد الأقساط',
                   labelStyle: TextStyle(fontFamily: 'Cairo'),
-                  suffixText: 'شهور',
+                  suffixText: 'قسط',
                   suffixStyle: TextStyle(fontFamily: 'Cairo', fontSize: 12),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   prefixIcon: const Icon(Icons.calendar_month_outlined),
@@ -424,7 +446,7 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
                 children: [3, 6, 9, 12, 18, 24].map((m) {
                   final isSelected = duration == m;
                   return ChoiceChip(
-                    label: Text('$m شهور', style: TextStyle(fontFamily: 'Cairo', fontSize: 11)),
+                    label: Text('$m أقساط', style: TextStyle(fontFamily: 'Cairo', fontSize: 11)),
                     selected: isSelected,
                     onSelected: (_) {
                       setState(() => _durationController.text = '$m');
@@ -437,6 +459,47 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
                   );
                 }).toList(),
               ),
+              const SizedBox(height: 10),
+              const Text(
+                'دورية السداد',
+                style: TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: const [
+                  (0, 'شهري'),
+                  (7, 'أسبوعي (7 أيام)'),
+                  (15, 'نصف شهري (15 يوم)'),
+                  (-1, 'مخصص (كل X يوم)'),
+                ].map((opt) {
+                  final sel = _intervalPreset == opt.$1;
+                  return ChoiceChip(
+                    label: Text(opt.$2, style: const TextStyle(fontFamily: 'Cairo', fontSize: 11)),
+                    selected: sel,
+                    onSelected: (_) => setState(() => _intervalPreset = opt.$1),
+                    selectedColor: AppColors.primary.withValues(alpha: 0.15),
+                    labelStyle: TextStyle(
+                      color: sel ? AppColors.primary : Colors.grey.shade800,
+                      fontWeight: sel ? FontWeight.bold : FontWeight.normal,
+                    ),
+                  );
+                }).toList(),
+              ),
+              if (_intervalPreset == -1) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _customIntervalController,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'عدد الأيام بين كل قسط وآخر',
+                    labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                    suffixText: 'يوم',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
 
               // Down payment
@@ -672,6 +735,9 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
             }
 
             final durationVal = int.tryParse(_durationController.text.trim()) ?? 6;
+            final intervalDays = _intervalPreset == -1
+                ? (int.tryParse(_customIntervalController.text.trim()) ?? 7).clamp(1, 365)
+                : _intervalPreset;
             final downPaymentVal = double.tryParse(_downPaymentController.text.trim()) ?? 0.0;
             final interestPctVal = _isZeroInterest
                 ? 0.0
@@ -684,6 +750,7 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
               name,
               _descController.text.trim().isEmpty ? null : _descController.text.trim(),
               durationVal,
+              intervalDays,
               (downPaymentVal * 100).round(),
               interestBp,
             );
@@ -800,7 +867,7 @@ class _PlanCard extends StatelessWidget {
             children: [
               _buildPlanBadge(
                 Icons.calendar_month_outlined,
-                'المدة: ${plan.durationMonths} شهور',
+                'عدد الأقساط: ${plan.durationMonths} (${InstallmentCalculator.formatIntervalLabel(plan.intervalDays)})',
                 const Color(0xFFF0FDF4),
                 const Color(0xFF166534),
               ),

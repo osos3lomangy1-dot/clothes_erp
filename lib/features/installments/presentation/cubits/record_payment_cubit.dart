@@ -115,6 +115,7 @@ class RecordPaymentCubit extends Cubit<RecordPaymentState> {
           interestValue: exactTotalInterest,
           downPaymentPiasters: contract.downPaymentPiasters,
           startDate: contract.startDate,
+          intervalDays: contract.intervalDays,
         )
         .getOrElse(() => []);
     final allocations = InstallmentCalculator.allocatePaymentsToSchedule(

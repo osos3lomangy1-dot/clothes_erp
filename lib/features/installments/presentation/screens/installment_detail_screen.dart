@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
@@ -20,12 +21,18 @@ import '../../../invoices/presentation/services/receipt_pdf_service.dart';
 import '../cubits/installment_detail_cubit.dart';
 import '../widgets/early_settlement_dialog.dart';
 import '../widgets/promissory_note_delivery_dialog.dart';
+import '../widgets/reschedule_installment_dialog.dart';
 import 'record_payment_screen.dart';
 
 class InstallmentDetailScreen extends StatelessWidget {
   final String contractId;
+  final VoidCallback? onBack;
 
-  const InstallmentDetailScreen({super.key, required this.contractId});
+  const InstallmentDetailScreen({
+    super.key,
+    required this.contractId,
+    this.onBack,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -35,13 +42,15 @@ class InstallmentDetailScreen extends StatelessWidget {
         facade: getIt<InstallmentsFacade>(),
         customerRepo: getIt<CustomerRepository>(),
       ),
-      child: const _InstallmentDetailView(),
+      child: _InstallmentDetailView(onBack: onBack),
     );
   }
 }
 
 class _InstallmentDetailView extends StatefulWidget {
-  const _InstallmentDetailView();
+  final VoidCallback? onBack;
+
+  const _InstallmentDetailView({this.onBack});
 
   @override
   State<_InstallmentDetailView> createState() => _InstallmentDetailViewState();
@@ -72,21 +81,48 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
   Widget build(BuildContext context) {
     final cubit = context.read<InstallmentDetailCubit>();
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FC),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        surfaceTintColor: Colors.transparent,
-        shape: const Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
-        leading: IconButton(
-          icon: const Icon(
-            Icons.arrow_back_rounded,
-            color: AppColors.onSurface,
-          ),
-          tooltip: 'رجوع',
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
+    final handleBack = widget.onBack ?? () => Navigator.of(context).maybePop();
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): handleBack,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: const Color(0xFFF8F9FC),
+          appBar: AppBar(
+            backgroundColor: Colors.white,
+            elevation: 0,
+            surfaceTintColor: Colors.transparent,
+            shape: const Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
+            leadingWidth: widget.onBack != null ? 132 : null,
+            leading: widget.onBack != null
+                ? TextButton.icon(
+                    onPressed: handleBack,
+                    icon: Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 18,
+                      color: AppColors.primary,
+                    ),
+                    label: Text(
+                      'رجوع للعقود',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12.5,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  )
+                : IconButton(
+                    icon: const Icon(
+                      Icons.arrow_forward_rounded,
+                      color: AppColors.onSurface,
+                    ),
+                    tooltip: 'رجوع للعقود',
+                    onPressed: handleBack,
+                  ),
         title: Text(
           'تفاصيل عقد التقسيط',
           style: TextStyle(
@@ -244,6 +280,8 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
           );
         },
       ),
+        ),
+      ),
     );
   }
 
@@ -261,7 +299,11 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     final startStr = DateFormat('yyyy/MM/dd').format(contract.startDate);
     final firstDueDate = schedule.isNotEmpty
         ? schedule.first.dueDate
-        : InstallmentCalculator.addMonths(contract.startDate, 1);
+        : InstallmentCalculator.addInstallmentInterval(
+            contract.startDate,
+            1,
+            intervalDays: contract.intervalDays,
+          );
     final firstDueStr = DateFormat('yyyy/MM/dd').format(firstDueDate);
     final endStr = DateFormat('yyyy/MM/dd').format(contract.endDate);
 
@@ -511,12 +553,14 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 ),
                 _buildMetaItem(
                   Icons.schedule_rounded,
-                  'المدة',
-                  '${contract.durationMonths} شهور',
+                  'عدد الأقساط والدورية',
+                  '${contract.durationMonths} قسط (${InstallmentCalculator.formatIntervalLabel(contract.intervalDays)})',
                 ),
                 _buildMetaItem(
                   Icons.timelapse_rounded,
-                  'القسط الشهري التقديري',
+                  contract.intervalDays > 0
+                      ? 'قيمة القسط (${InstallmentCalculator.formatIntervalLabel(contract.intervalDays)})'
+                      : 'القسط الشهري التقديري',
                   '${Money(contract.monthlyAmountPiasters).toDisplay()} ج.م',
                 ),
               ],
@@ -710,6 +754,40 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     contract,
                   ),
           ),
+        if (canPay && contract.status != 'legal_case')
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.primary,
+              side: BorderSide(color: AppColors.primary.withValues(alpha: 0.45)),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            icon: state.isRescheduling
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.event_repeat_rounded, size: 20),
+            label: const Text(
+              'تمديد المدة / إعادة جدولة',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+              ),
+            ),
+            onPressed: state.isRescheduling
+                ? null
+                : () => _openRescheduleDialog(
+                      context,
+                      cubit,
+                      state,
+                      contract,
+                    ),
+          ),
         if (contract.status == 'legal_case') ...[
           // Option 1: تحصيل وتسوية قضائية (تم التخليص)
           ElevatedButton.icon(
@@ -894,6 +972,57 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
           backgroundColor: Colors.teal.shade700,
           content: Text(
             'تم إغلاق العقد بالتسوية المبكرة بنجاح — سداد: ${Money(submission.settlementAmountPiasters).toDisplay()} ج.م | إعفاء فائدة: ${Money(submission.waivedInterestPiasters).toDisplay()} ج.م',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openRescheduleDialog(
+    BuildContext context,
+    InstallmentDetailCubit cubit,
+    InstallmentDetailState state,
+    CustomerInstallmentEntity contract,
+  ) async {
+    final isPinRequired = getIt.isRegistered<ManagerPinService>()
+        ? await getIt<ManagerPinService>().isPinRequired()
+        : (await getIt<FeatureGate>().getMeta('installments.pin.require')) !=
+              '0';
+
+    if (!context.mounted) return;
+
+    final preservedCount = state.allocations
+        .where((a) => a.totalPaidPiasters > 0)
+        .length;
+
+    final submission = await showDialog<RescheduleInstallmentSubmission>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => RescheduleInstallmentDialog(
+        contract: contract,
+        preservedPaidCount: preservedCount,
+        isPinRequired: isPinRequired,
+      ),
+    );
+
+    if (submission == null || !context.mounted) return;
+
+    final ok = await cubit.rescheduleContract(
+      newInstallmentsCount: submission.newInstallmentsCount,
+      newIntervalDays: submission.newIntervalDays,
+      newFirstDueDate: submission.newFirstDueDate,
+      extensionFeePiasters: submission.extensionFeePiasters,
+      notes: submission.notes,
+      pin: submission.pin,
+    );
+
+    if (ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.teal.shade700,
+          content: Text(
+            'تم تمديد العقد وإعادة جدولة المتبقي على ${submission.newInstallmentsCount} قسط بنجاح',
+            style: const TextStyle(fontFamily: 'Cairo'),
           ),
         ),
       );
@@ -1108,6 +1237,62 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
             ],
           ),
           const SizedBox(height: 16),
+          if (contract.rescheduleInfo != null ||
+              (contract.contractNotes != null &&
+                  contract.contractNotes!.trim().isNotEmpty)) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0F9FF),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: AppColors.primary.withValues(alpha: 0.25),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (contract.rescheduleInfo != null)
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.event_repeat_rounded,
+                          size: 18,
+                          color: AppColors.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'عقد مُعاد جدولته (${DateFormat('yyyy/MM/dd').format(contract.rescheduleInfo!.rescheduledAt)}): ${contract.rescheduleInfo!.preservedPaidEntries.length} أقساط مدفوعة محفوظة + ${contract.rescheduleInfo!.newInstallmentsCount} أقساط جديدة (${InstallmentCalculator.formatIntervalLabel(contract.rescheduleInfo!.newIntervalDays)})',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12.5,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (contract.contractNotes != null &&
+                      contract.contractNotes!.trim().isNotEmpty) ...[
+                    if (contract.rescheduleInfo != null)
+                      const SizedBox(height: 6),
+                    Text(
+                      contract.contractNotes!,
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12,
+                        color: Colors.grey.shade800,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
           if (allocations.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),

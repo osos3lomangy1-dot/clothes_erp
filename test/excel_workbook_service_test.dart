@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:clothes_erp/core/database/app_database.dart';
 import 'package:clothes_erp/core/database/branch_provider.dart';
 import 'package:clothes_erp/core/database/tx_writer.dart';
 import 'package:clothes_erp/core/services/excel_workbook_models.dart';
 import 'package:clothes_erp/core/services/excel_workbook_service.dart';
+import 'package:clothes_erp/core/services/safe_excel_reader.dart';
 import 'package:clothes_erp/features/partners/domain/entities/partner_entity.dart';
 import 'package:clothes_erp/features/settings/presentation/screens/excel_migration_screen.dart';
 import 'package:clothes_erp/features/settings/presentation/widgets/excel_migration_card.dart';
@@ -526,6 +528,71 @@ void main() {
       expect(find.byType(ExcelMigrationScreen), findsOneWidget);
       expect(find.byKey(const Key('pick_excel_file_btn')), findsOneWidget);
       expect(find.byKey(const Key('download_template_btn')), findsOneWidget);
+    });
+  });
+
+  group('SafeExcelReader Resilience Tests', () {
+    test('sanitizes invalid numFmtId < 164 and falls back to direct XML when styles.xml breaks', () {
+      // Build a minimal xlsx archive with invalid numFmtId="42" AND inlineStr + sharedStrings
+      final archive = Archive();
+      void addXml(String path, String xml) {
+        final b = utf8.encode(xml);
+        archive.addFile(ArchiveFile(path, b.length, b));
+      }
+
+      addXml(
+        'xl/workbook.xml',
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="المنتجات" sheetId="1" r:id="rId1"/></sheets>'
+        '</workbook>',
+      );
+      addXml(
+        'xl/_rels/workbook.xml.rels',
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '</Relationships>',
+      );
+      addXml(
+        'xl/sharedStrings.xml',
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1">'
+        '<si><t>تيشيرت قطن</t></si>'
+        '</sst>',
+      );
+      addXml(
+        'xl/styles.xml',
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<numFmts count="1"><numFmt numFmtId="42" formatCode="#,##0"/></numFmts>'
+        '</styleSheet>',
+      );
+      addXml(
+        'xl/worksheets/sheet1.xml',
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<sheetData>'
+        '<row r="1"><c r="A1" t="inlineStr"><is><t>المنتج</t></is></c><c r="B1" t="inlineStr"><is><t>السعر</t></is></c></row>'
+        '<row r="2"><c r="A2" t="s"><v>0</v></c><c r="B2"><v>250</v></c></row>'
+        '</sheetData>'
+        '</worksheet>',
+      );
+
+      final bytes = Uint8List.fromList(ZipEncoder().encode(archive)!);
+      final wb = SafeExcelReader.read(bytes);
+      expect(wb.sheets.containsKey('المنتجات'), isTrue);
+      final rows = wb.sheets['المنتجات']!;
+      expect(rows.length, 2);
+      expect(rows[0], ['المنتج', 'السعر']);
+      expect(rows[1], ['تيشيرت قطن', '250']);
+
+      // Also verify ExcelWorkbookService.inspectWorkbook handles it seamlessly
+      final inspection = service.inspectWorkbook(bytes);
+      expect(inspection.sheets.length, 1);
+      expect(inspection.sheets.first.name, 'المنتجات');
+      expect(inspection.sheets.first.headers, ['المنتج', 'السعر']);
     });
   });
 }

@@ -18,6 +18,7 @@ abstract class InstallmentsFacade {
     required String name,
     String? description,
     required int durationMonths,
+    int intervalDays = 0,
     required int downPaymentPiasters,
     required int interestBp,
   });
@@ -38,6 +39,7 @@ abstract class InstallmentsFacade {
     required DateTime startDate,
     required String pin,
     List<PaymentSplit>? downPaymentSplits,
+    int intervalDays = 0,
   });
   Future<Either<Failure, CustomerInstallmentEntity>> getContract(String id);
   Future<Either<Failure, List<CustomerInstallmentEntity>>> listContracts({
@@ -46,11 +48,10 @@ abstract class InstallmentsFacade {
     DateTime? fromDate,
     DateTime? toDate,
   });
-  Future<Either<Failure, List<CustomerInstallmentsSummary>>> getGroupedByCustomer({
-    required DateTime now,
-    bool includeInactive = false,
-  });
-  Future<Either<Failure, List<CustomerInstallmentEntity>>> listOverdueContracts();
+  Future<Either<Failure, List<CustomerInstallmentsSummary>>>
+  getGroupedByCustomer({required DateTime now, bool includeInactive = false});
+  Future<Either<Failure, List<CustomerInstallmentEntity>>>
+  listOverdueContracts();
   Future<Either<Failure, Unit>> cancelContract({
     required String contractId,
     required String pin,
@@ -70,6 +71,15 @@ abstract class InstallmentsFacade {
     DateTime? deliveredAt,
     bool hasNote = true,
   });
+  Future<Either<Failure, CustomerInstallmentEntity>> rescheduleContract({
+    required String contractId,
+    required int newInstallmentsCount,
+    required int newIntervalDays,
+    required DateTime newFirstDueDate,
+    int extensionFeePiasters = 0,
+    String? notes,
+    required String pin,
+  });
 
   // Payments
   Future<Either<Failure, InstallmentPaymentEntity>> recordPayment({
@@ -81,7 +91,8 @@ abstract class InstallmentsFacade {
     required String pin,
     DateTime? paidAt,
   });
-  Future<Either<Failure, BulkInstallmentPaymentResult>> recordBulkCustomerPayment({
+  Future<Either<Failure, BulkInstallmentPaymentResult>>
+  recordBulkCustomerPayment({
     required String customerId,
     required int amountPiasters,
     required String paymentMethod, // 'cash' | 'card'
@@ -97,7 +108,9 @@ abstract class InstallmentsFacade {
     required String pin,
     DateTime? settledAt,
   });
-  Future<Either<Failure, List<InstallmentPaymentEntity>>> listPayments(String contractId);
+  Future<Either<Failure, List<InstallmentPaymentEntity>>> listPayments(
+    String contractId,
+  );
 
   // Summary (2C-2B)
   Future<Either<Failure, InstallmentSummary>> getSummary({DateTime? now});
@@ -110,5 +123,6 @@ abstract class InstallmentsFacade {
     required int interestValue,
     required int downPaymentPiasters,
     required DateTime startDate,
+    int intervalDays = 0,
   });
 }

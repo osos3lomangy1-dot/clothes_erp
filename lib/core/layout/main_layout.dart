@@ -262,7 +262,19 @@ class _MainLayoutState extends State<MainLayout> {
         : null;
 
     final posActivator = svc?.getActivator('openPos') ??
-        const SingleActivator(LogicalKeyboardKey.keyP, alt: true);
+        const SingleActivator(LogicalKeyboardKey.f4);
+    final invoicesActivator = svc?.getActivator('openInvoices') ??
+        const SingleActivator(LogicalKeyboardKey.keyI, alt: true);
+    final installmentsActivator = svc?.getActivator('openInstallments') ??
+        const SingleActivator(LogicalKeyboardKey.keyQ, alt: true);
+    final productsActivator = svc?.getActivator('openProducts') ??
+        const SingleActivator(LogicalKeyboardKey.keyG, alt: true);
+    final inventoryActivator = svc?.getActivator('openInventory') ??
+        const SingleActivator(LogicalKeyboardKey.keyN, alt: true);
+    final expensesActivator = svc?.getActivator('openExpenses') ??
+        const SingleActivator(LogicalKeyboardKey.keyE, alt: true);
+    final reportsActivator = svc?.getActivator('openReports') ??
+        const SingleActivator(LogicalKeyboardKey.keyT, alt: true);
     final addProductActivator = svc?.getActivator('openAddProduct') ??
         const SingleActivator(LogicalKeyboardKey.keyA, alt: true);
     final blindReceiveActivator = svc?.getActivator('openBlindReceive') ??
@@ -291,10 +303,43 @@ class _MainLayoutState extends State<MainLayout> {
       }
     }
 
-    // 3. Jump to POS Screen (Alt + P by default)
-    if (posActivator.accepts(event, HardwareKeyboard.instance) ||
-        (isAlt && !isCtrl && key == LogicalKeyboardKey.keyP)) {
+    // 3. Jump to POS Screen (F4 by default)
+    if (posActivator.accepts(event, HardwareKeyboard.instance)) {
       _openPos();
+      return true;
+    }
+
+    // 3b. Quick screen navigation shortcuts (stay inside MainLayout with fixed Sidebar)
+    if (invoicesActivator.accepts(event, HardwareKeyboard.instance)) {
+      _handleItemTap('الفواتير والمرتجعات', const InvoicesReturnsHubScreen(), false, null);
+      return true;
+    }
+    if (installmentsActivator.accepts(event, HardwareKeyboard.instance) &&
+        _featureEnabled(_latestFeatures, FeatureKeys.installments)) {
+      _handleItemTap('التقسيط', const InstallmentsListScreen(), false, null);
+      return true;
+    }
+    if (productsActivator.accepts(event, HardwareKeyboard.instance) &&
+        _safeIsAdmin() &&
+        _featureEnabled(_latestFeatures, FeatureKeys.inventory)) {
+      _handleItemTap('المنتجات والتصنيفات', const ProductListScreen(), false, null);
+      return true;
+    }
+    if (inventoryActivator.accepts(event, HardwareKeyboard.instance) &&
+        _safeIsAdmin() &&
+        _featureEnabled(_latestFeatures, FeatureKeys.inventory)) {
+      _handleItemTap('إدارة المخزون', const InventoryScreen(), false, null);
+      return true;
+    }
+    if (expensesActivator.accepts(event, HardwareKeyboard.instance) &&
+        _featureEnabled(_latestFeatures, FeatureKeys.expenses)) {
+      _handleItemTap('إدارة المصروفات', const ExpensesScreen(), false, null);
+      return true;
+    }
+    if (reportsActivator.accepts(event, HardwareKeyboard.instance) &&
+        _safeIsAdmin() &&
+        _featureEnabled(_latestFeatures, FeatureKeys.reports)) {
+      _handleItemTap('التقارير والتحليل', const ReportsScreen(), false, null);
       return true;
     }
 

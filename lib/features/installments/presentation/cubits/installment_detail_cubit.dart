@@ -21,6 +21,7 @@ class InstallmentDetailState extends Equatable {
   final int paidTowardsScheduleCashPiasters;
   final bool isCancelling;
   final bool isSettling;
+  final bool isRescheduling;
   final String? errorMessage;
 
   const InstallmentDetailState({
@@ -34,6 +35,7 @@ class InstallmentDetailState extends Equatable {
     this.paidTowardsScheduleCashPiasters = 0,
     this.isCancelling = false,
     this.isSettling = false,
+    this.isRescheduling = false,
     this.errorMessage,
   });
 
@@ -48,6 +50,7 @@ class InstallmentDetailState extends Equatable {
     int? paidTowardsScheduleCashPiasters,
     bool? isCancelling,
     bool? isSettling,
+    bool? isRescheduling,
     String? errorMessage,
   }) {
     return InstallmentDetailState(
@@ -63,6 +66,7 @@ class InstallmentDetailState extends Equatable {
           paidTowardsScheduleCashPiasters ?? this.paidTowardsScheduleCashPiasters,
       isCancelling: isCancelling ?? this.isCancelling,
       isSettling: isSettling ?? this.isSettling,
+      isRescheduling: isRescheduling ?? this.isRescheduling,
       errorMessage: errorMessage,
     );
   }
@@ -79,6 +83,7 @@ class InstallmentDetailState extends Equatable {
         paidTowardsScheduleCashPiasters,
         isCancelling,
         isSettling,
+        isRescheduling,
         errorMessage,
       ];
 }
@@ -124,34 +129,8 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
     final paymentsRes = await _facade.listPayments(contractId);
     final payments = paymentsRes.getOrElse(() => []);
 
-    // Derive the exact contract total interest from remaining + non-down payments - principal.
-    // This faithfully reproduces the original schedule regardless of whether the contract
-    // was created with percentTotal, percentMonthly, or fixed interest.
-    final nonDownPaymentsTotal = payments
-        .where((p) => p.receiptNumber != 'DOWN_PAYMENT')
-        .fold<int>(0, (sum, p) => sum + p.amountPiasters);
-    final paidTowardsScheduleCash = payments
-        .where((p) =>
-            p.receiptNumber != 'DOWN_PAYMENT' &&
-            p.receiptNumber != 'INTEREST_WAIVER' &&
-            p.paymentMethod != 'waiver')
-        .fold<int>(0, (sum, p) => sum + p.amountPiasters);
-    final totalScheduledObligation = contract.remainingPiasters + nonDownPaymentsTotal;
-    final exactTotalInterest = (totalScheduledObligation - contract.principalPiasters)
-        .clamp(0, totalScheduledObligation);
-
-    // Calculate schedule (first installment due next month after startDate)
-    final scheduleRes = _facade.calculateSchedule(
-      principalPiasters: contract.totalPiasters,
-      durationMonths: contract.durationMonths,
-      interestModel: InstallmentInterestModel.fixed,
-      interestValue: exactTotalInterest,
-      downPaymentPiasters: contract.downPaymentPiasters,
-      startDate: contract.startDate,
-    );
-    final schedule = scheduleRes.getOrElse(() => []);
-    final allocations = InstallmentCalculator.allocatePaymentsToSchedule(
-      schedule: schedule,
+    final built = InstallmentCalculator.buildScheduleWithReschedule(
+      contract: contract,
       payments: payments,
     );
 
@@ -159,15 +138,46 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
       status: InstallmentDetailStatus.success,
       contract: contract,
       customerName: customerName,
-      schedule: schedule,
-      allocations: allocations,
+      schedule: built.schedule,
+      allocations: built.allocations,
       payments: payments,
-      totalContractInterestPiasters: exactTotalInterest,
-      paidTowardsScheduleCashPiasters: paidTowardsScheduleCash,
+      totalContractInterestPiasters: built.totalContractInterestPiasters,
+      paidTowardsScheduleCashPiasters: built.paidTowardsScheduleCashPiasters,
     ));
   }
 
   Future<void> refresh() => load();
+
+  Future<bool> rescheduleContract({
+    required int newInstallmentsCount,
+    required int newIntervalDays,
+    required DateTime newFirstDueDate,
+    int extensionFeePiasters = 0,
+    String? notes,
+    required String pin,
+  }) async {
+    emit(state.copyWith(isRescheduling: true, errorMessage: null));
+    final res = await _facade.rescheduleContract(
+      contractId: contractId,
+      newInstallmentsCount: newInstallmentsCount,
+      newIntervalDays: newIntervalDays,
+      newFirstDueDate: newFirstDueDate,
+      extensionFeePiasters: extensionFeePiasters,
+      notes: notes,
+      pin: pin,
+    );
+    return res.fold(
+      (failure) {
+        emit(state.copyWith(isRescheduling: false, errorMessage: failure.message));
+        return false;
+      },
+      (_) {
+        emit(state.copyWith(isRescheduling: false));
+        load();
+        return true;
+      },
+    );
+  }
 
   Future<bool> settleEarly({
     required int waivedInterestPiasters,

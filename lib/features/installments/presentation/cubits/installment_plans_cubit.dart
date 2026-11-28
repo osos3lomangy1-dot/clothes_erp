@@ -65,6 +65,7 @@ class InstallmentPlansCubit extends Cubit<InstallmentPlansState> {
     required String name,
     String? description,
     required int durationMonths,
+    int intervalDays = 0,
     required int downPaymentPiasters,
     required int interestBp,
   }) async {
@@ -73,6 +74,7 @@ class InstallmentPlansCubit extends Cubit<InstallmentPlansState> {
       name: name,
       description: description,
       durationMonths: durationMonths,
+      intervalDays: intervalDays,
       downPaymentPiasters: downPaymentPiasters,
       interestBp: interestBp,
     );

@@ -5696,6 +5696,7 @@ class _CartPanelState extends State<_CartPanel> {
       durationMonths: config.durationMonths,
       startDate: DateTime.now(),
       pin: config.pin,
+      intervalDays: config.intervalDays,
     );
 
     if (!mounted) return;
@@ -5747,6 +5748,7 @@ class _CartPanelState extends State<_CartPanel> {
           interestValue: contract.interestBp,
           downPaymentPiasters: contract.downPaymentPiasters,
           startDate: contract.startDate,
+          intervalDays: contract.intervalDays,
         );
         final schedule = scheduleRes.fold((_) => <InstallmentScheduleEntry>[], (s) => s);
 

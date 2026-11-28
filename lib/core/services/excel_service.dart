@@ -10,6 +10,7 @@ import '../database/branch_provider.dart';
 import '../database/tx_writer.dart';
 import '../di/injection.dart';
 import 'excel_style_helper.dart';
+import 'safe_excel_reader.dart';
 
 class ExcelProductRow {
   final String productName;
@@ -211,23 +212,23 @@ class ExcelService {
 
   Future<ExcelImportAnalysis> analyzeExcel(Uint8List bytes) async {
     final db = getIt<AppDatabase>();
-    final excel = Excel.decodeBytes(bytes);
+    final workbook = SafeExcelReader.read(bytes);
 
-    Sheet? targetSheet;
-    for (final table in excel.tables.keys) {
+    List<List<String>>? targetRows;
+    for (final table in workbook.sheets.keys) {
       if (table == 'المنتجات' || table.toLowerCase().contains('product')) {
-        targetSheet = excel.tables[table];
+        targetRows = workbook.sheets[table];
         break;
       }
     }
-    targetSheet ??= excel.tables.values.firstOrNull;
+    targetRows ??= workbook.sheets.values.firstOrNull;
 
-    if (targetSheet == null || targetSheet.rows.isEmpty) {
+    if (targetRows == null || targetRows.isEmpty) {
       throw Exception('ملف الإكسيل فارغ أو لا يحتوي على أوراق عمل صالحة');
     }
 
     // Determine column indices from header row
-    final headerRow = targetSheet.rows.first;
+    final headerRow = targetRows.first;
     int colProd = -1;
     int colCat = -1;
     int colSku = -1;
@@ -239,7 +240,7 @@ class ExcelService {
     int colMin = -1;
 
     for (int i = 0; i < headerRow.length; i++) {
-      final h = _cellToString(headerRow[i]).toLowerCase();
+      final h = headerRow[i].toLowerCase();
       if (h.contains('منتج') ||
           h.contains('product') ||
           h.contains('name') ||
@@ -306,24 +307,22 @@ class ExcelService {
     if (colQty == -1) colQty = 7;
 
     final parsedRows = <ExcelProductRow>[];
-    for (int r = 1; r < targetSheet.rows.length; r++) {
-      final row = targetSheet.rows[r];
+    for (int r = 1; r < targetRows.length; r++) {
+      final row = targetRows[r];
       if (row.isEmpty) continue;
 
-      final name = colProd < row.length ? _cellToString(row[colProd]) : '';
+      final name = colProd < row.length ? row[colProd] : '';
       if (name.trim().isEmpty) continue; // skip empty rows
 
-      final cat = colCat < row.length ? _cellToString(row[colCat]) : 'عام';
-      final sku = colSku < row.length ? _cellToString(row[colSku]) : '';
-      final size = colSize < row.length ? _cellToString(row[colSize]) : 'Free';
-      final color = colColor < row.length
-          ? _cellToString(row[colColor])
-          : 'افتراضي';
-      final cost = colCost < row.length ? _cellToDouble(row[colCost]) : 0.0;
-      final sell = colSell < row.length ? _cellToDouble(row[colSell]) : 0.0;
-      final qty = colQty < row.length ? _cellToInt(row[colQty]) : 0;
+      final cat = colCat < row.length ? row[colCat] : 'عام';
+      final sku = colSku < row.length ? row[colSku] : '';
+      final size = colSize < row.length ? row[colSize] : 'Free';
+      final color = colColor < row.length ? row[colColor] : 'افتراضي';
+      final cost = colCost < row.length ? _strToDouble(row[colCost]) : 0.0;
+      final sell = colSell < row.length ? _strToDouble(row[colSell]) : 0.0;
+      final qty = colQty < row.length ? _strToInt(row[colQty]) : 0;
       final minStock = colMin >= 0 && colMin < row.length
-          ? _cellToInt(row[colMin])
+          ? _strToInt(row[colMin])
           : 5;
 
       final effectiveSku = sku.trim().isNotEmpty
@@ -599,22 +598,13 @@ class ExcelService {
     );
   }
 
-  String _cellToString(Data? cell) {
-    if (cell == null || cell.value == null) return '';
-    final val = cell.value;
-    if (val is TextCellValue) return val.value.text ?? '';
-    return val.toString().trim();
-  }
-
-  double _cellToDouble(Data? cell) {
-    if (cell == null || cell.value == null) return 0.0;
-    final str = _cellToString(cell).replaceAll(RegExp(r'[^\d.]'), '');
+  double _strToDouble(String raw) {
+    final str = raw.replaceAll(RegExp(r'[^\d.]'), '');
     return double.tryParse(str) ?? 0.0;
   }
 
-  int _cellToInt(Data? cell) {
-    if (cell == null || cell.value == null) return 0;
-    final str = _cellToString(cell).replaceAll(RegExp(r'[^\d]'), '');
+  int _strToInt(String raw) {
+    final str = raw.replaceAll(RegExp(r'[^\d]'), '');
     return int.tryParse(str) ?? 0;
   }
 
