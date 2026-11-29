@@ -239,7 +239,12 @@ void main() {
         }
       });
 
-      final featureGate = FeatureGate(db, TxWriter(db));
+      final featureGate = FeatureGate(
+        db,
+        _StubAuthLocalDataSource(),
+        TxWriter(db),
+        _StubBranchProvider(),
+      );
       final backupSvc = LocalBackupService(
         db,
         featureGate,
