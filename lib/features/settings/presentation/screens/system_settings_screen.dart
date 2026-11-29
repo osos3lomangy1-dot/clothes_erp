@@ -5968,41 +5968,44 @@ class _UpdateChannelSettingsCardState extends State<_UpdateChannelSettingsCard> 
           color: _isBeta ? Colors.indigo.shade200 : const Color(0xFFE2E8F0),
         ),
       ),
-      child: SwitchListTile(
-        key: const Key('beta_update_channel_switch'),
-        contentPadding: EdgeInsets.zero,
-        title: Row(
-          children: [
-            const Text(
-              'استقبال التحديثات التجريبية (Beta)',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: _isBeta
-                    ? Colors.indigo.withValues(alpha: 0.12)
-                    : Colors.teal.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(8),
+      child: Material(
+        color: Colors.transparent,
+        child: SwitchListTile(
+          key: const Key('beta_update_channel_switch'),
+          contentPadding: EdgeInsets.zero,
+          title: Row(
+            children: [
+              const Text(
+                'استقبال التحديثات التجريبية (Beta)',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
               ),
-              child: Text(
-                _isBeta ? 'Beta' : 'Stable',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: _isBeta ? Colors.indigo : Colors.teal,
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: _isBeta
+                      ? Colors.indigo.withValues(alpha: 0.12)
+                      : Colors.teal.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  _isBeta ? 'Beta' : 'Stable',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: _isBeta ? Colors.indigo : Colors.teal,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
+          subtitle: const Text(
+            'فعّل هذا الخيار على جهاز الاختبار فقط لتجربة التحديثات الجديدة قبل إطلاقها لبقية المحلات.',
+            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+          ),
+          value: _isBeta,
+          onChanged: _loading ? null : _toggleBeta,
         ),
-        subtitle: const Text(
-          'فعّل هذا الخيار على جهاز الاختبار فقط لتجربة التحديثات الجديدة قبل إطلاقها لبقية المحلات.',
-          style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-        ),
-        value: _isBeta,
-        onChanged: _loading ? null : _toggleBeta,
       ),
     );
   }
