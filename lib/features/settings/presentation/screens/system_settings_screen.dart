@@ -1351,7 +1351,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
                           if (_isMasterAdmin(context)) ...[
                             const SizedBox(height: 20),
                             _sectionTitle('قناة التحديثات (تجريبية Beta / مستقرة Stable)'),
-                            const _UpdateChannelSettingsCard(),
+                            _UpdateChannelSettingsCard(userId: userId),
                             const SizedBox(height: 24),
                             _sectionTitle('منطقة العمليات المتقدمة للآدمن (تهيئة النظام وتصفير البيانات)'),
                             _AdminDangerZoneResetCard(userId: userId),
@@ -5902,7 +5902,9 @@ class _TelegramBotSettingsCardState extends State<_TelegramBotSettingsCard> {
 }
 
 class _UpdateChannelSettingsCard extends StatefulWidget {
-  const _UpdateChannelSettingsCard();
+  final String userId;
+
+  const _UpdateChannelSettingsCard({required this.userId});
 
   @override
   State<_UpdateChannelSettingsCard> createState() =>
@@ -5938,6 +5940,7 @@ class _UpdateChannelSettingsCardState extends State<_UpdateChannelSettingsCard> 
       await getIt<FeatureGate>().setMeta(
         AppUpdateService.updateChannelMetaKey,
         nextChannel,
+        userId: widget.userId,
       );
     }
     if (!mounted) return;
