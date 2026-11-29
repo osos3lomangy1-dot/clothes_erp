@@ -428,7 +428,7 @@ void main() {
             {
               'tag_name': 'v1.3.0-beta+7',
               'draft': false,
-              'prerelease': true,
+              'prerelease': false,
               'body': 'إصدار تجريبي',
               'assets': [
                 {
