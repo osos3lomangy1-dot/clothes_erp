@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:clothes_erp/core/services/app_update_service.dart';
 import 'package:clothes_erp/core/services/widgets/app_update_dialog.dart';
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -710,6 +712,47 @@ void main() {
       );
       expect(betaInfo, isNotNull);
       expect(betaInfo!.latestVersion, '1.0.10');
+    });
+
+    test('downloadUpdate falls back to windowsCurlDownloader on TLS HandshakeException and verifies SHA-256', () async {
+      final tempDir = await Directory.systemTemp.createTemp('update_curl_dl_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) await tempDir.delete(recursive: true);
+      });
+
+      final payloadBytes = utf8.encode('fake-installer-binary-for-curl-test');
+      final expectedSha = sha256.convert(payloadBytes).toString().toLowerCase();
+
+      var curlCalled = false;
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.unknown,
+                error: const HandshakeException('CERTIFICATE_VERIFY_FAILED'),
+              ),
+            );
+          },
+        ),
+      );
+
+      final path = await AppUpdateService.downloadUpdate(
+        'https://example.com/Bay3ahERP_Setup_v1.0.10.exe',
+        dio: dio,
+        supportDirectory: tempDir,
+        expectedSha256: expectedSha,
+        targetVersion: '1.0.10',
+        windowsCurlDownloader: (url, filePath) async {
+          curlCalled = true;
+          await File(filePath).writeAsBytes(payloadBytes);
+        },
+      );
+
+      expect(curlCalled, isTrue);
+      expect(File(path).existsSync(), isTrue);
     });
   });
 }

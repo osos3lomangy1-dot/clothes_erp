@@ -631,6 +631,45 @@ class AppUpdateService {
     return digest.toString().toLowerCase();
   }
 
+  static Future<void> _defaultWindowsCurlDownload(
+    String url,
+    String filePath,
+  ) async {
+    final result = await Process.run(
+      'curl.exe',
+      [
+        '--location',
+        '--silent',
+        '--show-error',
+        '--fail',
+        '--ssl-no-revoke',
+        '--connect-timeout',
+        '25',
+        '--output',
+        filePath,
+        url,
+      ],
+      runInShell: false,
+    );
+    if (result.exitCode != 0) {
+      throw Exception(
+        'فشل تحميل التحديث عبر Windows curl: ${result.stderr}'.trim(),
+      );
+    }
+  }
+
+  static bool _isTlsOrHandshakeFailure(Object error) {
+    if (error is HandshakeException || error is TlsException) return true;
+    if (error is DioException &&
+        (error.error is HandshakeException || error.error is TlsException)) {
+      return true;
+    }
+    final msg = error.toString();
+    return msg.contains('HandshakeException') ||
+        msg.contains('CERTIFICATE_VERIFY_FAILED') ||
+        msg.contains('TlsException');
+  }
+
   static Future<String> downloadUpdate(
     String url, {
     void Function(double progress)? onProgress,
@@ -642,6 +681,7 @@ class AppUpdateService {
     int maxRetries = 3,
     Directory? supportDirectory,
     Future<void> Function(String url, String filePath)? fileDownloader,
+    Future<void> Function(String url, String filePath)? windowsCurlDownloader,
   }) async {
     if (hashFetchFailed) {
       throw Exception(
@@ -682,16 +722,29 @@ class AppUpdateService {
         if (fileDownloader != null) {
           await fileDownloader(url, filePath);
         } else {
-          await client.download(
-            url,
-            filePath,
-            cancelToken: cancelToken,
-            onReceiveProgress: (received, total) {
-              if (total > 0) {
-                onProgress?.call((received / total).clamp(0.0, 1.0));
-              }
-            },
-          );
+          try {
+            await client.download(
+              url,
+              filePath,
+              cancelToken: cancelToken,
+              onReceiveProgress: (received, total) {
+                if (total > 0) {
+                  onProgress?.call((received / total).clamp(0.0, 1.0));
+                }
+              },
+            );
+          } catch (dlErr) {
+            final canUseCurlFallback = _isTlsOrHandshakeFailure(dlErr) &&
+                (windowsCurlDownloader != null ||
+                    (Platform.isWindows &&
+                        !Platform.environment.containsKey('FLUTTER_TEST')));
+            if (!canUseCurlFallback) rethrow;
+            onProgress?.call(0.3);
+            await (windowsCurlDownloader != null
+                ? windowsCurlDownloader(url, filePath)
+                : _defaultWindowsCurlDownload(url, filePath));
+            onProgress?.call(1.0);
+          }
         }
 
         final downloadedFile = File(filePath);
