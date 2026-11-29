@@ -1,0 +1,112 @@
+name: Promote Beta to Production (Fast)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to promote (e.g. 1.0.10) — leave empty to promote current Beta'
+        required: false
+        default: ''
+
+jobs:
+  promote:
+    name: 🚀 Promote Beta Release to Production
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python & Google Drive Uploader Deps
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Google Drive uploader dependencies
+        run: pip install google-api-python-client google-auth
+
+      - name: Promote GitHub Release, Verify SHA-256 & Publish version.json
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if (-not $env:RELEASES_TOKEN) {
+            Write-Error "RELEASES_REPO_TOKEN is required."
+            exit 1
+          }
+
+          $headers = @{
+            Authorization = "Bearer $($env:RELEASES_TOKEN)"
+            Accept        = "application/vnd.github+json"
+            "User-Agent"  = "Bay3ahERP-Promote-CI"
+          }
+
+          # 1. Read version_beta.json from releases repo
+          $betaApiUrl = "https://api.github.com/repos/osos3lomangy1-dot/osos3lomangy1-dot.github.io/contents/version_beta.json"
+          $betaFile = Invoke-RestMethod -Uri $betaApiUrl -Headers $headers -Method Get
+          $betaRaw = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($betaFile.content -replace '\s', '')))
+          $betaJson = $betaRaw | ConvertFrom-Json
+
+          $targetVersion = if ($env:INPUT_VERSION -and $env:INPUT_VERSION.Trim() -ne '') {
+            $env:INPUT_VERSION.Trim().TrimStart('v')
+          } else {
+            $betaJson.latest_version
+          }
+
+          if (-not $targetVersion) {
+            Write-Error "Could not determine target version to promote."
+            exit 1
+          }
+          Write-Host "Promoting version: v$targetVersion"
+
+          # 2. Mark GitHub Release as Official Production (prerelease = false)
+          $releaseUrl = "https://api.github.com/repos/osos3lomangy1-dot/osos3lomangy1-dot.github.io/releases/tags/v$targetVersion"
+          $release = Invoke-RestMethod -Uri $releaseUrl -Headers $headers -Method Get
+          $patchBody = @{ prerelease = $false; draft = $false } | ConvertTo-Json
+          Invoke-RestMethod -Uri "https://api.github.com/repos/osos3lomangy1-dot/osos3lomangy1-dot.github.io/releases/$($release.id)" -Headers $headers -Method Patch -Body $patchBody -ContentType "application/json" | Out-Null
+          Write-Host "✅ Marked GitHub Release v$targetVersion as Official Production (prerelease=false)"
+
+          # 3. Download exact Setup .exe from the Release and verify SHA-256
+          $setupAsset = $release.assets | Where-Object { $_.name -like "Bay3ahERP_Setup_v*.exe" } | Select-Object -First 1
+          if (-not $setupAsset) {
+            Write-Error "No Bay3ahERP_Setup_v*.exe asset found in release v$targetVersion"
+            exit 1
+          }
+          $localSetup = Join-Path $env:RUNNER_TEMP $setupAsset.name
+          Invoke-WebRequest -Uri $setupAsset.browser_download_url -Headers $headers -OutFile $localSetup
+          $actualSha = (Get-FileHash -Path $localSetup -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($betaJson.sha256 -and ($betaJson.latest_version -eq $targetVersion)) {
+            $expectedSha = $betaJson.sha256.Trim().ToLowerInvariant()
+            if ($actualSha -ne $expectedSha) {
+              Write-Error "SHA-256 mismatch! Expected: $expectedSha, Actual: $actualSha"
+              exit 1
+            }
+          }
+          Write-Host "✅ Verified Setup SHA-256: $actualSha"
+          "PROMOTED_SETUP_PATH=$localSetup" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          # 4. Publish version.json from version_beta.json
+          $prodApiUrl = "https://api.github.com/repos/osos3lomangy1-dot/osos3lomangy1-dot.github.io/contents/version.json"
+          $existingSha = $null
+          try {
+            $existing = Invoke-RestMethod -Uri $prodApiUrl -Headers $headers -Method Get
+            $existingSha = $existing.sha
+          } catch {}
+
+          $base64Prod = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($betaRaw))
+          $putBody = @{
+            message = "chore: promote v$targetVersion to Production (version.json)"
+            content = $base64Prod
+          }
+          if ($existingSha) { $putBody.sha = $existingSha }
+          Invoke-RestMethod -Uri $prodApiUrl -Headers $headers -Method Put -Body ($putBody | ConvertTo-Json -Depth 4) -ContentType "application/json; charset=utf-8" | Out-Null
+          Write-Host "✅ Published version.json for v$targetVersion"
+
+      - name: Upload Promoted Setup to Google Drive (Replace Old)
+        env:
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+        run: python tool/upload_release_to_gdrive.py "${{ env.PROMOTED_SETUP_PATH }}"
