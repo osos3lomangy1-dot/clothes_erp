@@ -311,9 +311,19 @@ class DatabaseResetService {
       return;
     }
     final exe = Platform.resolvedExecutable;
+    final batFile = File(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}bay3ah_restart_${DateTime.now().millisecondsSinceEpoch}.bat',
+    );
+    final script = '''
+@echo off
+timeout /t 1 /nobreak >nul
+start "" "$exe"
+del "%~f0"
+''';
+    await batFile.writeAsString(script);
     await Process.start(
       'cmd',
-      ['/c', 'timeout /t 1 /nobreak >nul && start "" "$exe"'],
+      ['/c', batFile.path],
       mode: ProcessStartMode.detached,
     );
     exit(0);

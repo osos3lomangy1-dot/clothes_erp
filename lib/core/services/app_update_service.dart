@@ -698,9 +698,19 @@ class AppUpdateService {
 
     final lower = newExePath.toLowerCase();
     if (isInstallerPackagePath(newExePath)) {
+      final dir = await getApplicationSupportDirectory();
+      final batFile = File(
+        '${dir.path}${Platform.pathSeparator}launch_installer_${DateTime.now().millisecondsSinceEpoch}.bat',
+      );
+      await batFile.writeAsString('''
+@echo off
+timeout /t 1 /nobreak >nul
+start "" "$newExePath"
+del "%~f0"
+''');
       await Process.start(
         'cmd',
-        ['/c', 'timeout /t 1 /nobreak >nul && start "" "$newExePath"'],
+        ['/c', batFile.path],
         mode: ProcessStartMode.detached,
       );
       exit(0);
@@ -729,9 +739,18 @@ class AppUpdateService {
         }
       }
       final targetToOpen = foundInstaller ?? extractDir.path;
+      final batFile = File(
+        '${dir.path}${Platform.pathSeparator}launch_zip_update_${DateTime.now().millisecondsSinceEpoch}.bat',
+      );
+      await batFile.writeAsString('''
+@echo off
+timeout /t 1 /nobreak >nul
+start "" "$targetToOpen"
+del "%~f0"
+''');
       await Process.start(
         'cmd',
-        ['/c', 'timeout /t 1 /nobreak >nul && start "" "$targetToOpen"'],
+        ['/c', batFile.path],
         mode: ProcessStartMode.detached,
       );
       exit(0);
