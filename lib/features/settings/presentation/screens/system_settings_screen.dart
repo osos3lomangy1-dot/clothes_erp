@@ -5910,7 +5910,10 @@ class _AdminDangerZoneResetCardState extends State<_AdminDangerZoneResetCard> {
   bool _resetStock = false;
   bool _isProcessing = false;
 
-  Future<void> _openPurgeConfirmation(BuildContext context) async {
+  Future<void> _openPurgeConfirmation(
+    BuildContext context, {
+    bool isFullReset = false,
+  }) async {
     final passwordCtrl = TextEditingController();
     final phraseCtrl = TextEditingController();
     String? localError;
@@ -5926,14 +5929,16 @@ class _AdminDangerZoneResetCardState extends State<_AdminDangerZoneResetCard> {
 
             return AlertDialog(
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              title: const Row(
+              title: Row(
                 children: [
-                  Icon(Icons.warning_rounded, color: AppColors.error),
-                  SizedBox(width: 8),
+                  const Icon(Icons.warning_rounded, color: AppColors.error),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'تأكيد تصفير البيانات التجريبية',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+                      isFullReset
+                          ? 'تأكيد ضبط المصنع الشامل (مسح كل البيانات)'
+                          : 'تأكيد تصفير البيانات التجريبية',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
                     ),
                   ),
                 ],
@@ -5952,15 +5957,17 @@ class _AdminDangerZoneResetCardState extends State<_AdminDangerZoneResetCard> {
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(color: const Color(0xFFFCA5A5)),
                         ),
-                        child: const Row(
+                        child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(Icons.shield_outlined, color: AppColors.error, size: 20),
-                            SizedBox(width: 8),
+                            const Icon(Icons.shield_outlined, color: AppColors.error, size: 20),
+                            const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'تنبيه أمان صارم: سيتم تفريغ كافة المبيعات، الورديات، حركات الخزينة، والمصروفات التجريبية. سيتم الاحتفاظ بحسابات المستخدمين والأصناف والتصنيفات والعملاء والموردين.',
-                                style: TextStyle(fontSize: 12.5, color: Color(0xFF991B1B)),
+                                isFullReset
+                                    ? 'تحذير نهائي: سيتم مسح جميع المنتجات، التصنيفات، العملاء، الموردين، الفواتير، الأقساط، العروض، والمستخدمين غير الآدمن بالكامل، وإعادة تشغيل البرنامج تلقائياً.'
+                                    : 'تنبيه أمان صارم: سيتم تفريغ كافة المبيعات، الورديات، حركات الخزينة، والمصروفات التجريبية. سيتم الاحتفاظ بحسابات المستخدمين والأصناف والتصنيفات والعملاء والموردين، وسيُعاد تشغيل البرنامج لتحديث كل الشاشات.',
+                                style: const TextStyle(fontSize: 12.5, color: Color(0xFF991B1B)),
                               ),
                             ),
                           ],
@@ -6057,10 +6064,14 @@ class _AdminDangerZoneResetCardState extends State<_AdminDangerZoneResetCard> {
                               return;
                             }
 
-                            final result = await resetService.purgeTestData(
-                              userId: widget.userId,
-                              resetStock: _resetStock,
-                            );
+                            final result = isFullReset
+                                ? await resetService.fullFactoryReset(
+                                    userId: widget.userId,
+                                  )
+                                : await resetService.purgeTestData(
+                                    userId: widget.userId,
+                                    resetStock: _resetStock,
+                                  );
 
                             if (ctx.mounted) {
                               Navigator.of(ctx).pop();
@@ -6073,11 +6084,12 @@ class _AdminDangerZoneResetCardState extends State<_AdminDangerZoneResetCard> {
                                   content: Text(
                                     '${result.message}\nتم حفظ النسخة الاحتياطية في: ${result.backupFilePath}',
                                   ),
-                                  duration: const Duration(seconds: 5),
+                                  duration: const Duration(seconds: 3),
                                 ),
                               );
                               context.read<SettingsCubit>().start();
                             }
+                            await DatabaseResetService.restartAppAfterReset();
                           } catch (e) {
                             setDialogState(() {
                               _isProcessing = false;
@@ -6188,20 +6200,41 @@ class _AdminDangerZoneResetCardState extends State<_AdminDangerZoneResetCard> {
             ),
           ),
           const SizedBox(height: 14),
-          ElevatedButton.icon(
-            key: const Key('purge_test_data_button'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.error,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-            onPressed: () => _openPurgeConfirmation(context),
-            icon: const Icon(Icons.delete_sweep_rounded, size: 18),
-            label: const Text(
-              'تصفير العمليات والبيانات التجريبية',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            children: [
+              ElevatedButton.icon(
+                key: const Key('purge_test_data_button'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.error,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: () => _openPurgeConfirmation(context),
+                icon: const Icon(Icons.delete_sweep_rounded, size: 18),
+                label: const Text(
+                  'تصفير العمليات والبيانات التجريبية',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              OutlinedButton.icon(
+                key: const Key('full_factory_reset_button'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF991B1B),
+                  side: const BorderSide(color: AppColors.error, width: 1.5),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: () => _openPurgeConfirmation(context, isFullReset: true),
+                icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                label: const Text(
+                  'ضبط المصنع الشامل (مسح كل البيانات)',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
           ),
         ],
       ),

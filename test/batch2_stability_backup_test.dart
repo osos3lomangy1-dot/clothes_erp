@@ -6,6 +6,8 @@ import 'package:clothes_erp/core/database/branch_provider.dart';
 import 'package:clothes_erp/core/database/tx_writer.dart';
 import 'package:clothes_erp/core/features/feature_gate.dart';
 import 'package:clothes_erp/core/services/crash_logger_service.dart';
+import 'package:clothes_erp/core/services/database_reset_service.dart';
+import 'package:clothes_erp/core/services/local_backup_service.dart';
 import 'package:clothes_erp/core/utils/quantity_guard.dart';
 import 'package:clothes_erp/features/auth/data/datasources/auth_local_data_source.dart';
 import 'package:clothes_erp/features/auth/data/models/user_model.dart';
@@ -225,6 +227,78 @@ void main() {
       expect(QuantityGuard.isLikelyBarcodeQuantity(6221000000001), isTrue);
       expect(QuantityGuard.isLikelyBarcodeQuantity(99999), isFalse);
       expect(QuantityGuard.isLikelyBarcodeQuantity(1), isFalse);
+    });
+
+    test('DatabaseResetService purgeTestData & fullFactoryReset clear stale metadata and catalog', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final tempDir = await Directory.systemTemp.createTemp('reset_test_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final backupSvc = LocalBackupService(
+        db,
+        customBackupDirProvider: () async => tempDir,
+      );
+      final resetSvc = DatabaseResetService(db, backupSvc);
+
+      final now = DateTime.now();
+      await db.into(db.categories).insert(
+            CategoriesCompanion.insert(
+              id: 'cat-1',
+              branchId: 'branch-1',
+              name: 'ملابس',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.appMeta).insert(
+            AppMetaCompanion.insert(
+              key: 'installment_promissory_notes',
+              value: '{"c1":{"v":1}}',
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.appMeta).insert(
+            AppMetaCompanion.insert(
+              key: 'installments.plans_meta',
+              value: '{"p1":{"intervalDays":7}}',
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.appMeta).insert(
+            AppMetaCompanion.insert(
+              key: 'idempotency.tx.op1',
+              value: '{"saleId":"s1"}',
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.appMeta).insert(
+            AppMetaCompanion.insert(
+              key: 'license.key',
+              value: 'VALID-KEY',
+              updatedAt: now,
+            ),
+          );
+
+      // Level 1: purgeTestData keeps catalog & plans_meta, clears promissory_notes & idempotency
+      await resetSvc.purgeTestData(userId: 'admin', resetStock: false);
+      expect((await db.select(db.categories).get()).length, 1);
+      final afterPurgeMeta = await db.select(db.appMeta).get();
+      expect(afterPurgeMeta.any((r) => r.key == 'installment_promissory_notes'), isFalse);
+      expect(afterPurgeMeta.any((r) => r.key == 'idempotency.tx.op1'), isFalse);
+      expect(afterPurgeMeta.any((r) => r.key == 'installments.plans_meta'), isTrue);
+      expect(afterPurgeMeta.any((r) => r.key == 'license.key'), isTrue);
+
+      // Level 2: fullFactoryReset wipes catalog and plans_meta too, while keeping license
+      await resetSvc.fullFactoryReset(userId: 'admin');
+      expect((await db.select(db.categories).get()), isEmpty);
+      final afterFullMeta = await db.select(db.appMeta).get();
+      expect(afterFullMeta.any((r) => r.key == 'installments.plans_meta'), isFalse);
+      expect(afterFullMeta.any((r) => r.key == 'license.key'), isTrue);
     });
   });
 }

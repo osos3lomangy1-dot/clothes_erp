@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -675,26 +676,91 @@ class AppUpdateService {
 
     throw Exception('فشل التحقق من ملف التحديث؛ يرجى المحاولة لاحقاً.');
   }
-  /// Applies a downloaded update by replacing the current executable (portable/self-update)
-  /// and restarts the app. Intended for Windows portable builds.
+  static bool isInstallerPackagePath(String path) {
+    final lower = path.toLowerCase();
+    return lower.endsWith('.msix') ||
+        (lower.endsWith('.exe') &&
+            (lower.contains('setup') || lower.contains('installer')));
+  }
+
+  /// Applies a downloaded update:
+  /// - If [newExePath] is an installer (`*setup*.exe`, `*installer*.exe`, `.msix`),
+  ///   launches it directly and exits so Inno Setup/MSIX updates cleanly without
+  ///   attempting to overwrite `Program Files` via `move`.
+  /// - If [newExePath] is a `.zip`, extracts it and launches any installer inside
+  ///   (or opens the extracted folder if portable).
+  /// - Otherwise (portable `.exe`), replaces the current executable with a bounded
+  ///   retry count (max 10 attempts) so it never hangs in an infinite CMD loop.
   static Future<void> applyUpdateAndRestart(String newExePath) async {
     if (!Platform.isWindows) {
       throw UnsupportedError('Self-update restart is only supported on Windows');
     }
+
+    final lower = newExePath.toLowerCase();
+    if (isInstallerPackagePath(newExePath)) {
+      await Process.start(
+        'cmd',
+        ['/c', 'timeout /t 1 /nobreak >nul && start "" "$newExePath"'],
+        mode: ProcessStartMode.detached,
+      );
+      exit(0);
+    }
+
+    if (lower.endsWith('.zip')) {
+      final dir = await getApplicationSupportDirectory();
+      final extractDir = Directory(
+        '${dir.path}${Platform.pathSeparator}extract_update_${DateTime.now().millisecondsSinceEpoch}',
+      );
+      await extractDir.create(recursive: true);
+      final bytes = await File(newExePath).readAsBytes();
+      final archive = ZipDecoder().decodeBytes(bytes);
+      String? foundInstaller;
+      for (final file in archive) {
+        final outPath = '${extractDir.path}${Platform.pathSeparator}${file.name}';
+        if (file.isFile) {
+          final outFile = File(outPath);
+          await outFile.parent.create(recursive: true);
+          await outFile.writeAsBytes(file.content as List<int>);
+          if (foundInstaller == null && isInstallerPackagePath(outPath)) {
+            foundInstaller = outPath;
+          }
+        } else {
+          await Directory(outPath).create(recursive: true);
+        }
+      }
+      final targetToOpen = foundInstaller ?? extractDir.path;
+      await Process.start(
+        'cmd',
+        ['/c', 'timeout /t 1 /nobreak >nul && start "" "$targetToOpen"'],
+        mode: ProcessStartMode.detached,
+      );
+      exit(0);
+    }
+
     final currentExe = Platform.resolvedExecutable;
     final dir = await getApplicationSupportDirectory();
-    final scriptPath = '${dir.path}${Platform.pathSeparator}apply_update_${DateTime.now().millisecondsSinceEpoch}.bat';
+    final scriptPath =
+        '${dir.path}${Platform.pathSeparator}apply_update_${DateTime.now().millisecondsSinceEpoch}.bat';
     final script = '''
 @echo off
+setlocal
+set /a tries=0
 timeout /t 2 /nobreak >nul
 :retry
 move /y "$newExePath" "$currentExe" >nul 2>&1
 if errorlevel 1 (
+  set /a tries+=1
+  if %tries% geq 10 goto fail
   timeout /t 1 /nobreak >nul
   goto retry
 )
 start "" "$currentExe"
 del "%~f0"
+exit /b 0
+:fail
+start "" "${File(newExePath).parent.path}"
+del "%~f0"
+exit /b 1
 ''';
     await File(scriptPath).writeAsString(script);
     await Process.start('cmd', ['/c', scriptPath], mode: ProcessStartMode.detached);

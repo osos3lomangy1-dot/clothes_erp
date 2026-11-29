@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
@@ -117,6 +119,10 @@ class DatabaseResetService {
           'pre_order_items',
           'pre_orders',
           'pre_order_batches',
+          'delivery_orders',
+          'repair_tickets',
+          'repair_logs',
+          'wallet_transactions',
           'sync_queue',
         ];
 
@@ -127,6 +133,13 @@ class DatabaseResetService {
             // Table may not have been created yet in offline installations
           }
         }
+
+        // Clear stale installment metadata & idempotency keys tied to purged transactions
+        try {
+          await _db.customStatement(
+            "DELETE FROM app_meta WHERE key = 'installment_promissory_notes' OR key LIKE 'idempotency.tx.%';",
+          );
+        } catch (_) {}
 
         // Reset balances and loyalty points
         await _db.customStatement('UPDATE customers SET loyalty_points = 0;');
@@ -229,6 +242,13 @@ class DatabaseResetService {
           'pre_order_items',
           'pre_orders',
           'pre_order_batches',
+          'delivery_orders',
+          'repair_tickets',
+          'repair_logs',
+          'wallet_transactions',
+          'wallets',
+          'partner_transactions',
+          'partners',
           'sync_queue',
         ];
 
@@ -237,6 +257,13 @@ class DatabaseResetService {
             await _db.customStatement('DELETE FROM $table;');
           } catch (_) {}
         }
+
+        // Clear contract/plan metadata & idempotency keys while preserving license & store settings
+        try {
+          await _db.customStatement(
+            "DELETE FROM app_meta WHERE key = 'installment_promissory_notes' OR key = 'installments.plans_meta' OR key LIKE 'idempotency.tx.%';",
+          );
+        } catch (_) {}
 
         // Delete non-admin users
         try {
@@ -275,5 +302,20 @@ class DatabaseResetService {
       timestamp: now,
       resetStock: true,
     );
+  }
+
+  /// Restarts the Windows desktop application cleanly after a reset so all
+  /// in-memory Cubits, caches, and streams reinitialize from the wiped DB.
+  static Future<void> restartAppAfterReset() async {
+    if (!Platform.isWindows || Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
+    final exe = Platform.resolvedExecutable;
+    await Process.start(
+      'cmd',
+      ['/c', 'timeout /t 1 /nobreak >nul && start "" "$exe"'],
+      mode: ProcessStartMode.detached,
+    );
+    exit(0);
   }
 }

@@ -629,6 +629,33 @@ void main() {
         findsOneWidget,
       );
     });
+
+    test('isInstallerPackagePath detects Setup/Installer/MSIX packages vs portable exe', () {
+      expect(
+        AppUpdateService.isInstallerPackagePath(
+          r'C:\Users\u\AppData\Roaming\Bay3ahERP_Setup_v1.0.7.exe',
+        ),
+        isTrue,
+      );
+      expect(
+        AppUpdateService.isInstallerPackagePath(
+          '/tmp/update_123_installer.exe',
+        ),
+        isTrue,
+      );
+      expect(
+        AppUpdateService.isInstallerPackagePath('/tmp/bay3ah.msix'),
+        isTrue,
+      );
+      expect(
+        AppUpdateService.isInstallerPackagePath('/tmp/bay3ah.exe'),
+        isFalse,
+      );
+      expect(
+        AppUpdateService.isInstallerPackagePath('/tmp/bay3ah.zip'),
+        isFalse,
+      );
+    });
   });
 }
 
