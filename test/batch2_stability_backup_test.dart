@@ -239,9 +239,11 @@ void main() {
         }
       });
 
+      final featureGate = FeatureGate(db, TxWriter(db));
       final backupSvc = LocalBackupService(
         db,
-        customBackupDirProvider: () async => tempDir,
+        featureGate,
+        defaultBackupDirProvider: () async => tempDir,
       );
       final resetSvc = DatabaseResetService(db, backupSvc);
 
