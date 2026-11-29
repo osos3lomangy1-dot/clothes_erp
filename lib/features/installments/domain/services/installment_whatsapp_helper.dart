@@ -1,7 +1,23 @@
 import '../../../../core/utils/money.dart';
 
+class WhatsAppRecipientOption {
+  final String label;
+  final String role;
+  final String phone;
+  final bool isGuarantor;
+  final String? guarantorName;
+
+  const WhatsAppRecipientOption({
+    required this.label,
+    required this.role,
+    required this.phone,
+    this.isGuarantor = false,
+    this.guarantorName,
+  });
+}
+
 /// Builds formatted WhatsApp reminder links and polite Arabic messages
-/// for upcoming or overdue installment payments.
+/// for upcoming or overdue installment payments (customer & guarantor).
 class InstallmentWhatsAppHelper {
   const InstallmentWhatsAppHelper._();
 
@@ -10,6 +26,7 @@ class InstallmentWhatsAppHelper {
   /// Returns `null` if [rawPhone] has no valid digits.
   static String? formatWhatsAppPhone(String? rawPhone) {
     if (rawPhone == null) return null;
+    if (rawPhone.trim().startsWith('__NO_PHONE__')) return null;
     var digits = rawPhone.replaceAll(RegExp(r'[^0-9]'), '');
     if (digits.isEmpty) return null;
 
@@ -25,6 +42,60 @@ class InstallmentWhatsAppHelper {
     return digits;
   }
 
+  /// Collects all valid unique phone recipients (primary, secondary, guarantor).
+  static List<WhatsAppRecipientOption> collectRecipients({
+    String? primaryPhone,
+    String? secondaryPhone,
+    String? guarantorName,
+    String? guarantorPhone,
+  }) {
+    final list = <WhatsAppRecipientOption>[];
+    final seenPhones = <String>{};
+
+    void addIfValid({
+      required String? rawPhone,
+      required String label,
+      required String role,
+      bool isGuarantor = false,
+      String? gName,
+    }) {
+      final norm = formatWhatsAppPhone(rawPhone);
+      if (norm == null || norm.isEmpty || seenPhones.contains(norm)) return;
+      seenPhones.add(norm);
+      list.add(
+        WhatsAppRecipientOption(
+          label: label,
+          role: role,
+          phone: rawPhone!.trim(),
+          isGuarantor: isGuarantor,
+          guarantorName: gName,
+        ),
+      );
+    }
+
+    addIfValid(
+      rawPhone: primaryPhone,
+      label: 'العميل (الرقم الأساسي)',
+      role: 'العميل',
+    );
+    addIfValid(
+      rawPhone: secondaryPhone,
+      label: 'العميل (رقم إضافي)',
+      role: 'العميل',
+    );
+    addIfValid(
+      rawPhone: guarantorPhone,
+      label: (guarantorName != null && guarantorName.trim().isNotEmpty)
+          ? 'الضامن: ${guarantorName.trim()}'
+          : 'الضامن',
+      role: 'الضامن',
+      isGuarantor: true,
+      gName: guarantorName,
+    );
+
+    return list;
+  }
+
   static String buildReminderMessage({
     required String storeName,
     required String customerName,
@@ -32,6 +103,8 @@ class InstallmentWhatsAppHelper {
     DateTime? dueDate,
     bool isOverdue = false,
     int? overduePiasters,
+    bool isGuarantor = false,
+    String? guarantorName,
   }) {
     final safeStore = storeName.trim().isNotEmpty ? storeName.trim() : 'المتجر';
     final safeCustomer =
@@ -40,6 +113,22 @@ class InstallmentWhatsAppHelper {
     final dateStr = dueDate != null
         ? '${dueDate.year}/${dueDate.month.toString().padLeft(2, '0')}/${dueDate.day.toString().padLeft(2, '0')}'
         : null;
+
+    if (isGuarantor) {
+      final safeGuarantor =
+          (guarantorName != null && guarantorName.trim().isNotEmpty)
+              ? guarantorName.trim()
+              : 'الكريم';
+      final effectiveAmountStr = isOverdue
+          ? Money(overduePiasters ?? dueAmountPiasters).toDisplay()
+          : amountStr;
+      final statusWord = isOverdue ? 'متأخر' : 'مستحق';
+      final datePart = dateStr != null ? ' بتاريخ *$dateStr*' : '';
+      return 'السلام عليكم أ/ $safeGuarantor،\n'
+          'نتواصل معكم من *$safeStore* بصفتكم الضامن للعميل أ/ *$safeCustomer*.\n'
+          'نود تذكيركم بلطف بوجود قسط $statusWord بقيمة *$effectiveAmountStr ج.م*$datePart على عقد العميل.\n'
+          'نرجو التكرم بالمتابعة والتنسيق للسداد. شكراً جزيلاً لتعاونكم.';
+    }
 
     if (isOverdue) {
       final overdueStr =
@@ -64,6 +153,8 @@ class InstallmentWhatsAppHelper {
     DateTime? dueDate,
     bool isOverdue = false,
     int? overduePiasters,
+    bool isGuarantor = false,
+    String? guarantorName,
   }) {
     final formattedPhone = formatWhatsAppPhone(phone);
     if (formattedPhone == null || formattedPhone.isEmpty) return null;
@@ -75,6 +166,8 @@ class InstallmentWhatsAppHelper {
       dueDate: dueDate,
       isOverdue: isOverdue,
       overduePiasters: overduePiasters,
+      isGuarantor: isGuarantor,
+      guarantorName: guarantorName,
     );
     return Uri.parse(
       'https://wa.me/$formattedPhone?text=${Uri.encodeComponent(message)}',

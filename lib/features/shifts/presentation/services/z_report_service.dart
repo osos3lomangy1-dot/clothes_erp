@@ -336,6 +336,8 @@ class ZReportService {
     );
   }
 
+  static const String ownerWhatsAppMetaKey = 'shift.zreport.owner_whatsapp';
+
   /// Generates pre-formatted Arabic WhatsApp summary text.
   static String generateWhatsAppText(ShiftSummaryEntity summary) {
     final storeName = AppBranding.current.appName;

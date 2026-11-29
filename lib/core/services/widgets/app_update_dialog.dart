@@ -45,6 +45,9 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     try {
       final path = await AppUpdateService.downloadUpdate(
         urlStr,
+        expectedSha256: widget.updateInfo.sha256,
+        targetVersion: widget.updateInfo.latestVersion,
+        hashFetchFailed: widget.updateInfo.hashFetchFailed,
         cancelToken: _cancelToken,
         onProgress: (p) {
           if (!mounted) return;

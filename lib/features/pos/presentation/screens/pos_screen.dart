@@ -12,6 +12,9 @@ import '../../../../core/database/tx_writer.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/utils/keyboard_focus_helper.dart';
 import '../../../../core/utils/money.dart';
+import '../../../../core/utils/quantity_guard.dart';
+import '../../../../core/utils/sound_alert_helper.dart';
+import '../../../../core/widgets/mobile_wifi_scanner_dialog.dart';
 import '../../../inventory/data/services/device_serial_service.dart';
 import '../../../inventory/presentation/widgets/used_device_intake_dialog.dart';
 import '../../../auth/presentation/cubits/auth_cubit.dart';
@@ -24,6 +27,7 @@ import '../../../customers/data/datasources/customers_local_data_source.dart';
 import '../../../product_variants/domain/entities/variant_entity.dart';
 import '../../domain/entities/sale_item_entity.dart';
 import '../../domain/services/kitchen_order_ticket_service.dart';
+import '../../domain/services/pos_discount_guard.dart';
 import '../../../products/domain/entities/product_entity.dart';
 import '../cubits/pos_cubit.dart';
 import '../widgets/fast_matrix_variant_picker_dialog.dart';
@@ -247,7 +251,7 @@ class _PosViewState extends State<_PosView> {
   }
 
   void _notifyBarcodeNotFound(String code) {
-    SystemSound.play(SystemSoundType.alert);
+    SoundAlertHelper.playErrorBeep();
     if (!mounted) return;
     AppFloatingToast.show(
       context,
@@ -1544,6 +1548,28 @@ class _PosViewState extends State<_PosView> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            OutlinedButton.icon(
+                              key: const Key('pos_wifi_scanner_btn'),
+                              icon: Icon(Icons.qr_code_scanner_rounded, color: AppColors.primary, size: 18),
+                              label: const Text(
+                                'سكانر الموبايل',
+                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                              ),
+                              onPressed: () {
+                                MobileWifiScannerDialog.show(
+                                  context,
+                                  onBarcodeScanned: (code) async {
+                                    final added = await _handleBarcodeOrImeiCode(code);
+                                    if (!mounted) return;
+                                    if (!added) {
+                                      _notifyBarcodeNotFound(code);
+                                    }
+                                    _requestSearchFocus();
+                                  },
+                                );
+                              },
+                            ),
+                            const SizedBox(width: 8),
                             if (_mobileImeiEnabled) ...[
                               OutlinedButton.icon(
                                 key: const Key('pos_trade_in_btn'),
@@ -4609,6 +4635,7 @@ class _CartPanelState extends State<_CartPanel> {
   String _hospitalityOrderType = 'dineIn';
   String? _tableNumber = '1';
   int _selectedTipPiasters = 0;
+  bool _isCheckoutSubmitting = false;
   String _sectorMode = RetailSector.apparel;
   StreamSubscription? _featuresSubscription;
   StreamSubscription<String?>? _sectorSub;
@@ -5130,7 +5157,7 @@ class _CartPanelState extends State<_CartPanel> {
   void triggerCheckout() {
     if (!mounted) return;
     final state = context.read<PosCubit>().state;
-    if (state.cart.isEmpty || state.isProcessing) return;
+    if (state.cart.isEmpty || state.isProcessing || _isCheckoutSubmitting) return;
     _handleCheckout(state);
   }
 
@@ -5292,86 +5319,140 @@ class _CartPanelState extends State<_CartPanel> {
     }
   }
 
-  Future<void> _handleCheckout(PosState state) async {
-    if (_paymentMethod == 'installment') {
-      await _handleInstallmentCheckout();
-      return;
-    }
-    if (_paymentMethod == 'split') {
-      await _handleSplitCheckout(state);
-      return;
-    }
-    if (_paymentMethod == 'credit') {
-      await _handleCreditCheckout(state);
-      return;
-    }
-    if (state.cart.isEmpty || state.isProcessing) return;
+  Future<bool> _validateCashierDiscountAndCostGuard(PosState state) async {
+    final authState = context.read<AuthCubit>().state;
+    final isCashier = authState is AuthAuthenticated &&
+        authState.user.role.toLowerCase() == 'cashier';
+    if (!isCashier) return true;
 
-    String? cashierId;
-    try {
-      final authState = context.read<AuthCubit>().state;
-      if (authState is AuthAuthenticated) {
-        cashierId = authState.user.id;
-      }
-    } catch (_) {}
-
+    final perms = CashierPermissionsService.current;
     final posCubit = context.read<PosCubit>();
-    final ok = await posCubit.checkout(
-      cashierId: cashierId,
-      paymentMethod: _paymentMethod,
+    final guardResult = PosDiscountGuard.evaluate(
+      cart: state.cart,
+      costLookup: (variantId) =>
+          posCubit.getVariantById(variantId)?.costPrice ?? 0,
+      subtotalPiasters: state.subtotal,
+      totalPiasters: state.total,
+      maxDiscountPercent: perms.maxDiscountPercent,
+      preventBelowCostSale: perms.preventBelowCostSale,
     );
-    if (ok && mounted) {
-      _receivedCtrl.clear();
-      _discountCtrl.clear();
-      setState(() => _isWholesaleMode = false);
 
-      if (_bills.length > 1) {
-        _closeBill(_activeBillIndex);
-      } else {
-        _bills[0] = PosHeldBill(id: _bills[0].id, title: 'فاتورة 1');
-      }
-
-      final invoicesRepo = getIt<InvoicesRepository>();
-      final res = await invoicesRepo.getInvoices(limit: 1);
-      InvoiceDetailsEntity? latestInvoice;
-      res.fold(
-        (_) {},
-        (list) => latestInvoice = list.isNotEmpty ? list.first : null,
+    if (guardResult.exceedsMaxDiscount && !_managerDiscountApproved) {
+      final approved = await ManagerAuthHelper.requestManagerApproval(
+        context,
+        title: 'تجاوز الحد الأقصى للخصم (اعتماد المدير)',
+        message:
+            'نسبة الخصم الإجمالية (${guardResult.actualDiscountPercent.toStringAsFixed(1)}%) تتجاوز الحد المسموح للكاشير (${perms.maxDiscountPercent.toStringAsFixed(0)}%). يرجى إدخال الرقم السري للمدير للمتابعة.',
       );
-      latestInvoice = _enrichHospitalityInvoice(latestInvoice, state);
-      await _recordTipCashMovement(latestInvoice);
+      if (!approved || !mounted) return false;
+      _managerDiscountApproved = true;
+    }
 
-      if (_deliveryOrder != null) {
-        final deliveryRepo = getIt<DeliveryRepository>();
-        final orderRef =
-            latestInvoice?.shortRef ??
-            'ORD-${DateTime.now().millisecondsSinceEpoch % 100000}';
-        await deliveryRepo.createDeliveryOrder(
-          _deliveryOrder!.copyWith(
-            saleId: latestInvoice?.id,
-            orderRef: orderRef,
-            orderTotalPiasters: latestInvoice?.total ?? state.total,
-          ),
-        );
-        setState(() => _deliveryOrder = null);
+    if (guardResult.hasBelowCostSale && !_managerDiscountApproved) {
+      final approved = await ManagerAuthHelper.requestManagerApproval(
+        context,
+        title: 'البيع بأقل من التكلفة (اعتماد المدير)',
+        message:
+            'صافي سعر البيع بعد توزيع الخصم للصنف (${guardResult.belowCostItemName ?? ''}) أقل من التكلفة الفعلية. يرجى اعتماد المدير بالرقم السري للمتابعة.',
+      );
+      if (!approved || !mounted) return false;
+      _managerDiscountApproved = true;
+    }
+
+    return true;
+  }
+
+  Future<void> _handleCheckout(PosState state) async {
+    if (state.cart.isEmpty || state.isProcessing || _isCheckoutSubmitting) return;
+    setState(() => _isCheckoutSubmitting = true);
+    try {
+      final guardOk = await _validateCashierDiscountAndCostGuard(state);
+      if (!guardOk || !mounted) return;
+      if (_paymentMethod == 'installment') {
+        await _handleInstallmentCheckout();
+        return;
       }
-
-      if (latestInvoice != null) {
-        widget.onInvoiceCompleted?.call(latestInvoice!);
+      if (_paymentMethod == 'split') {
+        await _handleSplitCheckout(state);
+        return;
       }
+      if (_paymentMethod == 'credit') {
+        await _handleCreditCheckout(state);
+        return;
+      }
+      if (state.cart.isEmpty || state.isProcessing) return;
 
-      if (latestInvoice != null && mounted) {
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => SaleSuccessDialog(invoice: latestInvoice!),
+      String? cashierId;
+      try {
+        final authState = context.read<AuthCubit>().state;
+        if (authState is AuthAuthenticated) {
+          cashierId = authState.user.id;
+        }
+      } catch (_) {}
+
+      final posCubit = context.read<PosCubit>();
+      final ok = await posCubit.checkout(
+        cashierId: cashierId,
+        paymentMethod: _paymentMethod,
+        managerApproved: _managerDiscountApproved,
+      );
+      if (ok && mounted) {
+        _receivedCtrl.clear();
+        _discountCtrl.clear();
+        setState(() => _isWholesaleMode = false);
+
+        if (_bills.length > 1) {
+          _closeBill(_activeBillIndex);
+        } else {
+          _bills[0] = PosHeldBill(id: _bills[0].id, title: 'فاتورة 1');
+        }
+
+        final invoicesRepo = getIt<InvoicesRepository>();
+        final res = await invoicesRepo.getInvoices(limit: 1);
+        InvoiceDetailsEntity? latestInvoice;
+        res.fold(
+          (_) {},
+          (list) => latestInvoice = list.isNotEmpty ? list.first : null,
         );
-      } else if (mounted) {
-        AppFloatingToast.show(
-          context,
-          message: 'تم إتمام عملية البيع بنجاح!',
-          type: ToastType.success,
-        );
+        latestInvoice = _enrichHospitalityInvoice(latestInvoice, state);
+        await _recordTipCashMovement(latestInvoice);
+
+        if (_deliveryOrder != null) {
+          final deliveryRepo = getIt<DeliveryRepository>();
+          final orderRef =
+              latestInvoice?.shortRef ??
+              'ORD-${DateTime.now().millisecondsSinceEpoch % 100000}';
+          await deliveryRepo.createDeliveryOrder(
+            _deliveryOrder!.copyWith(
+              saleId: latestInvoice?.id,
+              orderRef: orderRef,
+              orderTotalPiasters: latestInvoice?.total ?? state.total,
+            ),
+          );
+          setState(() => _deliveryOrder = null);
+        }
+
+        if (latestInvoice != null) {
+          widget.onInvoiceCompleted?.call(latestInvoice!);
+        }
+
+        if (latestInvoice != null && mounted) {
+          showDialog(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => SaleSuccessDialog(invoice: latestInvoice!),
+          );
+        } else if (mounted) {
+          AppFloatingToast.show(
+            context,
+            message: 'تم إتمام عملية البيع بنجاح!',
+            type: ToastType.success,
+          );
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isCheckoutSubmitting = false);
       }
     }
   }
@@ -5399,6 +5480,7 @@ class _CartPanelState extends State<_CartPanel> {
       cashierId: cashierId,
       splits: splits,
       paymentMethod: 'split',
+      managerApproved: _managerDiscountApproved,
     );
     if (ok && mounted) {
       _receivedCtrl.clear();
@@ -5639,6 +5721,7 @@ class _CartPanelState extends State<_CartPanel> {
       cashierId: cashierId,
       splits: splits,
       paymentMethod: 'credit',
+      managerApproved: _managerDiscountApproved,
     );
 
     if (ok && mounted) {
@@ -5797,6 +5880,7 @@ class _CartPanelState extends State<_CartPanel> {
     SaleEntity? createdSale;
     final success = await posCubit.checkout(
       paymentMethod: 'installment',
+      managerApproved: _managerDiscountApproved,
       onSaleCreated: (sale) => createdSale = sale,
     );
 
@@ -5824,6 +5908,9 @@ class _CartPanelState extends State<_CartPanel> {
       startDate: DateTime.now(),
       pin: config.pin,
       intervalDays: config.intervalDays,
+      secondaryPhone: config.secondaryPhone,
+      guarantorName: config.guarantorName,
+      guarantorPhone: config.guarantorPhone,
     );
 
     if (!mounted) return;
@@ -7718,7 +7805,9 @@ class _CartPanelState extends State<_CartPanel> {
                                 height: 46,
                                 child: ElevatedButton.icon(
                                   onPressed:
-                                      state.cart.isEmpty || state.isProcessing
+                                      state.cart.isEmpty ||
+                                              state.isProcessing ||
+                                              _isCheckoutSubmitting
                                           ? null
                                           : () => _handleCheckout(state),
                                   style: ElevatedButton.styleFrom(
@@ -8834,6 +8923,16 @@ class _CartItemTileState extends State<_CartItemTile> {
     final parsedDouble = double.tryParse(val);
     if (parsedDouble == null || parsedDouble <= 0) {
       _qtyCtrl.text = '${widget.item.isReturn ? "-" : ""}${_formatQty(widget.item.effectiveQuantity)}';
+      return;
+    }
+
+    if (QuantityGuard.isLikelyBarcodeQuantity(parsedDouble.toInt())) {
+      _qtyCtrl.text = '${widget.item.isReturn ? "-" : ""}${_formatQty(widget.item.effectiveQuantity)}';
+      AppFloatingToast.show(
+        context,
+        message: QuantityGuard.barcodeInQuantityMessage,
+        type: ToastType.warning,
+      );
       return;
     }
 

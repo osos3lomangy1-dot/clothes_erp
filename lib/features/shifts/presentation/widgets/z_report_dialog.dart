@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/di/injection.dart';
+import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
+import '../../../installments/domain/services/installment_whatsapp_helper.dart';
 import '../../domain/entities/shift_summary_entity.dart';
 import '../services/z_report_service.dart';
 
@@ -360,6 +363,7 @@ class ZReportDialog extends StatelessWidget {
                     // WhatsApp Share Button
                     Expanded(
                       child: ElevatedButton.icon(
+                        key: const Key('z_report_whatsapp_button'),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF25D366),
                           foregroundColor: Colors.white,
@@ -368,11 +372,10 @@ class ZReportDialog extends StatelessWidget {
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
-                        onPressed: () =>
-                            ZReportService.shareViaWhatsApp(summary),
+                        onPressed: () => _handleShareWhatsApp(context),
                         icon: const Icon(Icons.chat_rounded, size: 18),
                         label: const Text(
-                          'واتساب',
+                          'إرسال الملخص واتساب',
                           style: TextStyle(fontWeight: FontWeight.bold),
                         ),
                       ),
@@ -384,6 +387,82 @@ class ZReportDialog extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Future<void> _handleShareWhatsApp(BuildContext context) async {
+    String? savedPhone;
+    if (getIt.isRegistered<FeatureGate>()) {
+      try {
+        savedPhone = await getIt<FeatureGate>().getMeta(
+          ZReportService.ownerWhatsAppMetaKey,
+        );
+      } catch (_) {}
+    }
+
+    if (!context.mounted) return;
+    if (savedPhone == null || savedPhone.trim().isEmpty) {
+      final phoneCtrl = TextEditingController();
+      final result = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text(
+            'رقم واتساب صاحب المحل',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'أدخل رقم واتساب صاحب المحل لحفظه وإرسال ملخص الوردية إليه تلقائياً (أو اتركه فارغاً لاختيار جهة الاتصال من واتساب):',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: phoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'رقم الواتساب (مثال: 01012345678)',
+                  prefixIcon: Icon(Icons.chat_rounded),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: const Text('إرسال بدون حفظ رقم'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(phoneCtrl.text.trim()),
+              child: const Text('حفظ وإرسال'),
+            ),
+          ],
+        ),
+      );
+      phoneCtrl.dispose();
+      if (result == null) return;
+      final formatted = InstallmentWhatsAppHelper.formatWhatsAppPhone(result);
+      savedPhone = formatted;
+      if (formatted != null &&
+          formatted.isNotEmpty &&
+          getIt.isRegistered<FeatureGate>()) {
+        await getIt<FeatureGate>().setMeta(
+          ZReportService.ownerWhatsAppMetaKey,
+          formatted,
+          userId: summary.shift.cashierId,
+        );
+      }
+    } else {
+      savedPhone =
+          InstallmentWhatsAppHelper.formatWhatsAppPhone(savedPhone) ?? savedPhone;
+    }
+
+    await ZReportService.shareViaWhatsApp(
+      summary,
+      phoneNumber: savedPhone,
     );
   }
 

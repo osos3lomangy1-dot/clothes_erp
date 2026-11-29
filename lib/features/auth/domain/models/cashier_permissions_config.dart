@@ -26,6 +26,12 @@ class CashierPermissionsConfig {
   /// Allow cashier to view purchases and supplier invoices
   final bool allowViewPurchases;
 
+  /// Maximum discount percentage allowed for cashier without manager approval (0..100)
+  final double maxDiscountPercent;
+
+  /// Prevent cashier from selling items below their cost price without manager approval
+  final bool preventBelowCostSale;
+
   const CashierPermissionsConfig({
     this.allowCreditSale = false,
     this.allowInstallments = false,
@@ -35,6 +41,8 @@ class CashierPermissionsConfig {
     this.allowViewInvoicesHistory = false,
     this.allowManualDiscount = false,
     this.allowViewPurchases = false,
+    this.maxDiscountPercent = 100.0,
+    this.preventBelowCostSale = false,
   });
 
   CashierPermissionsConfig copyWith({
@@ -46,6 +54,8 @@ class CashierPermissionsConfig {
     bool? allowViewInvoicesHistory,
     bool? allowManualDiscount,
     bool? allowViewPurchases,
+    double? maxDiscountPercent,
+    bool? preventBelowCostSale,
   }) {
     return CashierPermissionsConfig(
       allowCreditSale: allowCreditSale ?? this.allowCreditSale,
@@ -57,6 +67,8 @@ class CashierPermissionsConfig {
           allowViewInvoicesHistory ?? this.allowViewInvoicesHistory,
       allowManualDiscount: allowManualDiscount ?? this.allowManualDiscount,
       allowViewPurchases: allowViewPurchases ?? this.allowViewPurchases,
+      maxDiscountPercent: maxDiscountPercent ?? this.maxDiscountPercent,
+      preventBelowCostSale: preventBelowCostSale ?? this.preventBelowCostSale,
     );
   }
 
@@ -70,10 +82,13 @@ class CashierPermissionsConfig {
       'allowViewInvoicesHistory': allowViewInvoicesHistory,
       'allowManualDiscount': allowManualDiscount,
       'allowViewPurchases': allowViewPurchases,
+      'maxDiscountPercent': maxDiscountPercent,
+      'preventBelowCostSale': preventBelowCostSale,
     };
   }
 
   factory CashierPermissionsConfig.fromMap(Map<String, dynamic> map) {
+    final maxPct = (map['maxDiscountPercent'] as num?)?.toDouble() ?? 100.0;
     return CashierPermissionsConfig(
       allowCreditSale: map['allowCreditSale'] as bool? ?? false,
       allowInstallments: map['allowInstallments'] as bool? ?? false,
@@ -84,6 +99,8 @@ class CashierPermissionsConfig {
           map['allowViewInvoicesHistory'] as bool? ?? false,
       allowManualDiscount: map['allowManualDiscount'] as bool? ?? false,
       allowViewPurchases: map['allowViewPurchases'] as bool? ?? false,
+      maxDiscountPercent: maxPct.clamp(0.0, 100.0),
+      preventBelowCostSale: map['preventBelowCostSale'] as bool? ?? false,
     );
   }
 

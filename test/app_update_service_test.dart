@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:clothes_erp/core/services/app_update_service.dart';
 import 'package:clothes_erp/core/services/widgets/app_update_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 void main() {
   group('AppUpdateService - Version Comparison Tests', () {
@@ -518,6 +521,113 @@ void main() {
       expect(unreachableInfo, isNotNull);
       expect(unreachableInfo!.latestVersion, '2.2.0');
       expect(unreachableInfo.latestBuildNumber, 22);
+    });
+
+    test('sets explicit Arabic error messages for HandshakeException, TimeoutException, and SocketException', () async {
+      final tlsClient = MockClient((_) async {
+        throw const HandshakeException('CERTIFICATE_VERIFY_FAILED');
+      });
+      final resTls = await AppUpdateService.fetchFromGitHubReleases(
+        client: tlsClient,
+      );
+      expect(resTls, isNull);
+      expect(
+        AppUpdateService.lastCheckErrorMessage,
+        'تعذر التحقق من أمان الاتصال؛ يرجى التأكد من ضبط تاريخ وساعة الجهاز أو تحديث شهادات ويندوز.',
+      );
+
+      final timeoutClient = MockClient((_) async {
+        throw TimeoutException('Request timed out');
+      });
+      final resTimeout = await AppUpdateService.fetchFromGitHubReleases(
+        client: timeoutClient,
+      );
+      expect(resTimeout, isNull);
+      expect(
+        AppUpdateService.lastCheckErrorMessage,
+        'انتهت مهلة الاتصال بسيرفر التحديثات؛ يرجى المحاولة مرة أخرى.',
+      );
+
+      final socketClient = MockClient((_) async {
+        throw const SocketException('Failed host lookup');
+      });
+      final resSocket = await AppUpdateService.fetchFromGitHubReleases(
+        client: socketClient,
+      );
+      expect(resSocket, isNull);
+      expect(
+        AppUpdateService.lastCheckErrorMessage,
+        'تعذر الوصول للإنترنت أو لسيرفر التحديثات، يرجى التأكد من الاتصال.',
+      );
+    });
+
+    test('uses injectable Windows curl fallback when HandshakeException occurs', () async {
+      final tlsFailingClient = MockClient((_) async {
+        throw const HandshakeException('unable to get local issuer certificate');
+      });
+
+      var curlCalledWith = '';
+      final info = await AppUpdateService.fetchFromGitHubReleases(
+        client: tlsFailingClient,
+        windowsCurlFetcher: (url) async {
+          curlCalledWith = url;
+          return jsonEncode({
+            'latest_version': '2.5.0',
+            'latest_build_number': 25,
+            'download_url': 'https://osos3lomangy1-dot.github.io/setup_v2.5.0.exe',
+            'release_notes': 'تحديث عبر curl fallback',
+            'enabled': true,
+          });
+        },
+      );
+
+      expect(curlCalledWith, 'https://osos3lomangy1-dot.github.io/version.json');
+      expect(info, isNotNull);
+      expect(info!.latestVersion, '2.5.0');
+      expect(info.latestBuildNumber, 25);
+      expect(AppUpdateService.lastCheckErrorMessage, isNull);
+    });
+
+    testWidgets('checkForUpdate manual check shows explicit TLS/clock error message in SnackBar', (tester) async {
+      final tlsFailingClient = MockClient((_) async {
+        throw const HandshakeException('CERTIFICATE_VERIFY_FAILED');
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () {
+                  AppUpdateService.checkForUpdate(
+                    ctx,
+                    forceCheck: true,
+                    showNoUpdateToast: true,
+                    mockHttpClient: tlsFailingClient,
+                    mockPackageInfo: PackageInfo(
+                      appName: 'clothes_erp',
+                      packageName: 'com.bay3ah.erp',
+                      version: '1.0.0',
+                      buildNumber: '1',
+                    ),
+                  );
+                },
+                child: const Text('فحص التحديثات'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('فحص التحديثات'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'تعذر التحقق من أمان الاتصال؛ يرجى التأكد من ضبط تاريخ وساعة الجهاز أو تحديث شهادات ويندوز.',
+        ),
+        findsOneWidget,
+      );
     });
   });
 }

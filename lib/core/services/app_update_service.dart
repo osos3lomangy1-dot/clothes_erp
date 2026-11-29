@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import '../constants/app_colors.dart';
+import 'crash_logger_service.dart';
 import 'widgets/app_update_dialog.dart';
 
 class AppUpdateInfo {
@@ -17,6 +20,8 @@ class AppUpdateInfo {
   final String releaseNotes;
   final bool isForceUpdate;
   final bool enabled;
+  final String? sha256;
+  final bool hashFetchFailed;
 
   const AppUpdateInfo({
     required this.latestVersion,
@@ -27,9 +32,30 @@ class AppUpdateInfo {
     this.releaseNotes = '',
     this.isForceUpdate = false,
     this.enabled = true,
+    this.sha256,
+    this.hashFetchFailed = false,
   });
 
+  AppUpdateInfo copyWith({
+    String? sha256,
+    bool? hashFetchFailed,
+  }) {
+    return AppUpdateInfo(
+      latestVersion: latestVersion,
+      latestBuildNumber: latestBuildNumber,
+      minRequiredVersion: minRequiredVersion,
+      minRequiredBuildNumber: minRequiredBuildNumber,
+      downloadUrl: downloadUrl,
+      releaseNotes: releaseNotes,
+      isForceUpdate: isForceUpdate,
+      enabled: enabled,
+      sha256: sha256 ?? this.sha256,
+      hashFetchFailed: hashFetchFailed ?? this.hashFetchFailed,
+    );
+  }
+
   factory AppUpdateInfo.fromMap(Map<String, dynamic> data) {
+    final rawSha = (data['sha256'] as String?)?.trim().toLowerCase();
     return AppUpdateInfo(
       latestVersion: data['latest_version'] as String? ?? (data['version'] as String? ?? '1.0.0'),
       latestBuildNumber: (data['latest_build_number'] as num?)?.toInt() ??
@@ -41,6 +67,7 @@ class AppUpdateInfo {
       releaseNotes: data['release_notes'] as String? ?? (data['notes'] as String? ?? ''),
       isForceUpdate: data['is_force_update'] as bool? ?? (data['force_update'] as bool? ?? false),
       enabled: data['enabled'] as bool? ?? true,
+      sha256: (rawSha != null && rawSha.isNotEmpty) ? rawSha : null,
     );
   }
 
@@ -54,6 +81,7 @@ class AppUpdateInfo {
       'release_notes': releaseNotes,
       'is_force_update': isForceUpdate,
       'enabled': enabled,
+      if (sha256 != null) 'sha256': sha256,
       'updated_at': DateTime.now().toIso8601String(),
     };
   }
@@ -121,6 +149,62 @@ class AppUpdateService {
   static const String _fallbackVersionJsonUrl =
       'https://osos3lomangy1-dot.github.io/version.json';
   static const Duration _requestTimeout = Duration(seconds: 20);
+
+  /// Last human-readable Arabic error message recorded during update check.
+  static String? lastCheckErrorMessage;
+
+  static String classifyNetworkError(Object error) {
+    if (error is HandshakeException || error is TlsException) {
+      return 'تعذر التحقق من أمان الاتصال؛ يرجى التأكد من ضبط تاريخ وساعة الجهاز أو تحديث شهادات ويندوز.';
+    }
+    if (error is TimeoutException) {
+      return 'انتهت مهلة الاتصال بسيرفر التحديثات؛ يرجى المحاولة مرة أخرى.';
+    }
+    if (error is SocketException) {
+      return 'تعذر الوصول للإنترنت أو لسيرفر التحديثات، يرجى التأكد من الاتصال.';
+    }
+    final text = error.toString().toLowerCase();
+    if (text.contains('handshakeexception') ||
+        text.contains('tlsexception') ||
+        text.contains('certificate')) {
+      return 'تعذر التحقق من أمان الاتصال؛ يرجى التأكد من ضبط تاريخ وساعة الجهاز أو تحديث شهادات ويندوز.';
+    }
+    if (text.contains('timeoutexception') || text.contains('timed out')) {
+      return 'انتهت مهلة الاتصال بسيرفر التحديثات؛ يرجى المحاولة مرة أخرى.';
+    }
+    if (text.contains('socketexception')) {
+      return 'تعذر الوصول للإنترنت أو لسيرفر التحديثات، يرجى التأكد من الاتصال.';
+    }
+    return 'تعذر التحقق من التحديثات، يرجى التأكد من اتصال الإنترنت';
+  }
+
+  static Future<String?> _defaultWindowsCurlFetch(String url) async {
+    if (!Platform.isWindows || Platform.environment.containsKey('FLUTTER_TEST')) {
+      return null;
+    }
+    try {
+      final result = await Process.run(
+        'curl.exe',
+        [
+          '--silent',
+          '--show-error',
+          '--fail',
+          '--location',
+          '--max-time',
+          '20',
+          '--ssl-no-revoke',
+          url,
+        ],
+      );
+      if (result.exitCode == 0) {
+        final body = result.stdout.toString().trim();
+        return body.isEmpty ? null : body;
+      }
+    } catch (e) {
+      debugPrint('AppUpdateService: Windows curl.exe fallback failed: $e');
+    }
+    return null;
+  }
 
   static Future<http.Response> _getWithAuthRetry(
     http.Client httpClient,
@@ -213,9 +297,20 @@ class AppUpdateService {
     );
   }
 
+  static AppUpdateInfo? _parseVersionJsonBody(String rawBody) {
+    final decoded = jsonDecode(rawBody);
+    if (decoded is! Map<String, dynamic>) return null;
+    final info = AppUpdateInfo.fromMap(decoded);
+    if (info.latestVersion.trim().isEmpty) return null;
+    return info;
+  }
+
   static Future<AppUpdateInfo?> _fetchFromVersionJson(
-    http.Client httpClient,
-  ) async {
+    http.Client httpClient, {
+    Future<String?> Function(String url)? windowsCurlFetcher,
+    Object? previousError,
+  }) async {
+    Object? latestError = previousError;
     try {
       final response = await httpClient
           .get(
@@ -235,14 +330,82 @@ class AppUpdateService {
       }
 
       final rawBody = utf8.decode(response.bodyBytes);
-      final decoded = jsonDecode(rawBody);
-      if (decoded is! Map<String, dynamic>) return null;
-      final info = AppUpdateInfo.fromMap(decoded);
-      if (info.latestVersion.trim().isEmpty) return null;
+      final info = _parseVersionJsonBody(rawBody);
+      if (info != null) {
+        lastCheckErrorMessage = null;
+      }
       return info;
     } catch (e) {
       debugPrint('AppUpdateService: Error fetching version.json fallback: $e');
+      latestError = e;
+
+      final isRecoverableTlsOrSocket = e is HandshakeException ||
+          e is TlsException ||
+          e is SocketException;
+      if (isRecoverableTlsOrSocket &&
+          (windowsCurlFetcher != null ||
+              (Platform.isWindows &&
+                  !Platform.environment.containsKey('FLUTTER_TEST')))) {
+        try {
+          final curlBody = await (windowsCurlFetcher != null
+              ? windowsCurlFetcher(_fallbackVersionJsonUrl)
+              : _defaultWindowsCurlFetch(_fallbackVersionJsonUrl));
+          if (curlBody != null && curlBody.trim().isNotEmpty) {
+            final info = _parseVersionJsonBody(curlBody);
+            if (info != null) {
+              lastCheckErrorMessage = null;
+              return info;
+            }
+          }
+        } catch (curlErr) {
+          debugPrint('AppUpdateService: curl fallback parse error: $curlErr');
+        }
+      }
+
+      lastCheckErrorMessage = classifyNetworkError(latestError);
       return null;
+    }
+  }
+
+  static String? _findSha256AssetUrl(Map<String, dynamic> data) {
+    final assets = (data['assets'] as List?) ?? const [];
+    for (final asset in assets) {
+      if (asset is Map<String, dynamic>) {
+        final name = (asset['name'] as String? ?? '').toLowerCase();
+        final browserUrl = asset['browser_download_url'] as String? ?? '';
+        if (browserUrl.isNotEmpty && name.endsWith('.sha256')) {
+          return browserUrl;
+        }
+      }
+    }
+    return null;
+  }
+
+  static Future<AppUpdateInfo> _attachSha256FromRelease(
+    http.Client httpClient,
+    Map<String, dynamic> releaseData,
+    AppUpdateInfo info,
+    Map<String, String> headers,
+  ) async {
+    if (info.sha256 != null && info.sha256!.isNotEmpty) return info;
+    final shaUrl = _findSha256AssetUrl(releaseData);
+    if (shaUrl == null) return info;
+    try {
+      final res = await _getWithAuthRetry(
+        httpClient,
+        Uri.parse(shaUrl),
+        headers,
+      );
+      if (res.statusCode == 200) {
+        final match = RegExp(r'\b([a-fA-F0-9]{64})\b')
+            .firstMatch(utf8.decode(res.bodyBytes));
+        if (match != null) {
+          return info.copyWith(sha256: match.group(1)!.toLowerCase());
+        }
+      }
+      return info.copyWith(hashFetchFailed: true);
+    } catch (_) {
+      return info.copyWith(hashFetchFailed: true);
     }
   }
 
@@ -250,7 +413,9 @@ class AppUpdateService {
     http.Client? client,
     String? repo,
     String? token,
+    Future<String?> Function(String url)? windowsCurlFetcher,
   }) async {
+    lastCheckErrorMessage = null;
     final effectiveRepo = repo ?? _githubRepo;
     final effectiveToken = token ?? _githubToken;
 
@@ -271,6 +436,7 @@ class AppUpdateService {
     final httpClient = client ?? http.Client();
     try {
       var shouldTryFallbackJson = false;
+      Object? githubError;
       try {
         final response =
             await _getWithAuthRetry(httpClient, latestUrl, headers);
@@ -279,7 +445,14 @@ class AppUpdateService {
           final rawBody = utf8.decode(response.bodyBytes);
           final data = jsonDecode(rawBody) as Map<String, dynamic>;
           final parsed = _parseGitHubRelease(data);
-          if (parsed != null) return parsed;
+          if (parsed != null) {
+            return await _attachSha256FromRelease(
+              httpClient,
+              data,
+              parsed,
+              headers,
+            );
+          }
         } else if (response.statusCode == 404) {
           debugPrint(
             'AppUpdateService: /releases/latest returned 404, trying /releases?per_page=5',
@@ -295,7 +468,14 @@ class AppUpdateService {
                   if (item['draft'] == true) continue;
                   if (!_hasValidInstallerAsset(item)) continue;
                   final parsed = _parseGitHubRelease(item);
-                  if (parsed != null) return parsed;
+                  if (parsed != null) {
+                    return await _attachSha256FromRelease(
+                      httpClient,
+                      item,
+                      parsed,
+                      headers,
+                    );
+                  }
                 }
               }
             }
@@ -313,11 +493,17 @@ class AppUpdateService {
         }
       } catch (e) {
         debugPrint('AppUpdateService: Error fetching from GitHub Releases: $e');
+        githubError = e;
+        lastCheckErrorMessage = classifyNetworkError(e);
         shouldTryFallbackJson = true;
       }
 
       if (shouldTryFallbackJson) {
-        return await _fetchFromVersionJson(httpClient);
+        return await _fetchFromVersionJson(
+          httpClient,
+          windowsCurlFetcher: windowsCurlFetcher,
+          previousError: githubError,
+        );
       }
       return null;
     } finally {
@@ -334,8 +520,12 @@ class AppUpdateService {
   static Future<AppUpdateInfo?> fetchUpdateInfo({
     dynamic firestore,
     http.Client? httpClient,
+    Future<String?> Function(String url)? windowsCurlFetcher,
   }) async {
-    final githubInfo = await fetchFromGitHubReleases(client: httpClient);
+    final githubInfo = await fetchFromGitHubReleases(
+      client: httpClient,
+      windowsCurlFetcher: windowsCurlFetcher,
+    );
     if (githubInfo != null) {
       return githubInfo;
     }
@@ -347,13 +537,69 @@ class AppUpdateService {
     dynamic firestore,
   }) async {}
 
+  /// Removes old temporary update files (update_*.exe / update_*.zip)
+  /// from [directory] (defaults to [getApplicationSupportDirectory]).
+  static Future<int> cleanupOldUpdateFiles({
+    Directory? directory,
+    String? excludePath,
+  }) async {
+    var deleted = 0;
+    try {
+      final dir = directory ?? await getApplicationSupportDirectory();
+      if (!dir.existsSync()) return 0;
+      await for (final entity in dir.list()) {
+        if (entity is! File) continue;
+        if (excludePath != null && entity.path == excludePath) continue;
+        final name = entity.uri.pathSegments.isNotEmpty ? entity.uri.pathSegments.last.toLowerCase() : '';
+        if (name.startsWith('update_') && (name.endsWith('.exe') || name.endsWith('.zip'))) {
+          try { await entity.delete(); deleted++; } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    return deleted;
+  }
+
+  static const String firstSha256EnforcedVersion = '1.0.7';
+
+  static Future<String> computeFileSha256(File file) async {
+    final digest = await crypto.sha256.bind(file.openRead()).first;
+    return digest.toString().toLowerCase();
+  }
+
   static Future<String> downloadUpdate(
     String url, {
     void Function(double progress)? onProgress,
     CancelToken? cancelToken,
     Dio? dio,
+    String? expectedSha256,
+    String? targetVersion,
+    bool hashFetchFailed = false,
+    int maxRetries = 3,
+    Directory? supportDirectory,
+    Future<void> Function(String url, String filePath)? fileDownloader,
   }) async {
-    final dir = await getApplicationSupportDirectory();
+    if (hashFetchFailed) {
+      throw Exception(
+        'تعذر جلب بصمة الأمان (SHA-256) بسبب مشكلة مؤقتة في الشبكة؛ يرجى المحاولة لاحقاً.',
+      );
+    }
+
+    final normalizedExpected = expectedSha256?.trim().toLowerCase();
+    final hasExpectedHash =
+        normalizedExpected != null && normalizedExpected.isNotEmpty;
+
+    if (!hasExpectedHash &&
+        targetVersion != null &&
+        compareSemanticVersions(targetVersion, firstSha256EnforcedVersion) >=
+            0) {
+      throw Exception(
+        'ملف التحديث يفتقد توقيع الأمان (SHA-256) المطلوب للإصدار $targetVersion؛ تم رفض التثبيت.',
+      );
+    }
+
+    final dir = supportDirectory ?? await getApplicationSupportDirectory();
+    await cleanupOldUpdateFiles(directory: dir);
+
     final uri = Uri.parse(url);
     var fileName = uri.pathSegments.isNotEmpty ? uri.pathSegments.last : '';
     fileName = fileName.split('?').first;
@@ -361,28 +607,74 @@ class AppUpdateService {
       fileName = 'update_${DateTime.now().millisecondsSinceEpoch}.exe';
     }
     final safeName = fileName.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
-    final filePath = '${dir.path}${Platform.pathSeparator}update_${DateTime.now().millisecondsSinceEpoch}_$safeName';
 
-    final client = dio ?? Dio();
-    try {
-      await client.download(
-        url,
-        filePath,
-        cancelToken: cancelToken,
-        onReceiveProgress: (received, total) {
-          if (total > 0) {
-            onProgress?.call((received / total).clamp(0.0, 1.0));
-          }
-        },
-      );
-      return filePath;
-    } finally {
-      if (dio == null) {
-        client.close();
+    final attempts = hasExpectedHash ? maxRetries : 1;
+    for (var attempt = 1; attempt <= attempts; attempt++) {
+      final filePath =
+          '${dir.path}${Platform.pathSeparator}update_${DateTime.now().millisecondsSinceEpoch}_$safeName';
+      final client = dio ?? Dio();
+      try {
+        if (fileDownloader != null) {
+          await fileDownloader(url, filePath);
+        } else {
+          await client.download(
+            url,
+            filePath,
+            cancelToken: cancelToken,
+            onReceiveProgress: (received, total) {
+              if (total > 0) {
+                onProgress?.call((received / total).clamp(0.0, 1.0));
+              }
+            },
+          );
+        }
+
+        final downloadedFile = File(filePath);
+        if (!hasExpectedHash) {
+          CrashLoggerService.logCrash(
+            'تحذير: تثبيت تحديث بدون SHA-256 لإصدار قديم (${targetVersion ?? "unknown"})',
+            null,
+            context: 'AppUpdateService.downloadUpdate',
+          );
+          return filePath;
+        }
+
+        final actualSha = await computeFileSha256(downloadedFile);
+        if (actualSha == normalizedExpected) {
+          return filePath;
+        }
+
+        // Mismatch: delete file and retry up to maxRetries
+        if (downloadedFile.existsSync()) {
+          try {
+            await downloadedFile.delete();
+          } catch (_) {}
+        }
+        if (attempt == attempts) {
+          throw Exception(
+            'فشل التحقق الأمني من ملف التحديث (SHA-256 غير مطابق بعد $attempts محاولات)؛ تم إلغاء التثبيت.',
+          );
+        }
+      } catch (e) {
+        if (e is DioException && e.type == DioExceptionType.cancel) {
+          await cleanupOldUpdateFiles(directory: dir);
+          rethrow;
+        }
+        if (attempt == attempts ||
+            e.toString().contains('SHA-256') ||
+            e.toString().contains('توقيع الأمان')) {
+          await cleanupOldUpdateFiles(directory: dir);
+          rethrow;
+        }
+      } finally {
+        if (dio == null) {
+          client.close();
+        }
       }
     }
-  }
 
+    throw Exception('فشل التحقق من ملف التحديث؛ يرجى المحاولة لاحقاً.');
+  }
   /// Applies a downloaded update by replacing the current executable (portable/self-update)
   /// and restarts the app. Intended for Windows portable builds.
   static Future<void> applyUpdateAndRestart(String newExePath) async {
@@ -416,11 +708,13 @@ del "%~f0"
     dynamic firestore,
     PackageInfo? mockPackageInfo,
     http.Client? mockHttpClient,
+    Future<String?> Function(String url)? windowsCurlFetcher,
   }) async {
     if (!forceCheck && _hasAutoChecked) {
       return;
     }
     _hasAutoChecked = true;
+    lastCheckErrorMessage = null;
 
     try {
       final packageInfo = mockPackageInfo ?? await PackageInfo.fromPlatform();
@@ -430,6 +724,7 @@ del "%~f0"
       final updateInfo = await fetchUpdateInfo(
         firestore: firestore,
         httpClient: mockHttpClient,
+        windowsCurlFetcher: windowsCurlFetcher,
       );
 
       if (!context.mounted) return;
@@ -437,8 +732,11 @@ del "%~f0"
       if (updateInfo == null) {
         if (showNoUpdateToast) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('تعذر التحقق من التحديثات، يرجى التأكد من اتصال الإنترنت'),
+            SnackBar(
+              content: Text(
+                lastCheckErrorMessage ??
+                    'تعذر التحقق من التحديثات، يرجى التأكد من اتصال الإنترنت',
+              ),
               backgroundColor: AppColors.warning,
               behavior: SnackBarBehavior.floating,
             ),
@@ -498,8 +796,10 @@ del "%~f0"
       debugPrint('AppUpdateService: Error during update check: $e');
       if (showNoUpdateToast && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('تعذر التحقق من وجود تحديثات في الوقت الحالي'),
+          SnackBar(
+            content: Text(
+              lastCheckErrorMessage ?? classifyNetworkError(e),
+            ),
             backgroundColor: AppColors.warning,
             behavior: SnackBarBehavior.floating,
           ),

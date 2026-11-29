@@ -46,6 +46,8 @@ class PosRepositoryImpl implements PosRepository {
         splits: sale.splits,
         saleId: sale.id.isNotEmpty ? sale.id : null,
         promotionResult: sale.promotionResult,
+        operationId: sale.operationId,
+        cartHash: sale.cartHash,
       );
       return Right(SaleEntity(
         id: createdId,

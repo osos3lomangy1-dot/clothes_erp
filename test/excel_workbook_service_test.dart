@@ -594,5 +594,281 @@ void main() {
       expect(inspection.sheets.first.name, 'المنتجات');
       expect(inspection.sheets.first.headers, ['المنتج', 'السعر']);
     });
+
+    test('reads calculated <v> value for formulas and rejects encrypted/legacy files cleanly', () {
+      final archive = Archive();
+      void addXml(String path, String xml) {
+        final b = utf8.encode(xml);
+        archive.addFile(ArchiveFile(path, b.length, b));
+      }
+
+      addXml(
+        'xl/workbook.xml',
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="أقساط" sheetId="1" r:id="rId1"/></sheets>'
+        '</workbook>',
+      );
+      addXml(
+        'xl/_rels/workbook.xml.rels',
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '</Relationships>',
+      );
+      addXml(
+        'xl/worksheets/sheet1.xml',
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<sheetData>'
+        '<row r="1"><c r="A1" t="inlineStr"><is><t>الإجمالي</t></is></c><c r="B1" t="inlineStr"><is><t>المقدم</t></is></c><c r="C1" t="inlineStr"><is><t>المتبقي</t></is></c></row>'
+        '<row r="2"><c r="A2"><v>2400</v></c><c r="B2"><v>400</v></c><c r="C2"><f>A2-B2</f><v>2000</v></c></row>'
+        '</sheetData>'
+        '</worksheet>',
+      );
+
+      final bytes = Uint8List.fromList(ZipEncoder().encode(archive)!);
+      final wb = SafeExcelReader.read(bytes);
+      expect(wb.sheets['أقساط']![1], ['2400', '400', '2000']);
+
+      // Encrypted / legacy OLE2 magic bytes
+      final ole2Bytes = Uint8List.fromList([
+        0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0x00, 0x00,
+      ]);
+      expect(
+        () => SafeExcelReader.read(ole2Bytes),
+        throwsA(
+          isA<ExcelUserException>().having(
+            (e) => e.toString(),
+            'message',
+            contains('الملف محمي بكلمة سر أو بصيغة قديمة غير مدعومة'),
+          ),
+        ),
+      );
+    });
+  });
+
+  group('Enhanced Excel Migration & Export Tests', () {
+    test('new migration template includes flexible installment columns and round-trips', () async {
+      final templateBytes = service.buildMigrationTemplateBytes();
+      final wb = SafeExcelReader.read(templateBytes);
+      final instHeaders = wb.sheets[ExcelWorkbookService.sheetInstallments]!.first;
+      expect(instHeaders, contains('عدد الأقساط'));
+      expect(instHeaders, contains('دورية السداد (أيام)'));
+      expect(instHeaders, contains('هاتف إضافي للعميل'));
+      expect(instHeaders, contains('اسم الضامن'));
+      expect(instHeaders, contains('هاتف الضامن'));
+
+      final instructionsText = wb.sheets[ExcelWorkbookService.sheetInstructions]!
+          .map((r) => r.join(' '))
+          .join('\n');
+      expect(instructionsText, contains('اختياري'));
+      expect(instructionsText, contains('دورية السداد (أيام)'));
+
+      final preview = await service.analyzeMultiSheetWorkbook(templateBytes);
+      expect(preview.errorCount, 0);
+      expect(preview.newInstallments.length, 1);
+      expect(preview.newInstallments.first.guarantorName, 'محمد علي');
+    });
+
+    test('detects header row at row 2 or 3 and parses Arabic digits, currency, %, scientific phones, and serial dates', () async {
+      final excel = Excel.createExcel();
+      final sheet = excel['بيانات_مختلطة'];
+      excel.delete('Sheet1');
+
+      // Row 1: Big title banner
+      sheet.appendRow([TextCellValue('تقرير العقود والعملاء - 2026')]);
+      // Row 2: Blank row
+      sheet.appendRow([TextCellValue('')]);
+      // Row 3 (index 2): Real headers
+      sheet.appendRow([
+        TextCellValue('\u200Fاسم العميل\u200E'),
+        TextCellValue('هاتف العميل'),
+        TextCellValue('إجمالي العقد'),
+        TextCellValue('المقدم'),
+        TextCellValue('نسبة الفائدة'),
+        TextCellValue('عدد الأقساط'),
+        TextCellValue('دورية السداد (أيام)'),
+        TextCellValue('إجمالي المدفوع (ج.م)'),
+        TextCellValue('تاريخ البداية'),
+        TextCellValue('هاتف إضافي للعميل'),
+        TextCellValue('اسم الضامن'),
+        TextCellValue('هاتف الضامن'),
+      ]);
+      // Row 4: Arabic digits, currency, %, scientific phone, serial date (46188 = 2026-06-15)
+      sheet.appendRow([
+        TextCellValue('محمود\u00A0حسن'),
+        TextCellValue('1.012345678E+9'),
+        TextCellValue('٢٬٤٠٠ ج.م'),
+        TextCellValue('٤٠٠ ج.م'),
+        TextCellValue('١٠٪'),
+        TextCellValue('٨'),
+        TextCellValue('٧'),
+        TextCellValue('١٬٠٠٠ ج.م'),
+        TextCellValue('46188'),
+        TextCellValue('1098765432'),
+        TextCellValue('طارق فوزي'),
+        TextCellValue('1234567890'),
+      ]);
+      // Row 5: Totals row (must be ignored)
+      sheet.appendRow([TextCellValue('الإجمالي'), TextCellValue(''), TextCellValue('2400')]);
+
+      final bytes = Uint8List.fromList(excel.encode()!);
+      final inspection = service.inspectWorkbook(bytes);
+      expect(inspection.sheets.length, 1);
+      final info = inspection.sheets.first;
+      expect(info.headerRowIndex, 2);
+      expect(info.dataRowCount, 1);
+
+      final mapping = service.suggestMapping(info, ExcelImportEntity.installments);
+      final preview = await service.analyzeSheetWithMapping(bytes, mapping);
+      expect(preview.errorCount, 0);
+      expect(preview.newInstallments.length, 1);
+
+      final row = preview.newInstallments.first;
+      expect(row.customerName, 'محمود حسن');
+      expect(row.customerPhone, '01012345678');
+      expect(row.totalPiasters, 240000);
+      expect(row.downPaymentPiasters, 40000);
+      expect(row.interestBp, 1000);
+      expect(row.durationMonths, 8);
+      expect(row.intervalDays, 7);
+      // remaining = total (2400) - paid (1000) = 1400 EGP = 140000 piasters
+      expect(row.remainingPiasters, 140000);
+      expect(row.startDate, DateTime(2026, 6, 15));
+      expect(row.secondaryPhone, '01098765432');
+      expect(row.guarantorName, 'طارق فوزي');
+      expect(row.guarantorPhone, '01234567890');
+
+      final res = await service.executeWorkbookImport(
+        preview: preview,
+        userId: 'admin',
+      );
+      expect(res.installmentsAdded, 1);
+
+      final contracts = await db.select(db.customerInstallments).get();
+      expect(contracts.length, 1);
+      // 8 weekly installments from 2026-06-15 => +56 days => 2026-08-10
+      expect(contracts.first.endDate, DateTime(2026, 8, 10));
+
+      final metaRow = await (db.select(db.appMeta)
+            ..where((t) => t.key.equals('installment_promissory_notes')))
+          .getSingleOrNull();
+      expect(metaRow, isNotNull);
+      final decoded = jsonDecode(metaRow!.value) as Map<String, dynamic>;
+      final contractMeta = decoded[contracts.first.id] as Map<String, dynamic>;
+      expect(contractMeta['intervalDays'], 7);
+      expect(contractMeta['secondaryPhone'], '01098765432');
+      expect(contractMeta['guarantorName'], 'طارق فوزي');
+      expect(contractMeta['guarantorPhone'], '01234567890');
+    });
+
+    test('exports installments without leaking __NO_PHONE__ and includes flexible meta columns', () async {
+      final now = DateTime(2026, 6, 15);
+      const branchId = 'branch-1';
+      await db.into(db.customers).insert(
+            CustomersCompanion.insert(
+              id: 'cust-no-phone',
+              branchId: branchId,
+              name: 'عميل بدون رقم',
+              phone: '__NO_PHONE__cust-no-phone',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.customerInstallments).insert(
+            CustomerInstallmentsCompanion.insert(
+              id: 'inst-flex-1',
+              branchId: branchId,
+              saleId: 'MIG-1',
+              customerId: 'cust-no-phone',
+              totalPiasters: 300000,
+              downPaymentPiasters: const drift.Value(50000),
+              principalPiasters: 250000,
+              interestBp: 0,
+              monthlyAmountPiasters: 62500,
+              remainingPiasters: 187500,
+              durationMonths: 4,
+              startDate: now,
+              endDate: DateTime(2026, 7, 13),
+              createdBy: 'admin',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.appMeta).insert(
+            AppMetaCompanion.insert(
+              key: 'installment_promissory_notes',
+              value: jsonEncode({
+                'inst-flex-1': {
+                  'intervalDays': 7,
+                  'secondaryPhone': '01055556666',
+                  'guarantorName': 'كفيل تجريبي',
+                  'guarantorPhone': '01144443333',
+                },
+              }),
+              updatedAt: now,
+            ),
+          );
+
+      final built = await service.buildFullWorkbookBytes();
+      final wb = SafeExcelReader.read(built.bytes);
+      final instRows = wb.sheets[ExcelWorkbookService.sheetInstallments]!;
+      expect(instRows[0], contains('عدد الأقساط'));
+      expect(instRows[0], contains('دورية السداد (أيام)'));
+      expect(instRows[0], contains('قيمة القسط (ج.م)'));
+      // Data row must export '' instead of '__NO_PHONE__...'
+      expect(instRows[1][3], '');
+      expect(instRows[1][15], '7');
+      expect(instRows[1][16], '01055556666');
+      expect(instRows[1][17], 'كفيل تجريبي');
+      expect(instRows[1][18], '01144443333');
+    });
+
+    test('merges product variants under same product and warns on duplicate SKU across different products', () async {
+      final excel = Excel.createExcel();
+      final sheet = excel[ExcelWorkbookService.sheetProducts];
+      excel.delete('Sheet1');
+      sheet.appendRow([
+        TextCellValue('اسم المنتج'),
+        TextCellValue('الكود (SKU)'),
+        TextCellValue('المقاس'),
+        TextCellValue('اللون'),
+        TextCellValue('سعر البيع (ج.م)'),
+        TextCellValue('الكمية'),
+      ]);
+      sheet.appendRow([
+        TextCellValue('قميص كتان'),
+        TextCellValue('SHIRT-M'),
+        TextCellValue('M'),
+        TextCellValue('أبيض'),
+        TextCellValue('450'),
+        TextCellValue('10'),
+      ]);
+      sheet.appendRow([
+        TextCellValue('قميص كتان'),
+        TextCellValue('SHIRT-L'),
+        TextCellValue('L'),
+        TextCellValue('أسود'),
+        TextCellValue('450'),
+        TextCellValue('12'),
+      ]);
+      sheet.appendRow([
+        TextCellValue('منتج آخر'),
+        TextCellValue('SHIRT-M'),
+        TextCellValue('XL'),
+        TextCellValue('أزرق'),
+        TextCellValue('500'),
+        TextCellValue('5'),
+      ]);
+
+      final bytes = Uint8List.fromList(excel.encode()!);
+      final preview = await service.analyzeMultiSheetWorkbook(bytes);
+      expect(preview.newProducts.length, 2);
+      expect(preview.warningCount, 1);
+      expect(preview.issues.first.message, contains('قميص كتان'));
+      expect(preview.issues.first.message, contains('منتج آخر'));
+    });
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:injectable/injectable.dart';
@@ -95,6 +97,21 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
       throw Exception('At least one item is required for a return');
     }
 
+    // 0. Block returns on invoices linked to active or overdue installment contracts
+    final activeInstallments = await (_db.select(_db.customerInstallments)
+          ..where(
+            (c) =>
+                c.saleId.equals(saleId) &
+                c.deletedAt.isNull() &
+                c.status.isIn(const ['active', 'overdue']),
+          ))
+        .get();
+    if (activeInstallments.isNotEmpty) {
+      throw Exception(
+        'هذه الفاتورة مرتبطة بعقد تقسيط نشط؛ يرجى تسوية أو إلغاء عقد التقسيط أولاً من شاشة الأقساط قبل تنفيذ المرتجع.',
+      );
+    }
+
     // 1. Verify returned quantities against remaining returnable
     final alreadyReturnedMap = await getAlreadyReturnedQuantities(saleId);
     final saleItems = await getSaleItems(saleId);
@@ -120,6 +137,12 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
     final branchId = await _branchId();
     final returnId = _uuid.v4();
     final totalRefund = items.fold<int>(0, (sum, item) => sum + (item.refundUnitPrice * item.qty));
+    final totalCostReversed = items.fold<int>(0, (sum, item) {
+      final si = saleItemsMap[item.saleItemId];
+      final unitCost = si?.costSnapshot ?? 0;
+      return sum + (unitCost * item.qty);
+    });
+    final refundDistribution = <Map<String, dynamic>>[];
 
     await _tx.write(
       writeFn: () async {
@@ -258,8 +281,62 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
             ? 'card'
             : (paymentMethod.toLowerCase() == 'transfer' ? 'transfer' : 'cash');
 
+        // Calculate remaining refundable caps per original payment method
+        final salePaymentsList = saleId.isNotEmpty
+            ? await (_db.select(_db.salePayments)
+                  ..where((sp) => sp.saleId.equals(saleId) & sp.deletedAt.isNull())
+                  ..orderBy([(sp) => OrderingTerm.desc(sp.amountPiasters)]))
+                .get()
+            : <SalePayment>[];
+
+        final remainingCapByMethod = <String, int>{};
+        if (salePaymentsList.isNotEmpty) {
+          for (final sp in salePaymentsList) {
+            final m = sp.method.toLowerCase();
+            remainingCapByMethod[m] =
+                (remainingCapByMethod[m] ?? 0) + sp.amountPiasters;
+          }
+          // Subtract prior refunds for the same sale
+          final priorReturns = await (_db.select(_db.returns)
+                ..where((r) => r.saleId.equals(saleId) & r.deletedAt.isNull()))
+              .get();
+          final priorReturnIds =
+              priorReturns.map((r) => r.id).where((id) => id != returnId).toList();
+          if (priorReturnIds.isNotEmpty) {
+            final priorRefundMovements = await (_db.select(_db.cashMovements)
+                  ..where(
+                    (cm) =>
+                        cm.referenceId.isIn(priorReturnIds) &
+                        cm.type.equals('refund') &
+                        cm.deletedAt.isNull(),
+                  ))
+                .get();
+            for (final cm in priorRefundMovements) {
+              final m = cm.method.toLowerCase();
+              if (remainingCapByMethod.containsKey(m)) {
+                final left = remainingCapByMethod[m]! - cm.amountPiasters;
+                remainingCapByMethod[m] = left < 0 ? 0 : left;
+              }
+            }
+          }
+        }
+
         if (refunds != null && refunds.isNotEmpty) {
           for (final ref in refunds) {
+            final refMethod = ref.method.toLowerCase();
+            if (salePaymentsList.isNotEmpty && refMethod != 'cash') {
+              final cap = remainingCapByMethod[refMethod] ?? 0;
+              if (ref.amountPiasters > cap) {
+                throw Exception(
+                  'لا يمكن رد مبلغ (${ref.amountPiasters}) عبر $refMethod يتجاوز المتاح من المدفوع أصلاً بهذه الطريقة ($cap)',
+                );
+              }
+              remainingCapByMethod[refMethod] = cap - ref.amountPiasters;
+            }
+            refundDistribution.add({
+              'method': ref.method,
+              'amountPiasters': ref.amountPiasters,
+            });
             await _db.into(_db.cashMovements).insert(
                   CashMovementsCompanion.insert(
                     id: _uuid.v4(),
@@ -270,30 +347,33 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
                     direction: 'out',
                     amountPiasters: ref.amountPiasters,
                     referenceId: Value(returnId),
-                    notes: Value(isManagerOverride ? 'مرتجع مبيعات (تجاوز مدير): $reason' : 'مرتجع مبيعات: $reason'),
+                    notes: Value(
+                      isManagerOverride
+                          ? 'مرتجع مبيعات (تجاوز مدير - ${ref.method}): $reason'
+                          : 'مرتجع مبيعات (${ref.method}): $reason',
+                    ),
                     createdAt: nowSec,
                     updatedAt: nowSec,
                   ),
                 );
           }
         } else {
-          // Check if sale has sale_payments splits
-          final salePaymentsList = saleId.isNotEmpty
-              ? await (_db.select(_db.salePayments)
-                    ..where((sp) => sp.saleId.equals(saleId) & sp.deletedAt.isNull())
-                    ..orderBy([(sp) => OrderingTerm.desc(sp.amountPiasters)]))
-                  .get()
-              : <SalePayment>[];
-
           if (salePaymentsList.isNotEmpty) {
             int remainingRefund = totalRefund;
             for (final sp in salePaymentsList) {
               if (remainingRefund <= 0) break;
-              final refundForThisPayment = remainingRefund > sp.amountPiasters
-                  ? sp.amountPiasters
-                  : remainingRefund;
+              final m = sp.method.toLowerCase();
+              final methodCap = remainingCapByMethod[m] ?? 0;
+              if (methodCap <= 0) continue;
+              final refundForThisPayment =
+                  remainingRefund > methodCap ? methodCap : remainingRefund;
               remainingRefund -= refundForThisPayment;
+              remainingCapByMethod[m] = methodCap - refundForThisPayment;
 
+              refundDistribution.add({
+                'method': sp.method,
+                'amountPiasters': refundForThisPayment,
+              });
               await _db.into(_db.cashMovements).insert(
                     CashMovementsCompanion.insert(
                       id: _uuid.v4(),
@@ -304,30 +384,39 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
                       direction: 'out',
                       amountPiasters: refundForThisPayment,
                       referenceId: Value(returnId),
-                      notes: Value('مرتجع مبيعات: $reason'),
+                      notes: Value('مرتجع مبيعات (${sp.method}): $reason'),
                       createdAt: nowSec,
                       updatedAt: nowSec,
                     ),
                   );
             }
             if (remainingRefund > 0 && paymentMethod.toLowerCase() != 'credit') {
+              // Any excess over non-cash splits falls back to cash (never exceeds non-cash caps)
+              refundDistribution.add({
+                'method': 'cash',
+                'amountPiasters': remainingRefund,
+              });
               await _db.into(_db.cashMovements).insert(
                     CashMovementsCompanion.insert(
                       id: _uuid.v4(),
                       branchId: branchId,
                       shiftId: Value(activeShift?.id),
                       type: 'refund',
-                      method: mMethod,
+                      method: 'cash',
                       direction: 'out',
                       amountPiasters: remainingRefund,
                       referenceId: Value(returnId),
-                      notes: Value('مرتجع مبيعات: $reason'),
+                      notes: Value('مرتجع مبيعات (نقدي): $reason'),
                       createdAt: nowSec,
                       updatedAt: nowSec,
                     ),
                   );
             }
           } else if (paymentMethod.toLowerCase() != 'credit') {
+            refundDistribution.add({
+              'method': mMethod,
+              'amountPiasters': totalRefund,
+            });
             await _db.into(_db.cashMovements).insert(
                   CashMovementsCompanion.insert(
                     id: _uuid.v4(),
@@ -338,7 +427,7 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
                     direction: 'out',
                     amountPiasters: totalRefund,
                     referenceId: Value(returnId),
-                    notes: Value('مرتجع مبيعات: $reason'),
+                    notes: Value('مرتجع مبيعات ($mMethod): $reason'),
                     createdAt: nowSec,
                     updatedAt: nowSec,
                   ),
@@ -352,7 +441,12 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
       operation: 'insert',
       userId: userId,
       auditAction: isManagerOverride ? 'manager_refund_override' : 'return',
-      payload: isManagerOverride ? '{"managerOverride": true, "reason": "$reason"}' : '{}',
+      payload: jsonEncode({
+        if (isManagerOverride) 'managerOverride': true,
+        'reason': reason,
+        'costReversedPiasters': totalCostReversed,
+        'refundDistribution': refundDistribution,
+      }),
     );
   }
 

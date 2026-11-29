@@ -843,7 +843,7 @@ class _CustomerViewState extends State<_CustomerView> {
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              customer.phone,
+                              customer.displayPhone,
                               style: const TextStyle(
                                 color: Color(0xFF475569),
                                 fontSize: 13,
@@ -907,26 +907,28 @@ class _CustomerViewState extends State<_CustomerView> {
                       ledgerOverride: widget.ledgerOverride,
                     ),
                   ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(
-                      Icons.chat_rounded,
-                      color: Color(0xFF64748B),
-                      size: 20,
+                  if (customer.hasRealPhone) ...[
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(
+                        Icons.chat_rounded,
+                        color: Color(0xFF64748B),
+                        size: 20,
+                      ),
+                      tooltip: 'محادثة واتساب',
+                      onPressed: () => _openWhatsApp(customer),
                     ),
-                    tooltip: 'محادثة واتساب',
-                    onPressed: () => _openWhatsApp(customer),
-                  ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(
-                      Icons.copy_rounded,
-                      color: Color(0xFF64748B),
-                      size: 18,
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(
+                        Icons.copy_rounded,
+                        color: Color(0xFF64748B),
+                        size: 18,
+                      ),
+                      tooltip: 'نسخ رقم الهاتف',
+                      onPressed: () => _copyPhone(customer),
                     ),
-                    tooltip: 'نسخ رقم الهاتف',
-                    onPressed: () => _copyPhone(customer),
-                  ),
+                  ],
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(

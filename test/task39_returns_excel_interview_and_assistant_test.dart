@@ -162,15 +162,16 @@ void main() {
         'العملاء': [
           ['اسم العميل', 'رقم الهاتف'],
           ['عميل بدون هاتف', ''],
+          ['', '01000000001'], // missing required customer name
         ],
       });
 
-      // Strict mode rejects missing customer phone
+      // Strict mode accepts optional empty customer phone, but rejects missing required name
       final strictPreview = await excelService.analyzeMultiSheetWorkbook(
         bytes,
         lenientMode: false,
       );
-      expect(strictPreview.newCustomers.length, 0);
+      expect(strictPreview.newCustomers.length, 1);
       expect(strictPreview.errorCount, greaterThan(0));
 
       // Lenient mode fills defaults with warnings and allows full import

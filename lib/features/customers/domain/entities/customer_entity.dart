@@ -1,6 +1,17 @@
 import 'package:equatable/equatable.dart';
 
 class CustomerEntity extends Equatable {
+  static const String noPhonePrefix = '__NO_PHONE__';
+
+  static bool isRealPhoneValue(String? raw) {
+    if (raw == null) return false;
+    final trimmed = raw.trim();
+    return trimmed.isNotEmpty && !trimmed.startsWith(noPhonePrefix);
+  }
+
+  static String displayPhoneFor(String? raw) =>
+      isRealPhoneValue(raw) ? raw!.trim() : 'بدون رقم';
+
   final String id;
   final String name;
   final String phone;
@@ -24,6 +35,8 @@ class CustomerEntity extends Equatable {
   bool get isWholesale => customerType == 'wholesale';
   bool get isVip => customerType == 'vip';
   bool get isBlacklisted => customerType == 'blacklisted';
+  bool get hasRealPhone => isRealPhoneValue(phone);
+  String get displayPhone => displayPhoneFor(phone);
 
   CustomerEntity copyWith({
     String? id,

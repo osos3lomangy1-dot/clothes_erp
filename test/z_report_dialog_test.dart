@@ -64,6 +64,6 @@ void main() {
     // Verify 3 Action Buttons
     expect(find.text('طباعة حرارية (80mm)'), findsOneWidget);
     expect(find.text('تقرير A4'), findsOneWidget);
-    expect(find.text('واتساب'), findsOneWidget);
+    expect(find.text('إرسال الملخص واتساب'), findsOneWidget);
   });
 }

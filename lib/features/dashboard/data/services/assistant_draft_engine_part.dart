@@ -541,13 +541,14 @@ extension AssistantDraftEnginePart on OfflineSmartAssistantService {
     final phone = Money.normalizeDigits(
       payload['phone'] as String? ?? '',
     ).trim();
-    if (name.isEmpty || phone.isEmpty) {
-      throw Exception('اسم العميل ورقم الهاتف مطلوبان');
+    if (name.isEmpty) {
+      throw Exception('اسم العميل مطلوب');
     }
     final now = DateTime.now();
     return _db.transaction(() async {
       final branchId = await _resolveBranchId();
       final custId = _genId('cust');
+      final storedPhone = phone.isEmpty ? '__NO_PHONE__$custId' : phone;
       await _db
           .into(_db.customers)
           .insert(
@@ -555,7 +556,7 @@ extension AssistantDraftEnginePart on OfflineSmartAssistantService {
               id: custId,
               branchId: branchId,
               name: name,
-              phone: phone,
+              phone: storedPhone,
               createdAt: now,
               updatedAt: now,
             ),
@@ -566,7 +567,7 @@ extension AssistantDraftEnginePart on OfflineSmartAssistantService {
         action: 'assistant_add_customer',
         entity: 'customer',
         entityId: custId,
-        newValue: '$name ($phone)',
+        newValue: phone.isEmpty ? name : '$name ($phone)',
         now: now,
       );
       lastUndoToken = AssistantUndoToken(
@@ -574,7 +575,9 @@ extension AssistantDraftEnginePart on OfflineSmartAssistantService {
         recordId: custId,
         label: 'إضافة عميل: $name',
       );
-      return 'تمت إضافة العميل "$name" ($phone) بنجاح.';
+      return phone.isEmpty
+          ? 'تمت إضافة العميل "$name" (بدون رقم) بنجاح.'
+          : 'تمت إضافة العميل "$name" ($phone) بنجاح.';
     });
   }
 
@@ -1890,14 +1893,6 @@ extension AssistantDraftEnginePart on OfflineSmartAssistantService {
             fields: fields,
             missingField: 'customerName',
             promptForMissing: 'ما اسم العميل الجديد؟',
-          );
-        }
-        if ((fields['phone'] as String? ?? '').isEmpty) {
-          return AssistantActionDraft(
-            kind: kind,
-            fields: fields,
-            missingField: 'phone',
-            promptForMissing: 'ما رقم هاتف العميل؟',
           );
         }
         return AssistantActionDraft(kind: kind, fields: fields);

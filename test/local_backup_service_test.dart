@@ -264,4 +264,54 @@ void main() {
       checkDb.dispose();
     }
   });
+
+  test('6. backup records last_success_at/source and restore passes PRAGMA integrity_check with Drift reopen', () async {
+    final now = DateTime.now();
+    await db.into(db.categories).insert(CategoriesCompanion.insert(
+          id: 'cat-verify-restore',
+          branchId: 'branch-1',
+          name: 'تصنيف التحقق',
+          createdAt: now,
+          updatedAt: now,
+        ));
+
+    final backupRes = await service.createBackup(userId: 'admin-1');
+    final cfg = await service.loadConfig();
+    expect(cfg.lastSuccessAt, isNotNull);
+    expect(cfg.lastSuccessSource, 'local');
+
+    // Mutate after backup
+    await db.into(db.categories).insert(CategoriesCompanion.insert(
+          id: 'cat-post-backup',
+          branchId: 'branch-1',
+          name: 'بعد النسخة',
+          createdAt: now,
+          updatedAt: now,
+        ));
+    await service.restoreFromBackup(
+      sourceBackupPath: backupRes.filePath,
+      userId: 'admin-1',
+    );
+    await db.close();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    // Verify PRAGMA integrity_check directly on restored SQLite file
+    final raw = sqlite.sqlite3.open(liveDbFile.path, mode: sqlite.OpenMode.readOnly);
+    try {
+      final integrity = raw.select('PRAGMA integrity_check;');
+      expect(integrity.first.values.first, 'ok');
+    } finally {
+      raw.dispose();
+    }
+
+    // Reopen with Drift AppDatabase and verify exact row state
+    final reopened = AppDatabase(NativeDatabase(liveDbFile));
+    try {
+      final rows = await reopened.select(reopened.categories).get();
+      expect(rows.map((r) => r.id), contains('cat-verify-restore'));
+      expect(rows.map((r) => r.id), isNot(contains('cat-post-backup')));
+    } finally {
+      await reopened.close();
+    }
+  });
 }

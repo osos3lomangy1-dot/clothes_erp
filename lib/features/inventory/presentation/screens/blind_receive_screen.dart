@@ -4,12 +4,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/widgets/mobile_wifi_scanner_dialog.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/branch_provider.dart';
 import '../../../../core/database/tx_writer.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/barcode_helper.dart';
+import '../../../../core/utils/quantity_guard.dart';
 import '../../../auth/presentation/cubits/auth_cubit.dart';
 import '../../../auth/presentation/cubits/auth_state.dart';
 import '../../../barcode_printing/domain/models/barcode_label_item.dart';
@@ -582,6 +584,10 @@ class _BlindReceiveViewState extends State<_BlindReceiveView> {
                     _showToast('يرجى إدخال كمية صحيحة أكبر من صفر', isError: true);
                     return;
                   }
+                  if (QuantityGuard.isLikelyBarcodeQuantity(qty)) {
+                    _showToast(QuantityGuard.barcodeInQuantityMessage, isError: true);
+                    return;
+                  }
 
                   final newVariantId = const Uuid().v4();
                   final cleanSku = BarcodeHelper.generateSku(size: size);
@@ -641,6 +647,10 @@ class _BlindReceiveViewState extends State<_BlindReceiveView> {
                   final qty = int.tryParse(qtyCtrl.text.trim()) ?? 0;
                   if (qty <= 0) {
                     _showToast('يرجى إدخال كمية صحيحة أكبر من صفر', isError: true);
+                    return;
+                  }
+                  if (QuantityGuard.isLikelyBarcodeQuantity(qty)) {
+                    _showToast(QuantityGuard.barcodeInQuantityMessage, isError: true);
                     return;
                   }
 
@@ -1203,6 +1213,26 @@ class _BlindReceiveViewState extends State<_BlindReceiveView> {
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppColors.onSurface),
         ),
         actions: [
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: (MediaQuery.sizeOf(context).width - 240).clamp(160.0, 2000.0),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+          IconButton(
+            key: const Key('blind_receive_wifi_scanner_btn'),
+            tooltip: 'سكانر الموبايل (Wi-Fi)',
+            icon: Icon(Icons.qr_code_scanner_rounded, color: AppColors.primary),
+            onPressed: () {
+              MobileWifiScannerDialog.show(
+                context,
+                onBarcodeScanned: (code) => _handleBarcodeSubmitted(code),
+              );
+            },
+          ),
           OutlinedButton.icon(
             key: const Key('blind_receive_add_variant_btn'),
             style: OutlinedButton.styleFrom(
@@ -1286,6 +1316,10 @@ class _BlindReceiveViewState extends State<_BlindReceiveView> {
             onPressed: (_isSaving || _totalItemsCount == 0) ? null : _saveReceipt,
           ),
           const SizedBox(width: 16),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
       body: Padding(

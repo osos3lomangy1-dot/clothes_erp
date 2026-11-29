@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/utils/money.dart';
+import '../../../../core/utils/quantity_guard.dart';
 import '../../../auth/presentation/cubits/auth_cubit.dart';
 import '../../../auth/presentation/cubits/auth_state.dart';
 import '../../data/datasources/inventory_local_data_source.dart';
@@ -859,6 +860,19 @@ class _StocktakeScreenState extends State<StocktakeScreen> {
                       } else {
                         final parsed = int.tryParse(trimmed);
                         if (parsed != null && parsed >= 0) {
+                          if (QuantityGuard.isLikelyBarcodeQuantity(parsed)) {
+                            _qtyControllers[item.variantId]?.text =
+                                _countedQty[item.variantId]?.toString() ?? '';
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  QuantityGuard.barcodeInQuantityMessage,
+                                ),
+                                backgroundColor: AppColors.warning,
+                              ),
+                            );
+                            return;
+                          }
                           setState(() => _countedQty[item.variantId] = parsed);
                         }
                       }

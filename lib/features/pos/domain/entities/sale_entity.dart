@@ -21,6 +21,8 @@ class SaleEntity extends Equatable {
   final List<PaymentSplit>? splits;
   final PromotionEvaluationResult? promotionResult;
   final int promotionDiscount;
+  final String? operationId;
+  final String? cartHash;
 
   const SaleEntity({
     required this.id,
@@ -40,6 +42,8 @@ class SaleEntity extends Equatable {
     this.splits,
     this.promotionResult,
     this.promotionDiscount = 0,
+    this.operationId,
+    this.cartHash,
   });
 
   @override

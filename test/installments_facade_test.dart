@@ -727,6 +727,34 @@ void main() {
       expect(audit.length, 1);
     });
 
+    test('19b. cancelContract with optional reason saves reason to appMeta contractNotes', () async {
+      await seedSaleAndCustomer(saleId: 's-cancel-r', customerId: 'c-cancel-r');
+      final cRes = await facade.createContract(
+        saleId: 's-cancel-r',
+        customerId: 'c-cancel-r',
+        totalPiasters: 50000,
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 5,
+        startDate: start,
+        pin: managerPin,
+      );
+      final contract = cRes.getOrElse(() => throw Exception());
+
+      final res = await facade.cancelContract(
+        contractId: contract.id,
+        pin: managerPin,
+        reason: 'اتفاق مع العميل على الإرجاع',
+      );
+      expect(res.isRight(), isTrue);
+
+      final detail = await facade.getContract(contract.id);
+      final entity = detail.getOrElse(() => throw Exception());
+      expect(entity.status, 'cancelled');
+      expect(entity.contractNotes, contains('اتفاق مع العميل على الإرجاع'));
+    });
+
     test('20. cancelContract is blocked for cashier at domain level (AuthFailure)', () async {
       await seedSaleAndCustomer(saleId: 's-c-cashier', customerId: 'c-c-cashier');
       final cRes = await facade.createContract(

@@ -66,6 +66,7 @@ class CrashLoggerService {
         _masterFile!.createSync(recursive: true);
       }
       _initialized = true;
+      await pruneOldLogs();
       addBreadcrumb('نظام تسجيل الأعطال المحلي جاهز');
     } catch (e) {
       Logging.error('فشل تهيئة CrashLoggerService: $e');
@@ -248,6 +249,68 @@ class CrashLoggerService {
       Logging.error('فشل قراءة سجلات الأعطال: $e');
       return [];
     }
+  }
+
+  /// Prunes crash log entries and `.log` files older than [maxAge] (default 30 days).
+  static Future<int> pruneOldLogs({
+    Duration maxAge = const Duration(days: 30),
+    DateTime? now,
+    File? overrideMasterFile,
+  }) async {
+    var removedCount = 0;
+    try {
+      final cutoff = (now ?? DateTime.now()).subtract(maxAge);
+      final masterFile = overrideMasterFile ?? _masterFile;
+
+      if (masterFile != null && masterFile.existsSync()) {
+        final content = await masterFile.readAsString();
+        if (content.trim().isNotEmpty) {
+          final rawChunks = content.split('$_delimiter\n');
+          final keptChunks = <String>[];
+          for (final raw in rawChunks) {
+            final chunk = raw.trim();
+            if (chunk.isEmpty) continue;
+            DateTime? ts;
+            for (final line in chunk.split('\n')) {
+              final t = line.trim();
+              if (t.startsWith('التاريخ والوقت:')) {
+                final dateStr =
+                    t.replaceFirst('التاريخ والوقت:', '').trim();
+                try {
+                  ts = DateFormat('yyyy-MM-dd HH:mm:ss').parse(dateStr);
+                } catch (_) {}
+                break;
+              }
+            }
+            if (ts != null && ts.isBefore(cutoff)) {
+              removedCount++;
+            } else {
+              keptChunks.add(chunk);
+            }
+          }
+          if (removedCount > 0) {
+            final rebuilt = keptChunks.isEmpty
+                ? ''
+                : '${keptChunks.join('\n\n$_delimiter\n')}\n\n';
+            await masterFile.writeAsString(rebuilt, flush: true);
+          }
+        }
+      }
+
+      if (_logsDir != null && _logsDir!.existsSync()) {
+        for (final entity in _logsDir!.listSync()) {
+          if (entity is File && entity.path.endsWith('.log')) {
+            try {
+              if (entity.lastModifiedSync().isBefore(cutoff)) {
+                entity.deleteSync();
+                removedCount++;
+              }
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+    return removedCount;
   }
 
   /// Clear all crash logs

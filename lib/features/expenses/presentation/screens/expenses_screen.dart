@@ -11,6 +11,7 @@ import '../../../../core/widgets/standard_date_filter_chips.dart';
 import '../../../auth/presentation/cubits/auth_cubit.dart';
 import '../../../auth/presentation/cubits/auth_state.dart';
 import '../../../auth/services/cashier_permissions_service.dart';
+import '../../../shifts/data/datasources/shift_local_data_source.dart';
 import '../cubits/expenses_cubit.dart';
 import '../cubits/expenses_state.dart';
 import '../../domain/entities/expense_entity.dart';
@@ -129,18 +130,69 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         builder: (ctx, setDialogState) {
           Future<void> submitExpense() async {
             if (formKey.currentState?.validate() != true) return;
-            final pounds = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
-            final piasters = (pounds * 100).toInt();
-
-            final finalCategory = isCustomCategory
-                ? customCategoryCtrl.text.trim()
-                : selectedCategory;
-
             String userId = 'admin';
             try {
               final auth = context.read<AuthCubit>().state;
               if (auth is AuthAuthenticated) userId = auth.user.name;
             } catch (_) {}
+
+            final pounds = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
+            final piasters = (pounds * 100).round();
+
+            if (getIt.isRegistered<ShiftLocalDataSource>()) {
+              try {
+                final shiftDs = getIt<ShiftLocalDataSource>();
+                final activeShift = await shiftDs.getActiveShift();
+                if (activeShift != null) {
+                  final summary = await shiftDs.getShiftSummary(activeShift.id);
+                  if (piasters > summary.expectedCashInDrawer) {
+                    if (!dialogCtx.mounted) return;
+                    final confirmed = await showDialog<bool>(
+                      context: dialogCtx,
+                      builder: (warnCtx) => AlertDialog(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        title: const Row(
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              color: AppColors.warning,
+                            ),
+                            SizedBox(width: 8),
+                            Text('تنبيه رصيد الدرج'),
+                          ],
+                        ),
+                        content: Text(
+                          'قيمة المصروف تتجاوز الرصيد النقدي المتاح حالياً في الدرج '
+                          '(${Money(summary.expectedCashInDrawer).toDisplay()} ج.م)، '
+                          'هل تريد المتابعة؟',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(warnCtx, false),
+                            child: const Text('إلغاء'),
+                          ),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.warning,
+                              foregroundColor: Colors.white,
+                            ),
+                            onPressed: () => Navigator.pop(warnCtx, true),
+                            child: const Text('متابعة وحفظ'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed != true) return;
+                  }
+                }
+              } catch (_) {}
+            }
+
+            final finalCategory = isCustomCategory
+                ? customCategoryCtrl.text.trim()
+                : selectedCategory;
 
             final ok = await cubit.addExpense(
               category: finalCategory,

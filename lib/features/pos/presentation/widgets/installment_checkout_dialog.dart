@@ -23,6 +23,9 @@ class InstallmentCheckoutConfig {
   final int intervalDays;
   final String pin;
   final bool isCustom;
+  final String? secondaryPhone;
+  final String? guarantorName;
+  final String? guarantorPhone;
 
   const InstallmentCheckoutConfig({
     this.planId,
@@ -33,6 +36,9 @@ class InstallmentCheckoutConfig {
     this.intervalDays = 0,
     required this.pin,
     this.isCustom = false,
+    this.secondaryPhone,
+    this.guarantorName,
+    this.guarantorPhone,
   });
 }
 
@@ -66,6 +72,9 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
   late final TextEditingController _customInterestPctCtrl;
   late final TextEditingController _customIntervalDaysCtrl;
   final _pinCtrl = TextEditingController();
+  final _secondaryPhoneCtrl = TextEditingController();
+  final _guarantorNameCtrl = TextEditingController();
+  final _guarantorPhoneCtrl = TextEditingController();
   String? _error;
   bool _isValidating = false;
   bool _pinChecked = false;
@@ -365,6 +374,15 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
         intervalDays: intervalDays,
         pin: _pinCtrl.text.trim(),
         isCustom: _isCustomMode,
+        secondaryPhone: _secondaryPhoneCtrl.text.trim().isNotEmpty
+            ? _secondaryPhoneCtrl.text.trim()
+            : null,
+        guarantorName: _guarantorNameCtrl.text.trim().isNotEmpty
+            ? _guarantorNameCtrl.text.trim()
+            : null,
+        guarantorPhone: _guarantorPhoneCtrl.text.trim().isNotEmpty
+            ? _guarantorPhoneCtrl.text.trim()
+            : null,
       ),
     );
   }
@@ -979,6 +997,48 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                   ),
                 ),
               ],
+              const SizedBox(height: 10),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text(
+                  'بيانات تواصل إضافية والضامن (اختياري)',
+                  style: TextStyle(fontFamily: 'Cairo', fontSize: 12.5, fontWeight: FontWeight.bold),
+                ),
+                children: [
+                  TextField(
+                    controller: _secondaryPhoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      labelText: 'رقم هاتف إضافي للعميل',
+                      prefixIcon: const Icon(Icons.phone_android_rounded, size: 18),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _guarantorNameCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'اسم الضامن',
+                      prefixIcon: const Icon(Icons.person_outline_rounded, size: 18),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _guarantorPhoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      labelText: 'رقم هاتف الضامن',
+                      prefixIcon: const Icon(Icons.verified_user_outlined, size: 18),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+              ),
               if (_error != null) ...[
                 const SizedBox(height: 12),
                 Container(

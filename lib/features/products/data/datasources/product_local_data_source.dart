@@ -346,9 +346,22 @@ class ProductLocalDataSource {
       if (activeSaleItems.isNotEmpty) {
         if (!forceDeleteForAdmin) {
           throw Exception(
-            'لا يمكن حذف هذا المنتج لوجود فواتير مبيعات مرتبطة به. يمكنك تعطيله (إخفاؤه من نقطة البيع) بدلاً من الحذف للحفاظ على سجل المبيعات.',
+            'لا يمكن حذف هذا المنتج لوجود فواتير مبيعات مرتبطة به. يرجى استخدام خيار «تعطيل/إخفاء المنتج (isActive = false)» بدلاً من الحذف للحفاظ على سجل المبيعات.',
           );
         }
+      }
+      final activeVariantsWithStock = await (_db.select(_db.productVariants)
+            ..where(
+              (v) =>
+                  v.productId.equals(id) &
+                  v.deletedAt.isNull() &
+                  v.quantity.isBiggerThanValue(0),
+            ))
+          .get();
+      if (activeVariantsWithStock.isNotEmpty && !forceDeleteForAdmin) {
+        throw Exception(
+          'لا يمكن حذف هذا المنتج لوجود رصيد متاح في المخزون. يرجى تصفير الرصيد أو تعطيل المنتج بدلاً من الحذف.',
+        );
       }
     }
     await _tx.write(

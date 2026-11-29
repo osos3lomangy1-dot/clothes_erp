@@ -481,6 +481,18 @@ class _LocalBackupCardState extends State<LocalBackupCard> {
                                 : Colors.amber.shade900,
                           ),
                         ),
+                        if (cfg.lastSuccessAt != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            'آخر نسخة ناجحة: ${dateFmt.format(cfg.lastSuccessAt!)} '
+                            '(${cfg.lastSuccessSource == 'gdrive' ? 'Google Drive' : 'نسخ محلي'})',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.green.shade800,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                         if (cfg.lastBackupPath != null) ...[
                           const SizedBox(height: 2),
                           Text(

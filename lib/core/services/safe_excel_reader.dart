@@ -5,6 +5,16 @@ import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
 import 'package:xml/xml.dart';
 
+/// User-facing exception thrown by [SafeExcelReader] with a clean Arabic message.
+class ExcelUserException implements Exception {
+  final String message;
+
+  const ExcelUserException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 /// Parsed workbook representation independent of `excel` package internals.
 class SafeExcelWorkbook {
   final Map<String, List<List<String>>> sheets;
@@ -22,7 +32,39 @@ class SafeExcelWorkbook {
 class SafeExcelReader {
   const SafeExcelReader._();
 
+  static const String unsupportedOrEncryptedMessage =
+      'الملف محمي بكلمة سر أو بصيغة قديمة غير مدعومة؛ يرجى فتحه في Excel وحفظه بصيغة Excel Workbook (.xlsx) بدون كلمة سر.';
+
+  static bool _isOle2Header(Uint8List bytes) {
+    if (bytes.length < 8) return false;
+    const magic = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    for (var i = 0; i < 8; i++) {
+      if (bytes[i] != magic[i]) return false;
+    }
+    return true;
+  }
+
+  static bool _isEncryptedArchive(Archive archive) {
+    for (final f in archive.files) {
+      final p = _normZipPath(f.name);
+      if (p == 'encryptioninfo' || p == 'encryptedpackage') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static SafeExcelWorkbook read(Uint8List bytes) {
+    if (bytes.isEmpty) {
+      throw const ExcelUserException(
+        'الملف المختار فارغ؛ يرجى اختيار ملف Excel صالح بصيغة (.xlsx).',
+      );
+    }
+
+    if (_isOle2Header(bytes)) {
+      throw const ExcelUserException(unsupportedOrEncryptedMessage);
+    }
+
     Archive? archive;
     try {
       archive = ZipDecoder().decodeBytes(bytes);
@@ -30,16 +72,53 @@ class SafeExcelReader {
       archive = null;
     }
 
+    if (archive == null || _isEncryptedArchive(archive)) {
+      throw const ExcelUserException(unsupportedOrEncryptedMessage);
+    }
+
     // Step 1: Try `Excel.decodeBytes` on sanitized bytes first
-    final sanitizedBytes =
-        archive != null ? _sanitizeStylesInArchive(archive, bytes) : bytes;
+    final sanitizedBytes = _sanitizeStylesInArchive(archive, bytes);
     try {
       final excel = Excel.decodeBytes(sanitizedBytes);
       final sheets = <String, List<List<String>>>{};
+      Map<String, List<List<String>>>? xmlSheetsCache;
+
       for (final entry in excel.tables.entries) {
-        sheets[entry.key] = entry.value.rows
-            .map((row) => row.map(_cellText).toList(growable: false))
-            .toList(growable: false);
+        final sheetName = entry.key;
+        final rawRows = entry.value.rows;
+        final hasFormula = rawRows.any(
+          (row) => row.any((cell) => cell?.value is FormulaCellValue),
+        );
+        if (hasFormula && xmlSheetsCache == null) {
+          try {
+            xmlSheetsCache = _parseArchiveXmlDirectly(archive).sheets;
+          } catch (_) {
+            xmlSheetsCache = const {};
+          }
+        }
+        final xmlRows = xmlSheetsCache?[sheetName];
+
+        final parsedRows = <List<String>>[];
+        for (var r = 0; r < rawRows.length; r++) {
+          final row = rawRows[r];
+          final parsedRow = <String>[];
+          for (var c = 0; c < row.length; c++) {
+            final cell = row[c];
+            if (cell?.value is FormulaCellValue) {
+              final xmlVal =
+                  (xmlRows != null &&
+                      r < xmlRows.length &&
+                      c < xmlRows[r].length)
+                  ? xmlRows[r][c]
+                  : '';
+              parsedRow.add(cleanCellText(xmlVal));
+            } else {
+              parsedRow.add(_cellText(cell));
+            }
+          }
+          parsedRows.add(List<String>.unmodifiable(parsedRow));
+        }
+        sheets[sheetName] = List<List<String>>.unmodifiable(parsedRows);
       }
       if (sheets.isNotEmpty) {
         return SafeExcelWorkbook(sheets);
@@ -49,13 +128,17 @@ class SafeExcelReader {
     }
 
     // Step 2: Direct XML/ZIP fallback (zero dependency on styles/themes)
-    if (archive == null) {
-      throw const FormatException('تعذر فتح ملف الإكسيل: الملف تالف أو غير صالح (.xlsx)');
+    try {
+      return _parseArchiveXmlDirectly(archive);
+    } catch (_) {
+      throw const ExcelUserException(unsupportedOrEncryptedMessage);
     }
-    return _parseArchiveXmlDirectly(archive);
   }
 
-  static Uint8List _sanitizeStylesInArchive(Archive archive, Uint8List rawBytes) {
+  static Uint8List _sanitizeStylesInArchive(
+    Archive archive,
+    Uint8List rawBytes,
+  ) {
     final stylesIndex = archive.files.indexWhere(
       (f) => f.name.toLowerCase() == 'xl/styles.xml',
     );
@@ -97,7 +180,9 @@ class SafeExcelReader {
         final f = archive.files[i];
         if (!f.isFile) continue;
         if (i == stylesIndex) {
-          rebuilt.addFile(ArchiveFile(f.name, updatedBytes.length, updatedBytes));
+          rebuilt.addFile(
+            ArchiveFile(f.name, updatedBytes.length, updatedBytes),
+          );
         } else {
           final content = f.content as List<int>;
           rebuilt.addFile(ArchiveFile(f.name, content.length, content));
@@ -167,11 +252,9 @@ class SafeExcelReader {
       for (final sheetEl in wbDoc.findAllElements('sheet')) {
         idx++;
         final name = sheetEl.getAttribute('name') ?? 'Sheet$idx';
-        final rId = sheetEl.getAttribute('r:id') ??
-            sheetEl.getAttribute('id') ??
-            '';
-        final targetPath =
-            relsMap[rId] ?? 'xl/worksheets/sheet$idx.xml';
+        final rId =
+            sheetEl.getAttribute('r:id') ?? sheetEl.getAttribute('id') ?? '';
+        final targetPath = relsMap[rId] ?? 'xl/worksheets/sheet$idx.xml';
         final sheetFile = filesByPath[targetPath];
         if (sheetFile != null) {
           sheets[name] = _parseWorksheetXml(
@@ -184,10 +267,14 @@ class SafeExcelReader {
 
     // Fallback if workbook.xml didn't resolve sheets
     if (sheets.isEmpty) {
-      final sheetPaths = filesByPath.keys
-          .where((p) => p.startsWith('xl/worksheets/sheet') && p.endsWith('.xml'))
-          .toList()
-        ..sort();
+      final sheetPaths =
+          filesByPath.keys
+              .where(
+                (p) =>
+                    p.startsWith('xl/worksheets/sheet') && p.endsWith('.xml'),
+              )
+              .toList()
+            ..sort();
       for (var i = 0; i < sheetPaths.length; i++) {
         final f = filesByPath[sheetPaths[i]]!;
         sheets['Sheet${i + 1}'] = _parseWorksheetXml(
@@ -249,7 +336,7 @@ class SafeExcelReader {
             value = rawV;
           }
         }
-        rowCells[colIdx] = value.trim();
+        rowCells[colIdx] = cleanCellText(value);
       }
     }
 
@@ -301,11 +388,25 @@ class SafeExcelReader {
     return s;
   }
 
+  /// Strips invisible directional/BOM characters, normalizes NBSP/newlines, and trims.
+  static String cleanCellText(String raw) {
+    if (raw.isEmpty) return '';
+    return raw
+        .replaceAll('\u200F', '')
+        .replaceAll('\u200E', '')
+        .replaceAll('\uFEFF', '')
+        .replaceAll('\u00A0', ' ')
+        .replaceAll('\r', ' ')
+        .replaceAll('\n', ' ')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+  }
+
   static String _cellText(Data? data) {
     final val = data?.value;
     if (val == null) return '';
-    return switch (val) {
-      TextCellValue() => val.value.toString().trim(),
+    final raw = switch (val) {
+      TextCellValue() => val.value.toString(),
       IntCellValue() => val.value.toString(),
       DoubleCellValue() => val.value.toString(),
       BoolCellValue() => val.value.toString(),
@@ -313,9 +414,9 @@ class SafeExcelReader {
         '${val.year.toString().padLeft(4, '0')}-${val.month.toString().padLeft(2, '0')}-${val.day.toString().padLeft(2, '0')}',
       DateTimeCellValue() =>
         '${val.year.toString().padLeft(4, '0')}-${val.month.toString().padLeft(2, '0')}-${val.day.toString().padLeft(2, '0')}',
-      FormulaCellValue() => val.formula.trim(),
-      _ => val.toString().trim(),
+      FormulaCellValue() => '',
+      _ => val.toString(),
     };
+    return cleanCellText(raw);
   }
 }
-

@@ -218,6 +218,20 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
+      - name: Compute Installer SHA-256
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "build/installer" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($exe) {
+            $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $shaFile = "$($exe.FullName).sha256"
+            "$hash  $($exe.Name)" | Out-File -FilePath $shaFile -Encoding ascii -NoNewline
+            "INSTALLER_SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            Write-Host "Computed SHA-256 for $($exe.Name): $hash"
+          } else {
+            Write-Warning "No installer .exe found in build/installer"
+          }
+
       - name: Build MSIX Installer
         if: ${{ github.event.inputs.build_msix != 'false' }}
         run: dart run msix:create
@@ -289,11 +303,36 @@ jobs:
           files: |
             Bay3ah_erp_windows_v${{ env.APP_VERSION }}.zip
             build/installer/*.exe
+            build/installer/*.sha256
           draft: false
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         continue-on-error: true
+
+      - name: Verify Uploaded Release Installer SHA-256
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.INSTALLER_SHA256 != ''
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          $appVersion = $env:APP_VERSION
+          $expected = $env:INSTALLER_SHA256.Trim().ToLowerInvariant()
+          $downloadUrl = "https://github.com/osos3lomangy1-dot/osos3lomangy1-dot.github.io/releases/download/v$appVersion/Bay3ahERP_Setup_v$appVersion.exe"
+          $verifyFile = Join-Path $env:RUNNER_TEMP "verify_setup_v$appVersion.exe"
+          Write-Host "Downloading $downloadUrl for SHA-256 self-verification..."
+          $headers = @{}
+          if ($env:RELEASES_TOKEN) {
+            $headers["Authorization"] = "Bearer $($env:RELEASES_TOKEN)"
+          }
+          Invoke-WebRequest -Uri $downloadUrl -Headers $headers -OutFile $verifyFile
+          $actual = (Get-FileHash -Path $verifyFile -Algorithm SHA256).Hash.ToLowerInvariant()
+          Remove-Item -Path $verifyFile -Force -ErrorAction SilentlyContinue
+          if ($actual -ne $expected) {
+            Write-Error "SHA-256 mismatch! Expected: $expected, Actual: $actual"
+            exit 1
+          }
+          Write-Host "Verified uploaded installer SHA-256: $actual"
 
       - name: Publish version.json Fallback to Releases Repo
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
@@ -319,6 +358,7 @@ jobs:
             latest_version      = $appVersion
             latest_build_number = $buildNumber
             download_url        = "https://github.com/osos3lomangy1-dot/osos3lomangy1-dot.github.io/releases/download/v$appVersion/Bay3ahERP_Setup_v$appVersion.exe"
+            sha256              = $env:INSTALLER_SHA256
             release_notes       = $releaseNotes
             is_force_update     = $false
             enabled             = $true
@@ -360,5 +400,5 @@ jobs:
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
           GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
-        run: python tool/upload_release_to_gdrive.py "Bay3ah_erp_windows_v${{ env.APP_VERSION }}.zip" "build/installer/*.exe"
+        run: python tool/upload_release_to_gdrive.py "build/installer/*.exe"
         continue-on-error: true

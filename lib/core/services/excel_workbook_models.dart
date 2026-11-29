@@ -77,6 +77,8 @@ class ExcelSheetInfo {
   final List<List<String>> sampleRows; // up to 3 preview data rows
   final int dataRowCount;
   final ExcelImportEntity? detectedEntity;
+  final int headerRowIndex; // 0-based index of the header row
+  final List<List<String>> rawRows;
 
   const ExcelSheetInfo({
     required this.name,
@@ -84,6 +86,8 @@ class ExcelSheetInfo {
     required this.sampleRows,
     required this.dataRowCount,
     this.detectedEntity,
+    this.headerRowIndex = 0,
+    this.rawRows = const [],
   });
 }
 
@@ -108,11 +112,13 @@ class ExcelColumnMapping {
   final String sheetName;
   final ExcelImportEntity entity;
   final Map<String, int?> fieldToColumnIndex;
+  final int headerRowIndex; // 0-based index of the header row
 
   const ExcelColumnMapping({
     required this.sheetName,
     required this.entity,
     required this.fieldToColumnIndex,
+    this.headerRowIndex = 0,
   });
 
   ExcelColumnMapping copyWithColumn(String fieldKey, int? columnIndex) {
@@ -122,6 +128,16 @@ class ExcelColumnMapping {
       sheetName: sheetName,
       entity: entity,
       fieldToColumnIndex: next,
+      headerRowIndex: headerRowIndex,
+    );
+  }
+
+  ExcelColumnMapping copyWithHeaderRow(int nextHeaderRowIndex) {
+    return ExcelColumnMapping(
+      sheetName: sheetName,
+      entity: entity,
+      fieldToColumnIndex: fieldToColumnIndex,
+      headerRowIndex: nextHeaderRowIndex,
     );
   }
 }
@@ -248,10 +264,14 @@ class MigrationInstallmentRow {
   final int downPaymentPiasters;
   final int interestBp; // basis points (e.g. 10% = 1000)
   final int durationMonths;
+  final int intervalDays; // 0 = monthly, > 0 = custom days (e.g. 7, 15)
   final int remainingPiasters;
   final DateTime startDate;
   final String status; // active, completed, overdue, cancelled
   final String? referenceCode;
+  final String? secondaryPhone;
+  final String? guarantorName;
+  final String? guarantorPhone;
 
   const MigrationInstallmentRow({
     required this.rowNumber,
@@ -261,10 +281,14 @@ class MigrationInstallmentRow {
     required this.downPaymentPiasters,
     required this.interestBp,
     required this.durationMonths,
+    this.intervalDays = 0,
     required this.remainingPiasters,
     required this.startDate,
     required this.status,
     this.referenceCode,
+    this.secondaryPhone,
+    this.guarantorName,
+    this.guarantorPhone,
   });
 
   int get principalPiasters => totalPiasters - downPaymentPiasters;

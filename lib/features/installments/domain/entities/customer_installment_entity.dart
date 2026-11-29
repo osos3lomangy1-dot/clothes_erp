@@ -111,6 +111,83 @@ class ContractRescheduleInfo extends Equatable {
       ];
 }
 
+enum InstallmentDeferralMode {
+  /// Shift this installment and all subsequent installments forward by 1 period.
+  shiftRemaining,
+
+  /// Move only this installment to after the last installment of the contract.
+  moveToEnd,
+
+  /// Lock a partially-paid installment at what was paid and add the unpaid
+  /// remainder as a new installment after the last installment of the contract.
+  carryRemainderToEnd,
+}
+
+class InstallmentDeferralRecord extends Equatable {
+  final int installmentNumber;
+  final InstallmentDeferralMode mode;
+  final String reason;
+  final DateTime deferredAt;
+  final DateTime originalDueDate;
+  final DateTime newDueDate;
+  final int? paidBeforeDeferralPiasters;
+
+  const InstallmentDeferralRecord({
+    required this.installmentNumber,
+    required this.mode,
+    required this.reason,
+    required this.deferredAt,
+    required this.originalDueDate,
+    required this.newDueDate,
+    this.paidBeforeDeferralPiasters,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'installmentNumber': installmentNumber,
+        'mode': mode.name,
+        'reason': reason,
+        'deferredAt': deferredAt.toIso8601String(),
+        'originalDueDate': originalDueDate.toIso8601String(),
+        'newDueDate': newDueDate.toIso8601String(),
+        if (paidBeforeDeferralPiasters != null)
+          'paidBeforeDeferralPiasters': paidBeforeDeferralPiasters,
+      };
+
+  factory InstallmentDeferralRecord.fromMap(Map<String, dynamic> map) {
+    final modeStr = map['mode'] as String? ?? 'shiftRemaining';
+    final mode = modeStr == InstallmentDeferralMode.moveToEnd.name
+        ? InstallmentDeferralMode.moveToEnd
+        : (modeStr == InstallmentDeferralMode.carryRemainderToEnd.name
+            ? InstallmentDeferralMode.carryRemainderToEnd
+            : InstallmentDeferralMode.shiftRemaining);
+    return InstallmentDeferralRecord(
+      installmentNumber: (map['installmentNumber'] as num?)?.toInt() ?? 1,
+      mode: mode,
+      reason: map['reason'] as String? ?? '',
+      deferredAt:
+          DateTime.tryParse(map['deferredAt'] as String? ?? '') ?? DateTime.now(),
+      originalDueDate:
+          DateTime.tryParse(map['originalDueDate'] as String? ?? '') ??
+              DateTime.now(),
+      newDueDate:
+          DateTime.tryParse(map['newDueDate'] as String? ?? '') ?? DateTime.now(),
+      paidBeforeDeferralPiasters:
+          (map['paidBeforeDeferralPiasters'] as num?)?.toInt(),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+        installmentNumber,
+        mode,
+        reason,
+        deferredAt,
+        originalDueDate,
+        newDueDate,
+        paidBeforeDeferralPiasters,
+      ];
+}
+
 class CustomerInstallmentEntity extends Equatable {
   final String id;
   final String branchId;
@@ -137,6 +214,10 @@ class CustomerInstallmentEntity extends Equatable {
   final int intervalDays; // 0 = monthly (calendar months), > 0 = custom days
   final ContractRescheduleInfo? rescheduleInfo;
   final String? contractNotes;
+  final List<InstallmentDeferralRecord> deferrals;
+  final String? secondaryPhone;
+  final String? guarantorName;
+  final String? guarantorPhone;
 
   const CustomerInstallmentEntity({
     required this.id,
@@ -164,6 +245,10 @@ class CustomerInstallmentEntity extends Equatable {
     this.intervalDays = 0,
     this.rescheduleInfo,
     this.contractNotes,
+    this.deferrals = const [],
+    this.secondaryPhone,
+    this.guarantorName,
+    this.guarantorPhone,
   });
 
   String statusAt(DateTime now) {
@@ -179,6 +264,28 @@ class CustomerInstallmentEntity extends Equatable {
   DateTime? get nextDueDate {
     if (remainingPiasters <= 0) return null;
     if (status == 'completed' || status == 'cancelled') return null;
+    if (deferrals.isNotEmpty) {
+      final built = InstallmentCalculator.buildScheduleWithReschedule(
+        contract: this,
+        payments: const [],
+      );
+      if (built.schedule.isNotEmpty) {
+        final totalSchedule = built.schedule.fold<int>(
+          0,
+          (sum, e) => sum + e.amountPiasters,
+        );
+        final paidTowardsSchedule =
+            (totalSchedule - remainingPiasters).clamp(0, totalSchedule);
+        var running = 0;
+        for (final entry in built.schedule) {
+          running += entry.amountPiasters;
+          if (running > paidTowardsSchedule) {
+            return entry.dueDate;
+          }
+        }
+        return built.schedule.last.dueDate;
+      }
+    }
     if (rescheduleInfo != null) {
       final resched = rescheduleInfo!;
       final totalNew = resched.rescheduledRemainingPiasters;
@@ -231,6 +338,10 @@ class CustomerInstallmentEntity extends Equatable {
     int? intervalDays,
     ContractRescheduleInfo? rescheduleInfo,
     String? contractNotes,
+    List<InstallmentDeferralRecord>? deferrals,
+    String? secondaryPhone,
+    String? guarantorName,
+    String? guarantorPhone,
   }) {
     return CustomerInstallmentEntity(
       id: id ?? this.id,
@@ -258,6 +369,10 @@ class CustomerInstallmentEntity extends Equatable {
       intervalDays: intervalDays ?? this.intervalDays,
       rescheduleInfo: rescheduleInfo ?? this.rescheduleInfo,
       contractNotes: contractNotes ?? this.contractNotes,
+      deferrals: deferrals ?? this.deferrals,
+      secondaryPhone: secondaryPhone ?? this.secondaryPhone,
+      guarantorName: guarantorName ?? this.guarantorName,
+      guarantorPhone: guarantorPhone ?? this.guarantorPhone,
     );
   }
 
@@ -288,5 +403,9 @@ class CustomerInstallmentEntity extends Equatable {
         intervalDays,
         rescheduleInfo,
         contractNotes,
+        deferrals,
+        secondaryPhone,
+        guarantorName,
+        guarantorPhone,
       ];
 }

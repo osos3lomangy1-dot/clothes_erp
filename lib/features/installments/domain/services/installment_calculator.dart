@@ -362,11 +362,16 @@ class InstallmentCalculator {
         // interestValue = basis points of financed remaining amount (e.g. 1000 = 10%)
         return (financedPrincipal * interestValue) ~/ 10000;
       case InstallmentInterestModel.percentMonthly:
-        // When intervalDays > 0, convert total schedule span to equivalent months:
-        // (installmentsCount * intervalDays) / 30.0
+        // When intervalDays > 0, use pure integer arithmetic with half-up
+        // rounding to nearest piaster:
+        // ((financedPrincipal * interestValue * durationMonths * intervalDays) + 150000) ~/ 300000
         if (intervalDays > 0) {
-          final effectiveMonths = (durationMonths * intervalDays) / 30.0;
-          return ((financedPrincipal * interestValue * effectiveMonths) / 10000.0).round();
+          return ((financedPrincipal *
+                      interestValue *
+                      durationMonths *
+                      intervalDays) +
+                  150000) ~/
+              300000;
         }
         // interestValue = basis points per month applied to financed principal over duration
         return (financedPrincipal * interestValue * durationMonths) ~/ 10000;
@@ -473,7 +478,11 @@ class InstallmentCalculator {
         startDate: contract.startDate,
         intervalDays: contract.intervalDays,
       );
-      final schedule = scheduleRes.getOrElse(() => []);
+      final schedule = applyDeferralsToSchedule(
+        scheduleRes.getOrElse(() => []),
+        contract.deferrals,
+        intervalDays: contract.intervalDays,
+      );
       final allocations = allocatePaymentsToSchedule(
         schedule: schedule,
         payments: payments,
@@ -520,6 +529,13 @@ class InstallmentCalculator {
     );
     final newEntries = newEntriesRes.getOrElse(() => []);
 
+    final combinedSchedule = applyDeferralsToSchedule(
+      [...oldEntries, ...newEntries],
+      contract.deferrals,
+      intervalDays: resched.newIntervalDays,
+    );
+    final updatedNewEntries = combinedSchedule.sublist(oldEntries.length);
+
     final postReschedulePayments = payments
         .where(
           (p) =>
@@ -530,15 +546,105 @@ class InstallmentCalculator {
         )
         .toList();
     final newAllocations = allocatePaymentsToSchedule(
-      schedule: newEntries,
+      schedule: updatedNewEntries,
       payments: postReschedulePayments,
     );
 
     return (
-      schedule: [...oldEntries, ...newEntries],
+      schedule: [...oldEntries, ...updatedNewEntries],
       allocations: [...oldAllocations, ...newAllocations],
       totalContractInterestPiasters: exactTotalInterest,
       paidTowardsScheduleCashPiasters: paidTowardsScheduleCash,
     );
+  }
+
+  /// Applies [deferrals] sequentially onto [baseSchedule]:
+  /// - [InstallmentDeferralMode.shiftRemaining]: shifts target installment and all
+  ///   subsequent installments forward by 1 period ([intervalDays] or 1 month).
+  /// - [InstallmentDeferralMode.moveToEnd]: moves only target installment to 1 period
+  ///   after the current latest due date, then sorts chronologically and renumbers.
+  static List<InstallmentScheduleEntry> applyDeferralsToSchedule(
+    List<InstallmentScheduleEntry> baseSchedule,
+    List<InstallmentDeferralRecord> deferrals, {
+    int intervalDays = 0,
+  }) {
+    if (baseSchedule.isEmpty || deferrals.isEmpty) return baseSchedule;
+    var current = List<InstallmentScheduleEntry>.from(baseSchedule);
+
+    for (final d in deferrals) {
+      final targetIdx = current.indexWhere(
+        (e) => e.installmentNumber == d.installmentNumber,
+      );
+      if (targetIdx == -1) continue;
+
+      if (d.mode == InstallmentDeferralMode.shiftRemaining) {
+        for (var i = targetIdx; i < current.length; i++) {
+          final entry = current[i];
+          current[i] = entry.copyWith(
+            dueDate: addInstallmentInterval(
+              entry.dueDate,
+              1,
+              intervalDays: intervalDays,
+            ),
+            isDeferred: i == targetIdx ? true : entry.isDeferred,
+            deferralReason: i == targetIdx ? d.reason : entry.deferralReason,
+          );
+        }
+      } else if (d.mode == InstallmentDeferralMode.moveToEnd) {
+        var maxDue = current.first.dueDate;
+        for (final e in current) {
+          if (e.dueDate.isAfter(maxDue)) maxDue = e.dueDate;
+        }
+        final target = current[targetIdx];
+        current[targetIdx] = target.copyWith(
+          dueDate: addInstallmentInterval(
+            maxDue,
+            1,
+            intervalDays: intervalDays,
+          ),
+          isDeferred: true,
+          deferralReason: d.reason,
+        );
+        current.sort((a, b) => a.dueDate.compareTo(b.dueDate));
+        current = [
+          for (var i = 0; i < current.length; i++)
+            current[i].copyWith(installmentNumber: i + 1),
+        ];
+      } else {
+        // carryRemainderToEnd: lock target at paid amount, add remainder as new installment at end
+        final target = current[targetIdx];
+        final paidPart =
+            (d.paidBeforeDeferralPiasters ?? 0).clamp(0, target.amountPiasters);
+        final remainderPart = target.amountPiasters - paidPart;
+        var maxDue = current.first.dueDate;
+        for (final e in current) {
+          if (e.dueDate.isAfter(maxDue)) maxDue = e.dueDate;
+        }
+        current[targetIdx] = target.copyWith(
+          amountPiasters: paidPart,
+          principalComponentPiasters: paidPart,
+          interestComponentPiasters: 0,
+        );
+        if (remainderPart > 0) {
+          current.add(
+            InstallmentScheduleEntry(
+              installmentNumber: current.length + 1,
+              dueDate: addInstallmentInterval(
+                maxDue,
+                1,
+                intervalDays: intervalDays,
+              ),
+              amountPiasters: remainderPart,
+              principalComponentPiasters: remainderPart,
+              interestComponentPiasters: 0,
+              isDeferred: true,
+              deferralReason: d.reason,
+            ),
+          );
+        }
+      }
+    }
+
+    return current;
   }
 }

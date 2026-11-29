@@ -40,6 +40,9 @@ abstract class InstallmentsFacade {
     required String pin,
     List<PaymentSplit>? downPaymentSplits,
     int intervalDays = 0,
+    String? secondaryPhone,
+    String? guarantorName,
+    String? guarantorPhone,
   });
   Future<Either<Failure, CustomerInstallmentEntity>> getContract(String id);
   Future<Either<Failure, List<CustomerInstallmentEntity>>> listContracts({
@@ -55,6 +58,7 @@ abstract class InstallmentsFacade {
   Future<Either<Failure, Unit>> cancelContract({
     required String contractId,
     required String pin,
+    String? reason,
   });
   Future<Either<Failure, Unit>> updateLegalStatus({
     required String contractId,
@@ -80,6 +84,19 @@ abstract class InstallmentsFacade {
     String? notes,
     required String pin,
   });
+  Future<Either<Failure, CustomerInstallmentEntity>> deferInstallment({
+    required String contractId,
+    required int installmentNumber,
+    required InstallmentDeferralMode mode,
+    required String reason,
+    required String pin,
+  });
+  Future<Either<Failure, Unit>> updateContractContactInfo({
+    required String contractId,
+    String? secondaryPhone,
+    String? guarantorName,
+    String? guarantorPhone,
+  });
 
   // Payments
   Future<Either<Failure, InstallmentPaymentEntity>> recordPayment({
@@ -90,6 +107,7 @@ abstract class InstallmentsFacade {
     String? notes,
     required String pin,
     DateTime? paidAt,
+    String? operationId,
   });
   Future<Either<Failure, BulkInstallmentPaymentResult>>
   recordBulkCustomerPayment({
@@ -125,4 +143,11 @@ abstract class InstallmentsFacade {
     required DateTime startDate,
     int intervalDays = 0,
   });
+}
+
+/// Optional capability for facades that track non-fatal metadata corruption
+/// warnings (e.g. malformed `app_meta` JSON) so the UI can alert the manager
+/// without crashing the contracts screen.
+abstract interface class InstallmentsMetaWarningSource {
+  String? get lastMetaWarning;
 }

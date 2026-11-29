@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/branch_provider.dart';
 import '../../../../core/database/tx_writer.dart';
+import '../../domain/entities/customer_entity.dart';
 
 abstract class CustomersLocalDataSource {
   Future<List<Customer>> getCustomers({String? search});
@@ -58,7 +59,13 @@ class CustomersLocalDataSourceImpl implements CustomersLocalDataSource {
     var query = _db.select(_db.customers)..where((c) => c.deletedAt.isNull());
     if (search != null && search.trim().isNotEmpty) {
       final s = search.trim();
-      query = query..where((c) => c.name.contains(s) | c.phone.contains(s));
+      query = query
+        ..where(
+          (c) =>
+              c.name.contains(s) |
+              (c.phone.contains(s) &
+                  c.phone.like('${CustomerEntity.noPhonePrefix}%').not()),
+        );
     }
     query = query..orderBy([(c) => OrderingTerm.desc(c.createdAt)]);
     return query.get();
@@ -73,6 +80,7 @@ class CustomersLocalDataSourceImpl implements CustomersLocalDataSource {
 
   @override
   Future<Customer?> getCustomerByPhone(String phone) async {
+    if (!CustomerEntity.isRealPhoneValue(phone)) return null;
     return (_db.select(_db.customers)
           ..where((c) => c.phone.equals(phone) & c.deletedAt.isNull()))
         .getSingleOrNull();
@@ -91,7 +99,6 @@ class CustomersLocalDataSourceImpl implements CustomersLocalDataSource {
     final cleanName = name.trim();
     final cleanPhone = phone.trim();
     if (cleanName.isEmpty) throw Exception('اسم العميل مطلوب');
-    if (cleanPhone.isEmpty) throw Exception('رقم هاتف العميل مطلوب');
     if (discountPercent < 0 || discountPercent > 100) {
       throw Exception('نسبة الخصم يجب أن تكون بين 0% و 100%');
     }
@@ -99,46 +106,50 @@ class CustomersLocalDataSourceImpl implements CustomersLocalDataSource {
       throw Exception('نقاط الولاء لا يمكن أن تكون سالبة');
     }
 
-    final existingAny = await (_db.select(
-      _db.customers,
-    )..where((c) => c.phone.equals(cleanPhone))).getSingleOrNull();
-
     final now = DateTime.now();
     final branchId = await _branchId();
 
-    if (existingAny != null) {
-      if (existingAny.deletedAt == null) {
-        throw Exception(
-          'رقم الهاتف ($cleanPhone) مسجّل بالفعل للعميل "${existingAny.name}"',
-        );
-      }
-      // Reactivate previously soft-deleted customer cleanly instead of failing UNIQUE
-      await _tx.write(
-        writeFn: () async {
-          await (_db.update(
-            _db.customers,
-          )..where((c) => c.id.equals(existingAny.id))).write(
-            CustomersCompanion(
-              name: Value(cleanName),
-              loyaltyPoints: Value(loyaltyPoints),
-              discountPercent: Value(discountPercent),
-              customerType: Value(customerType),
-              creditLimit: Value(creditLimit),
-              deletedAt: const Value(null),
-              updatedAt: Value(now),
-            ),
+    if (cleanPhone.isNotEmpty) {
+      final existingAny = await (_db.select(
+        _db.customers,
+      )..where((c) => c.phone.equals(cleanPhone))).getSingleOrNull();
+
+      if (existingAny != null) {
+        if (existingAny.deletedAt == null) {
+          throw Exception(
+            'رقم الهاتف ($cleanPhone) مسجّل بالفعل للعميل "${existingAny.name}"',
           );
-        },
-        branchId: branchId,
-        entity: 'customer',
-        entityId: existingAny.id,
-        operation: 'restore',
-        userId: userId,
-      );
-      return;
+        }
+        // Reactivate previously soft-deleted customer cleanly instead of failing UNIQUE
+        await _tx.write(
+          writeFn: () async {
+            await (_db.update(
+              _db.customers,
+            )..where((c) => c.id.equals(existingAny.id))).write(
+              CustomersCompanion(
+                name: Value(cleanName),
+                loyaltyPoints: Value(loyaltyPoints),
+                discountPercent: Value(discountPercent),
+                customerType: Value(customerType),
+                creditLimit: Value(creditLimit),
+                deletedAt: const Value(null),
+                updatedAt: Value(now),
+              ),
+            );
+          },
+          branchId: branchId,
+          entity: 'customer',
+          entityId: existingAny.id,
+          operation: 'restore',
+          userId: userId,
+        );
+        return;
+      }
     }
 
     final id = _uuid.v4();
+    final storedPhone =
+        cleanPhone.isEmpty ? '${CustomerEntity.noPhonePrefix}$id' : cleanPhone;
     await _tx.write(
       writeFn: () async {
         await _db.into(_db.customers).insert(
@@ -146,7 +157,7 @@ class CustomersLocalDataSourceImpl implements CustomersLocalDataSource {
                 id: id,
                 branchId: branchId,
                 name: cleanName,
-                phone: cleanPhone,
+                phone: storedPhone,
                 loyaltyPoints: Value(loyaltyPoints),
                 discountPercent: Value(discountPercent),
                 customerType: Value(customerType),
@@ -178,7 +189,6 @@ class CustomersLocalDataSourceImpl implements CustomersLocalDataSource {
     final cleanName = name.trim();
     final cleanPhone = phone.trim();
     if (cleanName.isEmpty) throw Exception('اسم العميل مطلوب');
-    if (cleanPhone.isEmpty) throw Exception('رقم هاتف العميل مطلوب');
     if (discountPercent != null && (discountPercent < 0 || discountPercent > 100)) {
       throw Exception('نسبة الخصم يجب أن تكون بين 0% و 100%');
     }
@@ -186,15 +196,19 @@ class CustomersLocalDataSourceImpl implements CustomersLocalDataSource {
       throw Exception('نقاط الولاء لا يمكن أن تكون سالبة');
     }
 
-    final duplicate = await (_db.select(_db.customers)
-          ..where((c) => c.phone.equals(cleanPhone) & c.id.isNotValue(id)))
-        .getSingleOrNull();
-    if (duplicate != null) {
-      throw Exception(
-        'رقم الهاتف ($cleanPhone) مستخدم بالفعل لعميل آخر ("${duplicate.name}")',
-      );
+    if (cleanPhone.isNotEmpty) {
+      final duplicate = await (_db.select(_db.customers)
+            ..where((c) => c.phone.equals(cleanPhone) & c.id.isNotValue(id)))
+          .getSingleOrNull();
+      if (duplicate != null) {
+        throw Exception(
+          'رقم الهاتف ($cleanPhone) مستخدم بالفعل لعميل آخر ("${duplicate.name}")',
+        );
+      }
     }
 
+    final storedPhone =
+        cleanPhone.isEmpty ? '${CustomerEntity.noPhonePrefix}$id' : cleanPhone;
     final now = DateTime.now();
     final branchId = await _branchId();
 
@@ -203,7 +217,7 @@ class CustomersLocalDataSourceImpl implements CustomersLocalDataSource {
         await (_db.update(_db.customers)..where((c) => c.id.equals(id))).write(
           CustomersCompanion(
             name: Value(cleanName),
-            phone: Value(cleanPhone),
+            phone: Value(storedPhone),
             loyaltyPoints: loyaltyPoints != null
                 ? Value(loyaltyPoints)
                 : const Value.absent(),
@@ -240,14 +254,14 @@ class CustomersLocalDataSourceImpl implements CustomersLocalDataSource {
         .get();
     if (activeContracts.isNotEmpty) {
       throw Exception(
-        'لا يمكن حذف هذا العميل لوجود ${activeContracts.length} عقد تقسيط نشط أو متأخر باسمه.',
+        'لا يمكن حذف عميل لديه عقود تقسيط نشطة أو مديونية غير مسددة. (عقد تقسيط نشط)',
       );
     }
 
     final openDebt = await getCustomerCreditDebt(id);
     if (openDebt > 0) {
       throw Exception(
-        'لا يمكن حذف هذا العميل لوجود مديونية آجلة قائمة عليه غير مسددة.',
+        'لا يمكن حذف عميل لديه عقود تقسيط نشطة أو مديونية غير مسددة.',
       );
     }
 
@@ -351,6 +365,10 @@ class CustomersLocalDataSourceImpl implements CustomersLocalDataSource {
         .get();
   }
 
+  /// Computes open credit debt for [customerId]:
+  /// `SUM(sales.total - sale_payments.amountPiasters)` for non-cancelled credit
+  /// sales (`sales.paymentMethod == 'credit'`) minus `SUM(customer_payments.amount)`
+  /// minus `SUM(returns.refundAmount)` for credit returns.
   @override
   Future<int> getCustomerCreditDebt(String customerId) async {
     final creditSalesRows = await (_db.select(_db.sales)

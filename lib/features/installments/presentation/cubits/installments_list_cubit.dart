@@ -26,6 +26,7 @@ class InstallmentsListState extends Equatable {
   final DateTime? customToDate;
   final String searchQuery;
   final String? errorMessage;
+  final String? metaWarning;
 
   const InstallmentsListState({
     this.status = InstallmentsListStatus.initial,
@@ -40,6 +41,7 @@ class InstallmentsListState extends Equatable {
     this.customToDate,
     this.searchQuery = '',
     this.errorMessage,
+    this.metaWarning,
   });
 
   InstallmentsListState copyWith({
@@ -55,6 +57,7 @@ class InstallmentsListState extends Equatable {
     DateTime? customToDate,
     String? searchQuery,
     String? errorMessage,
+    String? metaWarning,
   }) {
     return InstallmentsListState(
       status: status ?? this.status,
@@ -69,6 +72,7 @@ class InstallmentsListState extends Equatable {
       customToDate: customToDate ?? this.customToDate,
       searchQuery: searchQuery ?? this.searchQuery,
       errorMessage: errorMessage,
+      metaWarning: metaWarning,
     );
   }
 
@@ -86,6 +90,7 @@ class InstallmentsListState extends Equatable {
         customToDate,
         searchQuery,
         errorMessage,
+        metaWarning,
       ];
 }
 
@@ -154,6 +159,9 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
           state.customFromDate,
           state.customToDate,
         );
+        final metaWarning = _facade is InstallmentsMetaWarningSource
+            ? (_facade as InstallmentsMetaWarningSource).lastMetaWarning
+            : null;
         emit(state.copyWith(
           status: InstallmentsListStatus.success,
           allContracts: contracts,
@@ -161,6 +169,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
           allGrouped: groups,
           groupedByCustomer: filteredGroups,
           customerNames: customerMap,
+          metaWarning: metaWarning,
         ));
       },
     );

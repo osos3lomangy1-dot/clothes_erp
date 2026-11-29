@@ -10,6 +10,8 @@ import '../../../../core/database/branch_provider.dart';
 import '../../../../core/database/tx_writer.dart';
 import '../../../../core/errors/failures.dart';
 import '../../../../core/features/feature_gate.dart';
+import '../../../../core/services/crash_logger_service.dart';
+import '../../../../core/utils/logging.dart';
 import '../../../auth/data/datasources/auth_local_data_source.dart';
 import '../../../pos/domain/entities/payment_split.dart';
 import '../services/manager_pin_service.dart';
@@ -25,7 +27,8 @@ import '../../domain/facades/installments_facade.dart';
 import '../../domain/services/installment_calculator.dart';
 
 @LazySingleton(as: InstallmentsFacade)
-class InstallmentsFacadeImpl implements InstallmentsFacade {
+class InstallmentsFacadeImpl
+    implements InstallmentsFacade, InstallmentsMetaWarningSource {
   final AppDatabase _db;
   final TxWriter _txWriter;
   final BranchProvider _branchProvider;
@@ -303,6 +306,9 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
     required String pin,
     List<PaymentSplit>? downPaymentSplits,
     int intervalDays = 0,
+    String? secondaryPhone,
+    String? guarantorName,
+    String? guarantorPhone,
   }) async {
     if (!await _featureGate.isEnabled(FeatureKeys.installments)) {
       return Left(FeatureDisabledFailure(FeatureKeys.installments));
@@ -416,6 +422,9 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       createdAt: now,
       updatedAt: now,
       intervalDays: intervalDays,
+      secondaryPhone: secondaryPhone?.trim().isNotEmpty == true ? secondaryPhone!.trim() : null,
+      guarantorName: guarantorName?.trim().isNotEmpty == true ? guarantorName!.trim() : null,
+      guarantorPhone: guarantorPhone?.trim().isNotEmpty == true ? guarantorPhone!.trim() : null,
     );
 
     // Atomic transaction: contract + optional down payment
@@ -527,13 +536,23 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
           'durationMonths': durationMonths,
         }),
       );
-      if (intervalDays > 0) {
+      final hasExtraMeta = intervalDays > 0 ||
+          (secondaryPhone != null && secondaryPhone.trim().isNotEmpty) ||
+          (guarantorName != null && guarantorName.trim().isNotEmpty) ||
+          (guarantorPhone != null && guarantorPhone.trim().isNotEmpty);
+      if (hasExtraMeta) {
         final notes = await _loadPromissoryNotes();
         notes[contractId] = {
           'delivered': false,
           'deliveredAt': null,
           'hasNote': true,
-          'intervalDays': intervalDays,
+          if (intervalDays > 0) 'intervalDays': intervalDays,
+          if (secondaryPhone != null && secondaryPhone.trim().isNotEmpty)
+            'secondaryPhone': secondaryPhone.trim(),
+          if (guarantorName != null && guarantorName.trim().isNotEmpty)
+            'guarantorName': guarantorName.trim(),
+          if (guarantorPhone != null && guarantorPhone.trim().isNotEmpty)
+            'guarantorPhone': guarantorPhone.trim(),
         };
         await _db.into(_db.appMeta).insertOnConflictUpdate(
           AppMetaCompanion.insert(
@@ -551,16 +570,53 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
   }
 
   static const String _promissoryNotesStorageKey = 'installment_promissory_notes';
+  static const int _promissoryNotesSchemaVersion = 1;
+
+  String? _lastMetaWarning;
+
+  @override
+  String? get lastMetaWarning => _lastMetaWarning;
 
   Future<Map<String, Map<String, dynamic>>> _loadPromissoryNotes() async {
     final row = await (_db.select(_db.appMeta)
           ..where((t) => t.key.equals(_promissoryNotesStorageKey)))
         .getSingleOrNull();
-    if (row == null || row.value.isEmpty) return {};
+    if (row == null || row.value.isEmpty) {
+      _lastMetaWarning = null;
+      return {};
+    }
     try {
-      final decoded = jsonDecode(row.value) as Map<String, dynamic>;
-      return decoded.map((k, v) => MapEntry(k, Map<String, dynamic>.from(v as Map)));
-    } catch (_) {
+      final decoded = jsonDecode(row.value);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('Expected JSON object for promissory notes');
+      }
+      final result = <String, Map<String, dynamic>>{};
+      for (final entry in decoded.entries) {
+        // Skip schema version key ("v": 1) while preserving backward
+        // compatibility with legacy maps that lack a version field.
+        if (entry.key == 'v' && entry.value is int) {
+          continue;
+        }
+        if (entry.value is! Map) {
+          throw FormatException(
+            'Expected JSON object for contract ${entry.key}',
+          );
+        }
+        result[entry.key] = Map<String, dynamic>.from(entry.value as Map);
+      }
+      _lastMetaWarning = null;
+      return result;
+    } catch (e, st) {
+      Logging.error('تعذر قراءة بيانات إيصالات الأمانة من appMeta: $e');
+      try {
+        CrashLoggerService.logCrash(
+          e,
+          st,
+          context: 'InstallmentsFacadeImpl._loadPromissoryNotes',
+        );
+      } catch (_) {}
+      _lastMetaWarning =
+          'تنبيه: تم اكتشاف تلف في بيانات إيصالات الأمانة والملاحظات الإضافية المحفوظة (appMeta). تم عرض العقود الأساسية بدون تعطل.';
       return {};
     }
   }
@@ -576,6 +632,10 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
     final existingInterval = existing?['intervalDays'];
     final existingReschedule = existing?['reschedule'];
     final existingContractNotes = existing?['contractNotes'];
+    final existingDeferrals = existing?['deferrals'];
+    final existingSecondaryPhone = existing?['secondaryPhone'];
+    final existingGuarantorName = existing?['guarantorName'];
+    final existingGuarantorPhone = existing?['guarantorPhone'];
     notes[contractId] = {
       'delivered': delivered,
       'deliveredAt': deliveredAt?.toIso8601String(),
@@ -583,12 +643,20 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       'intervalDays': ?existingInterval,
       'reschedule': ?existingReschedule,
       'contractNotes': ?existingContractNotes,
+      'deferrals': ?existingDeferrals,
+      'secondaryPhone': ?existingSecondaryPhone,
+      'guarantorName': ?existingGuarantorName,
+      'guarantorPhone': ?existingGuarantorPhone,
+    };
+    final payload = <String, dynamic>{
+      'v': _promissoryNotesSchemaVersion,
+      ...notes,
     };
     final now = DateTime.now();
     await _db.into(_db.appMeta).insertOnConflictUpdate(
       AppMetaCompanion.insert(
         key: _promissoryNotesStorageKey,
-        value: jsonEncode(notes),
+        value: jsonEncode(payload),
         updatedAt: now,
       ),
     );
@@ -711,6 +779,7 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
   Future<Either<Failure, Unit>> cancelContract({
     required String contractId,
     required String pin,
+    String? reason,
   }) async {
     if (!await _featureGate.isEnabled(FeatureKeys.installments)) {
       return Left(FeatureDisabledFailure(FeatureKeys.installments));
@@ -741,6 +810,7 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
     final user = await _auth.getCachedUser();
     final userId = user?.id ?? 'admin';
     final now = DateTime.now();
+    final trimmedReason = reason?.trim();
 
     await _txWriter.write(
       writeFn: () async {
@@ -750,6 +820,29 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
             updatedAt: Value(now),
           ),
         );
+
+        if (trimmedReason != null && trimmedReason.isNotEmpty) {
+          final notes = await _loadPromissoryNotes();
+          final existing = Map<String, dynamic>.from(
+            notes[contractId] ?? <String, dynamic>{},
+          );
+          final dateStr =
+              '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+          final cancelLine = 'إلغاء العقد ($dateStr): $trimmedReason';
+          final prevNotes = (existing['contractNotes'] as String?)?.trim();
+          existing['contractNotes'] =
+              (prevNotes != null && prevNotes.isNotEmpty)
+                  ? '$prevNotes\n$cancelLine'
+                  : cancelLine;
+          notes[contractId] = existing;
+          await _db.into(_db.appMeta).insertOnConflictUpdate(
+                AppMetaCompanion.insert(
+                  key: _promissoryNotesStorageKey,
+                  value: jsonEncode(notes),
+                  updatedAt: now,
+                ),
+              );
+        }
       },
       branchId: branchId,
       entity: 'customer_installments',
@@ -759,7 +852,11 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       oldValue: contract.status,
       newValue: 'cancelled',
       auditAction: 'installment_contract_cancelled',
-      payload: jsonEncode({'contractId': contractId}),
+      payload: jsonEncode({
+        'contractId': contractId,
+        if (trimmedReason != null && trimmedReason.isNotEmpty)
+          'reason': trimmedReason,
+      }),
     );
 
     return const Right(unit);
@@ -1119,9 +1216,259 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
     );
   }
 
+  @override
+  Future<Either<Failure, CustomerInstallmentEntity>> deferInstallment({
+    required String contractId,
+    required int installmentNumber,
+    required InstallmentDeferralMode mode,
+    required String reason,
+    required String pin,
+  }) async {
+    if (!await _featureGate.isEnabled(FeatureKeys.installments)) {
+      return Left(FeatureDisabledFailure(FeatureKeys.installments));
+    }
+
+    final pinRes = await _pinService.verifyPin(
+      pin: pin,
+      operation: 'defer_installment',
+    );
+    if (!pinRes.ok) {
+      return Left(AuthFailure(pinRes.error ?? 'فشل التحقق من الرقم السري'));
+    }
+
+    final cleanReason = reason.trim();
+    if (cleanReason.isEmpty) {
+      return const Left(ServerFailure('يرجى إدخال سبب ترحيل القسط'));
+    }
+
+    final contractRes = await getContract(contractId);
+    if (contractRes.isLeft()) {
+      return Left(
+        contractRes.fold((f) => f, (_) => const ServerFailure('العقد غير موجود')),
+      );
+    }
+    final contract = contractRes.getOrElse(() => throw Exception());
+
+    if (contract.status == 'completed' ||
+        contract.status == 'cancelled' ||
+        contract.status == 'written_off' ||
+        contract.status == 'cancelled_bad_debt' ||
+        contract.remainingPiasters <= 0) {
+      return const Left(
+        ServerFailure('لا يمكن ترحيل قسط في عقد مكتمل أو ملغى'),
+      );
+    }
+
+    final paymentsRes = await listPayments(contractId);
+    final payments = paymentsRes.getOrElse(() => []);
+    final currentBuilt = InstallmentCalculator.buildScheduleWithReschedule(
+      contract: contract,
+      payments: payments,
+    );
+
+    final targetAlloc = currentBuilt.allocations
+        .where((a) => a.entry.installmentNumber == installmentNumber)
+        .firstOrNull;
+    if (targetAlloc == null) {
+      return const Left(ServerFailure('القسط المطلوب ترحيله غير موجود'));
+    }
+    if (targetAlloc.isPaid) {
+      return const Left(ServerFailure('لا يمكن ترحيل قسط مدفوع بالفعل'));
+    }
+
+    final effectiveInterval =
+        contract.rescheduleInfo?.newIntervalDays ?? contract.intervalDays;
+    final now = DateTime.now();
+
+    if (mode == InstallmentDeferralMode.carryRemainderToEnd &&
+        currentBuilt.schedule.length + 1 > 120) {
+      return const Left(
+        ServerFailure('لا يمكن إضافة قسط جديد لأن إجمالي الأقساط سيتجاوز 120 قسطاً'),
+      );
+    }
+
+    final DateTime computedNewDue;
+    if (mode == InstallmentDeferralMode.shiftRemaining) {
+      computedNewDue = InstallmentCalculator.addInstallmentInterval(
+        targetAlloc.entry.dueDate,
+        1,
+        intervalDays: effectiveInterval,
+      );
+    } else {
+      var maxDue = currentBuilt.schedule.first.dueDate;
+      for (final e in currentBuilt.schedule) {
+        if (e.dueDate.isAfter(maxDue)) maxDue = e.dueDate;
+      }
+      computedNewDue = InstallmentCalculator.addInstallmentInterval(
+        maxDue,
+        1,
+        intervalDays: effectiveInterval,
+      );
+    }
+
+    final record = InstallmentDeferralRecord(
+      installmentNumber: installmentNumber,
+      mode: mode,
+      reason: cleanReason,
+      deferredAt: now,
+      originalDueDate: targetAlloc.entry.dueDate,
+      newDueDate: computedNewDue,
+      paidBeforeDeferralPiasters:
+          mode == InstallmentDeferralMode.carryRemainderToEnd
+              ? targetAlloc.totalPaidPiasters
+              : null,
+    );
+
+    final updatedDeferrals = [...contract.deferrals, record];
+    final updatedContractTemp = contract.copyWith(deferrals: updatedDeferrals);
+    final updatedBuilt = InstallmentCalculator.buildScheduleWithReschedule(
+      contract: updatedContractTemp,
+      payments: payments,
+    );
+
+    var newEndDate = contract.endDate;
+    if (updatedBuilt.schedule.isNotEmpty) {
+      newEndDate = updatedBuilt.schedule.first.dueDate;
+      for (final e in updatedBuilt.schedule) {
+        if (e.dueDate.isAfter(newEndDate)) newEndDate = e.dueDate;
+      }
+    }
+
+    // If contract was overdue and deferral pushed due dates past today, return to active
+    final todayDate = DateTime(now.year, now.month, now.day);
+    final hasAnyOverdue = updatedBuilt.allocations.any((a) {
+      if (a.isPaid) return false;
+      final d = DateTime(a.entry.dueDate.year, a.entry.dueDate.month, a.entry.dueDate.day);
+      return todayDate.isAfter(d);
+    });
+    final newStatus =
+        (!hasAnyOverdue && !now.isAfter(newEndDate) && contract.status == 'overdue')
+            ? 'active'
+            : (contract.status == 'overdue' && !now.isAfter(newEndDate) ? 'active' : contract.status);
+    final dbStatus = newStatus == 'legal_case' ? 'active' : newStatus;
+
+    final dateStr =
+        '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')}';
+    final newDueStr =
+        '${computedNewDue.year}/${computedNewDue.month.toString().padLeft(2, '0')}/${computedNewDue.day.toString().padLeft(2, '0')}';
+    final modeLabel = mode == InstallmentDeferralMode.shiftRemaining
+        ? 'ترحيل دورية للأمام'
+        : (mode == InstallmentDeferralMode.carryRemainderToEnd
+            ? 'إقفال على المدفوع وترحيل المتبقي لنهاية العقد'
+            : 'نقل لنهاية العقد');
+    final noteLine =
+        'ترحيل قسط #$installmentNumber ($dateStr): $modeLabel إلى $newDueStr — السبب: $cleanReason';
+    final updatedContractNotes =
+        contract.contractNotes != null && contract.contractNotes!.trim().isNotEmpty
+            ? '${contract.contractNotes!.trim()}\n$noteLine'
+            : noteLine;
+
+    final branchId = await _branchProvider.getBranchId();
+    final user = await _auth.getCachedUser();
+    final userId = user?.id ?? 'admin';
+
+    try {
+      await _txWriter.write(
+        writeFn: () async {
+          await (_db.update(_db.customerInstallments)
+                ..where((t) => t.id.equals(contractId)))
+              .write(
+            CustomerInstallmentsCompanion(
+              endDate: Value(newEndDate),
+              status: Value(dbStatus),
+              updatedAt: Value(now),
+            ),
+          );
+
+          final metaMap = await _loadPromissoryNotes();
+          final existing = Map<String, dynamic>.from(metaMap[contractId] ?? {});
+          existing['delivered'] ??= contract.promissoryNoteDelivered;
+          existing['hasNote'] ??= contract.hasPromissoryNote;
+          existing['deferrals'] = updatedDeferrals.map((d) => d.toMap()).toList();
+          existing['contractNotes'] = updatedContractNotes;
+          metaMap[contractId] = existing;
+
+          await _db.into(_db.appMeta).insertOnConflictUpdate(
+            AppMetaCompanion.insert(
+              key: _promissoryNotesStorageKey,
+              value: jsonEncode(metaMap),
+              updatedAt: now,
+            ),
+          );
+        },
+        branchId: branchId,
+        entity: 'customer_installments',
+        entityId: contractId,
+        operation: 'defer_installment',
+        userId: userId,
+        oldValue: jsonEncode({'endDate': contract.endDate.toIso8601String()}),
+        newValue: jsonEncode({'endDate': newEndDate.toIso8601String()}),
+        auditAction: 'installment_deferred',
+        payload: jsonEncode(record.toMap()),
+      );
+    } catch (e) {
+      return Left(ServerFailure('فشل ترحيل القسط: $e'));
+    }
+
+    return Right(
+      contract.copyWith(
+        endDate: newEndDate,
+        status: dbStatus,
+        updatedAt: now,
+        deferrals: updatedDeferrals,
+        contractNotes: updatedContractNotes,
+      ),
+    );
+  }
+
+  @override
+  Future<Either<Failure, Unit>> updateContractContactInfo({
+    required String contractId,
+    String? secondaryPhone,
+    String? guarantorName,
+    String? guarantorPhone,
+  }) async {
+    if (!await _featureGate.isEnabled(FeatureKeys.installments)) {
+      return Left(FeatureDisabledFailure(FeatureKeys.installments));
+    }
+    final metaMap = await _loadPromissoryNotes();
+    final existing = Map<String, dynamic>.from(metaMap[contractId] ?? {});
+    existing['delivered'] ??= false;
+    existing['hasNote'] ??= true;
+    void setOrRemove(String key, String? value) {
+      if (value != null && value.trim().isNotEmpty) {
+        existing[key] = value.trim();
+      } else {
+        existing.remove(key);
+      }
+    }
+    setOrRemove('secondaryPhone', secondaryPhone);
+    setOrRemove('guarantorName', guarantorName);
+    setOrRemove('guarantorPhone', guarantorPhone);
+    metaMap[contractId] = existing;
+
+    await _db.into(_db.appMeta).insertOnConflictUpdate(
+      AppMetaCompanion.insert(
+        key: _promissoryNotesStorageKey,
+        value: jsonEncode(metaMap),
+        updatedAt: DateTime.now(),
+      ),
+    );
+    return const Right(unit);
+  }
+
   // ---------------------------------------------------------------------------
   // Payments
   // ---------------------------------------------------------------------------
+
+  static bool _isDuplicateKeyError(Object e) {
+    final msg = e.toString().toLowerCase();
+    return msg.contains('unique constraint failed') ||
+        msg.contains('constraint_primarykey') ||
+        msg.contains('sqlite_constraint') ||
+        msg.contains('1555') ||
+        msg.contains('2067');
+  }
 
   @override
   Future<Either<Failure, InstallmentPaymentEntity>> recordPayment({
@@ -1132,9 +1479,40 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
     String? notes,
     required String pin,
     DateTime? paidAt,
+    String? operationId,
   }) async {
     if (!await _featureGate.isEnabled(FeatureKeys.installments)) {
       return Left(FeatureDisabledFailure(FeatureKeys.installments));
+    }
+
+    final trimmedOpId = operationId?.trim();
+    final idempotencyKey = (trimmedOpId != null && trimmedOpId.isNotEmpty)
+        ? 'idempotency.tx.$trimmedOpId'
+        : null;
+    final requestHash = '$contractId|$amountPiasters|$paymentMethod';
+    if (idempotencyKey != null) {
+      final existingMeta = await (_db.select(_db.appMeta)
+            ..where((m) => m.key.equals(idempotencyKey)))
+          .getSingleOrNull();
+      if (existingMeta != null && existingMeta.value.trim().isNotEmpty) {
+        final decoded =
+            jsonDecode(existingMeta.value) as Map<String, dynamic>;
+        final storedHash = decoded['requestHash'] as String?;
+        if (storedHash != null && storedHash != requestHash) {
+          return const Left(
+            ServerFailure('مفتاح العملية (operationId) مستخدم مسبقاً لبيانات دفع مختلفة'),
+          );
+        }
+        final prevPaymentId = decoded['paymentId'] as String?;
+        if (prevPaymentId != null && prevPaymentId.isNotEmpty) {
+          final prevRow = await (_db.select(_db.installmentPayments)
+                ..where((p) => p.id.equals(prevPaymentId)))
+              .getSingleOrNull();
+          if (prevRow != null) {
+            return Right(_mapPayment(prevRow));
+          }
+        }
+      }
     }
 
     final pinResult = await _pinService.verifyPin(pin: pin, operation: 'record_payment');
@@ -1191,8 +1569,55 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       updatedAt: now,
     );
 
+    InstallmentPaymentEntity? idempotentExisting;
     await _txWriter.write(
       writeFn: () async {
+        if (idempotencyKey != null) {
+          try {
+            await _db.into(_db.appMeta).insert(
+                  AppMetaCompanion.insert(
+                    key: idempotencyKey,
+                    value: jsonEncode({
+                      'type': 'installment_payment',
+                      'paymentId': paymentId,
+                      'requestHash': requestHash,
+                      'contractId': contractId,
+                      'amountPiasters': amountPiasters,
+                      'createdAt': now.toIso8601String(),
+                    }),
+                    updatedAt: now,
+                  ),
+                  mode: InsertMode.insert,
+                );
+          } catch (e) {
+            if (!_isDuplicateKeyError(e)) rethrow;
+            final existingMeta = await (_db.select(_db.appMeta)
+                  ..where((m) => m.key.equals(idempotencyKey)))
+                .getSingleOrNull();
+            if (existingMeta != null && existingMeta.value.trim().isNotEmpty) {
+              final decoded =
+                  jsonDecode(existingMeta.value) as Map<String, dynamic>;
+              final storedHash = decoded['requestHash'] as String?;
+              if (storedHash != null && storedHash != requestHash) {
+                throw Exception(
+                  'مفتاح العملية (operationId) مستخدم مسبقاً لبيانات دفع مختلفة.',
+                );
+              }
+              final prevPaymentId = decoded['paymentId'] as String?;
+              if (prevPaymentId != null && prevPaymentId.isNotEmpty) {
+                final prevRow = await (_db.select(_db.installmentPayments)
+                      ..where((p) => p.id.equals(prevPaymentId)))
+                    .getSingleOrNull();
+                if (prevRow != null) {
+                  idempotentExisting = _mapPayment(prevRow);
+                  return;
+                }
+              }
+            }
+            rethrow;
+          }
+        }
+
         await _db.into(_db.installmentPayments).insert(
           InstallmentPaymentsCompanion.insert(
             id: paymentId,
@@ -1251,6 +1676,9 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       }),
     );
 
+    if (idempotentExisting != null) {
+      return Right(idempotentExisting!);
+    }
     return Right(payment);
   }
 
@@ -1720,6 +2148,16 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
         ? ContractRescheduleInfo.fromMap(Map<String, dynamic>.from(rawReschedule))
         : null;
     final String? contractNotes = noteInfo?['contractNotes'] as String?;
+    final rawDeferrals = noteInfo?['deferrals'];
+    final List<InstallmentDeferralRecord> deferrals = rawDeferrals is List
+        ? rawDeferrals
+            .whereType<Map>()
+            .map((e) => InstallmentDeferralRecord.fromMap(Map<String, dynamic>.from(e)))
+            .toList()
+        : const [];
+    final String? secondaryPhone = noteInfo?['secondaryPhone'] as String?;
+    final String? guarantorName = noteInfo?['guarantorName'] as String?;
+    final String? guarantorPhone = noteInfo?['guarantorPhone'] as String?;
 
     return CustomerInstallmentEntity(
       id: row.id,
@@ -1747,6 +2185,10 @@ class InstallmentsFacadeImpl implements InstallmentsFacade {
       intervalDays: intervalDays,
       rescheduleInfo: rescheduleInfo,
       contractNotes: contractNotes,
+      deferrals: deferrals,
+      secondaryPhone: secondaryPhone,
+      guarantorName: guarantorName,
+      guarantorPhone: guarantorPhone,
     );
   }
 

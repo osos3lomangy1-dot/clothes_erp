@@ -212,6 +212,23 @@ class PurchasesLocalDataSourceImpl implements PurchasesLocalDataSource {
 
   @override
   Future<void> deleteSupplier(String id) async {
+    final supplier = await (_db.select(_db.suppliers)
+          ..where((s) => s.id.equals(id) & s.deletedAt.isNull()))
+        .getSingleOrNull();
+    if (supplier != null && supplier.balance != 0) {
+      throw Exception(
+        'لا يمكن حذف هذا المورد لوجود رصيد مستحق (${(supplier.balance / 100).toStringAsFixed(2)} ج.م). يرجى تسوية الحساب أولاً.',
+      );
+    }
+    final linkedPurchases = await (_db.select(_db.purchases)
+          ..where((p) => p.supplierId.equals(id) & p.deletedAt.isNull()))
+        .get();
+    if (linkedPurchases.isNotEmpty) {
+      throw Exception(
+        'لا يمكن حذف هذا المورد لوجود ${linkedPurchases.length} فاتورة مشتريات مرتبطة به.',
+      );
+    }
+
     final now = DateTime.now();
     final branchId = await _branchId();
 

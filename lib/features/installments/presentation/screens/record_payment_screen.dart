@@ -670,6 +670,7 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
     RecordPaymentCubit cubit,
     RecordPaymentState state,
   ) async {
+    if (state.isSubmitting) return;
     final amountText = _amountController.text.trim();
     if (amountText.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(

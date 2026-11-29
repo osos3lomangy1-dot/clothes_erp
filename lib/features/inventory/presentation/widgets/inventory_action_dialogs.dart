@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/database/app_database.dart';
+import '../../../../core/utils/quantity_guard.dart';
 import '../../../../core/widgets/app_feedback.dart';
 import '../../../product_variants/domain/entities/variant_entity.dart';
 import '../cubits/inventory_cubit.dart';
@@ -75,6 +76,10 @@ class _InventoryAdjustmentDialogState
     final reason = _reasonCtrl.text.trim();
     if (qty <= 0) {
       setState(() => _error = 'يرجى إدخال كمية صحيحة أكبر من صفر');
+      return;
+    }
+    if (QuantityGuard.isLikelyBarcodeQuantity(qty)) {
+      setState(() => _error = QuantityGuard.barcodeInQuantityMessage);
       return;
     }
     if (_newQty < 0) {

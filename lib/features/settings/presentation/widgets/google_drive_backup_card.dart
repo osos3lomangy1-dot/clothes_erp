@@ -522,6 +522,42 @@ class _GoogleDriveBackupCardState extends State<GoogleDriveBackupCard> {
               ],
             ),
 
+            if (status.autoUploadEnabled &&
+                (status.lastUploadAt == null ||
+                    DateTime.now().difference(status.lastUploadAt!).inDays >
+                        7)) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.amber.shade300),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      color: Colors.amber.shade800,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        status.lastUploadAt == null
+                            ? 'لم يتم رفع نسخة احتياطية ناجحة على Google Drive بعد؛ يُنصح بأخذ نسخة احتياطية الآن.'
+                            : 'مرّ أكثر من 7 أيام بدون نسخة احتياطية سحابية ناجحة؛ يُنصح بأخذ نسخة احتياطية الآن.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.amber.shade900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
             if (_busy) ...[
               const SizedBox(height: 12),
               Container(

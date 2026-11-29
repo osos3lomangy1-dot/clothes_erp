@@ -225,15 +225,16 @@ class _CustomerProfileBodyState extends State<_CustomerProfileBody> {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          c.phone,
+                          c.displayPhone,
                           style: TextStyle(
                             fontSize: 13,
                             color: Colors.grey.shade700,
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        InkWell(
-                          onTap: _copyPhone,
+                        if (c.hasRealPhone) ...[
+                          const SizedBox(width: 10),
+                          InkWell(
+                            onTap: _copyPhone,
                           borderRadius: BorderRadius.circular(6),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
@@ -296,6 +297,7 @@ class _CustomerProfileBodyState extends State<_CustomerProfileBody> {
                             ),
                           ),
                         ),
+                        ],
                       ],
                     ),
                   ],

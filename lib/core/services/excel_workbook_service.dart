@@ -8,6 +8,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../features/customers/domain/entities/customer_entity.dart';
 import '../../features/installments/domain/services/installment_calculator.dart';
 import '../../features/partners/domain/entities/partner_entity.dart';
 import '../../features/products/domain/entities/activity_type.dart';
@@ -165,8 +166,8 @@ class ExcelWorkbookService {
           ExcelFieldSpec(
             key: 'phone',
             arabicLabel: 'رقم الهاتف',
-            required: true,
-            hint: 'مفتاح الربط الفريد للعميل',
+            required: false,
+            hint: 'مفتاح الربط الفريد للعميل (اختياري)',
           ),
           ExcelFieldSpec(
             key: 'customerType',
@@ -198,7 +199,8 @@ class ExcelWorkbookService {
           ExcelFieldSpec(
             key: 'customerPhone',
             arabicLabel: 'هاتف العميل',
-            required: true,
+            required: false,
+            hint: 'اختياري إذا تم إدخال اسم العميل',
           ),
           ExcelFieldSpec(
             key: 'customerName',
@@ -220,13 +222,24 @@ class ExcelWorkbookService {
           ),
           ExcelFieldSpec(
             key: 'durationMonths',
-            arabicLabel: 'عدد الشهور',
+            arabicLabel: 'عدد الأقساط',
             required: true,
+          ),
+          ExcelFieldSpec(
+            key: 'intervalDays',
+            arabicLabel: 'دورية السداد (أيام)',
+            hint: '0 = شهري، 7 = أسبوعي، 15 = نصف شهري',
           ),
           ExcelFieldSpec(
             key: 'remaining',
             arabicLabel: 'المتبقي الحالي (ج.م)',
-            required: true,
+            required: false,
+            hint: 'مطلوب أو يُحسب تلقائياً من عمود إجمالي المدفوع',
+          ),
+          ExcelFieldSpec(
+            key: 'paidAmount',
+            arabicLabel: 'إجمالي المدفوع (ج.م)',
+            hint: 'بديل اختياري لحساب المتبقي تلقائياً (الإجمالي - المدفوع)',
           ),
           ExcelFieldSpec(
             key: 'startDate',
@@ -235,6 +248,18 @@ class ExcelWorkbookService {
           ExcelFieldSpec(
             key: 'status',
             arabicLabel: 'حالة العقد (نشط / متأخر / مكتمل)',
+          ),
+          ExcelFieldSpec(
+            key: 'secondaryPhone',
+            arabicLabel: 'هاتف إضافي للعميل',
+          ),
+          ExcelFieldSpec(
+            key: 'guarantorName',
+            arabicLabel: 'اسم الضامن',
+          ),
+          ExcelFieldSpec(
+            key: 'guarantorPhone',
+            arabicLabel: 'هاتف الضامن',
           ),
         ];
       case ExcelImportEntity.expenses:
@@ -367,6 +392,7 @@ class ExcelWorkbookService {
               ..limit(2000))
             .get();
     final partners = await _loadPartners();
+    final instMetaMap = await _loadInstallmentNotesMeta();
 
     final catMap = {for (final c in categories) c.id: c.name};
     final prodMap = {for (final p in products) p.id: p};
@@ -668,7 +694,9 @@ class ExcelWorkbookService {
       final c = customers[i];
       final rowNum = i + 2;
       custSheet.appendRow([
-        TextCellValue(c.phone),
+        TextCellValue(
+          CustomerEntity.isRealPhoneValue(c.phone) ? c.phone : '',
+        ),
         TextCellValue(c.name),
         TextCellValue(c.customerType == 'wholesale' ? 'جملة' : 'قطاعي'),
         IntCellValue(c.discountPercent),
@@ -997,24 +1025,37 @@ class ExcelWorkbookService {
       'المقدم (ج.م)',
       'المبلغ الممول (ج.م)',
       'نسبة الفائدة (%)',
-      'عدد الشهور',
-      'القسط الشهري (ج.م)',
+      'عدد الأقساط',
+      'قيمة القسط (ج.م)',
       'إجمالي المسدد (ج.م)',
       'المتبقي الحالي (ج.م)',
       'تاريخ البداية',
       'تاريخ النهاية',
       'الحالة',
+      'دورية السداد (أيام)',
+      'هاتف إضافي للعميل',
+      'اسم الضامن',
+      'هاتف الضامن',
     ], headerStyle);
     for (var i = 0; i < installments.length; i++) {
       final c = installments[i];
       final cust = custMap[c.customerId];
       final sale = saleMap[c.saleId];
+      final meta = instMetaMap[c.id];
+      final intervalDays = (meta?['intervalDays'] as num?)?.toInt() ?? 0;
+      final secondaryPhone = (meta?['secondaryPhone'] as String?) ?? '';
+      final guarantorName = (meta?['guarantorName'] as String?) ?? '';
+      final guarantorPhone = (meta?['guarantorPhone'] as String?) ?? '';
       final rowNum = i + 2;
       instSheet.appendRow([
         TextCellValue(c.id),
         TextCellValue(sale?.shortRef ?? c.saleId),
         TextCellValue(cust?.name ?? c.customerId),
-        TextCellValue(cust?.phone ?? ''),
+        TextCellValue(
+          cust != null && CustomerEntity.isRealPhoneValue(cust.phone)
+              ? cust.phone
+              : '',
+        ),
         DoubleCellValue(c.totalPiasters / 100.0),
         DoubleCellValue(c.downPaymentPiasters / 100.0),
         FormulaCellValue('E$rowNum-F$rowNum'),
@@ -1030,22 +1071,26 @@ class ExcelWorkbookService {
         TextCellValue(_formatDate(c.startDate)),
         TextCellValue(_formatDate(c.endDate)),
         TextCellValue(_formatInstallmentStatus(c.status)),
+        IntCellValue(intervalDays),
+        TextCellValue(secondaryPhone),
+        TextCellValue(guarantorName),
+        TextCellValue(guarantorPhone),
       ]);
     }
     ExcelStyleHelper.styleDataRows(
       instSheet,
       startRow: 1,
       rowCount: installments.length,
-      colCount: 15,
+      colCount: 19,
       currencyCols: {4, 5, 6, 9, 10, 11},
-      centerCols: {0, 1, 3, 7, 8, 12, 13, 14},
+      centerCols: {0, 1, 3, 7, 8, 12, 13, 14, 15, 16, 18},
     );
     for (var i = 0; i < installments.length; i++) {
       if (installments[i].status == 'overdue') {
         _styleRow(
           instSheet,
           i + 1,
-          15,
+          19,
           ExcelStyleHelper.dangerRowStyle(isCurrency: false),
         );
       }
@@ -1070,6 +1115,10 @@ class ExcelWorkbookService {
           TextCellValue(''),
           TextCellValue(''),
           TextCellValue(''),
+          TextCellValue(''),
+          TextCellValue(''),
+          TextCellValue(''),
+          TextCellValue(''),
         ],
         currencyCols: {4, 5, 6, 10, 11},
       );
@@ -1090,6 +1139,10 @@ class ExcelWorkbookService {
       14,
       14,
       12,
+      18,
+      18,
+      20,
+      16,
     ]);
 
     // ─── Sheet 9: دفعات_التقسيط ─────────────────────────────────────────────
@@ -1783,14 +1836,18 @@ class ExcelWorkbookService {
       ),
       (
         '5',
-        'في شيت العملاء: رقم الهاتف هو مفتاح الربط الفريد؛ اكتب نوع العميل (قطاعي) أو (جملة).',
+        'في شيت العملاء: رقم الهاتف اختياري (يمكن حفظ العميل بالاسم فقط إذا لم يتوفر رقم)، وعند وجوده يُستخدم كمفتاح ربط فريد؛ اكتب نوع العميل (قطاعي) أو (جملة).',
       ),
       (
         '6',
-        'في شيت عقود التقسيط: اربط كل عقد برقم هاتف العميل، وإذا لم يكن العميل مسجلاً فسيتم إنشاؤه تلقائياً.',
+        'في شيت عقود التقسيط: يمكن ربط العقد بهاتف العميل أو باسمه (وإن لم يكن مسجلاً فسيتم إنشاؤه تلقائياً).',
       ),
       (
         '7',
+        'عمود «دورية السداد (أيام)» يحدد نظام القسط المرن: 0 = شهري، 7 = أسبوعي، 15 = نصف شهري، أو أي عدد أيام (1 إلى 365).',
+      ),
+      (
+        '8',
         'هل لديك ملف إكسيل جاهز بأسماء أعمدة مختلفة؟ يمكنك رفعه مباشرة باستخدام «ربط الأعمدة التفاعلي» بدون تعديله!',
       ),
     ];
@@ -1886,10 +1943,14 @@ class ExcelWorkbookService {
       'إجمالي الفاتورة (ج.م)',
       'المقدم (ج.م)',
       'نسبة الفائدة (%)',
-      'عدد الشهور',
+      'عدد الأقساط',
+      'دورية السداد (أيام)',
       'المتبقي الحالي (ج.م)',
       'تاريخ البداية',
       'الحالة',
+      'هاتف إضافي للعميل',
+      'اسم الضامن',
+      'هاتف الضامن',
     ], headerStyle);
     instSheet.appendRow([
       TextCellValue('01012345678'),
@@ -1898,11 +1959,18 @@ class ExcelWorkbookService {
       DoubleCellValue(400),
       DoubleCellValue(10),
       IntCellValue(6),
+      IntCellValue(0),
       DoubleCellValue(1100),
       TextCellValue(_formatDate(DateTime.now())),
       TextCellValue('نشط'),
+      TextCellValue('01122334455'),
+      TextCellValue('محمد علي'),
+      TextCellValue('01299887766'),
     ]);
-    _setColumnWidths(instSheet, const [18, 22, 18, 14, 16, 12, 18, 16, 12]);
+    _setColumnWidths(
+      instSheet,
+      const [18, 22, 18, 14, 16, 14, 18, 18, 16, 12, 18, 20, 16],
+    );
 
     final encoded = excel.encode();
     if (encoded == null) {
@@ -1937,54 +2005,182 @@ class ExcelWorkbookService {
       if (name == sheetInstructions || name == sheetDashboard) continue;
       if (rows.isEmpty) continue;
 
-      final headerRow = rows.first;
-      final headers = <String>[];
-      for (var i = 0; i < headerRow.length; i++) {
-        final txt = headerRow[i].trim();
-        headers.add(txt.isEmpty ? 'عمود ${i + 1}' : txt);
-      }
-
-      // Trim trailing empty columns
-      while (headers.isNotEmpty &&
-          headers.last.startsWith('عمود ') &&
-          rows
-              .skip(1)
-              .every(
-                (r) =>
-                    headers.length - 1 >= r.length ||
-                    r[headers.length - 1].trim().isEmpty,
-              )) {
-        headers.removeLast();
-      }
-      if (headers.isEmpty) continue;
-
-      final samples = <List<String>>[];
-      int nonEmptyCount = 0;
-      for (var r = 1; r < rows.length; r++) {
-        final row = rows[r];
-        final values = List<String>.generate(
-          headers.length,
-          (c) => c < row.length ? row[c].trim() : '',
-        );
-        if (values.every((v) => v.isEmpty)) continue;
-        nonEmptyCount++;
-        if (samples.length < 3) {
-          samples.add(values);
-        }
-      }
-
-      infos.add(
-        ExcelSheetInfo(
-          name: name,
-          headers: headers,
-          sampleRows: samples,
-          dataRowCount: nonEmptyCount,
-          detectedEntity: _detectEntityFromSheet(name, headers),
-        ),
+      final headerRowIdx = _detectHeaderRowIndex(rows);
+      final info = buildSheetInfoFromRows(
+        name,
+        rows,
+        headerRowIndex: headerRowIdx,
       );
+      if (info != null) {
+        infos.add(info);
+      }
     }
 
     return ExcelWorkbookInspection(sheets: infos);
+  }
+
+  /// Rebuilds [ExcelSheetInfo] for a manually chosen [headerRowIndex] (0-based).
+  ExcelSheetInfo rebuildSheetInfoWithHeaderRow(
+    ExcelSheetInfo sheet,
+    int headerRowIndex,
+  ) {
+    final rows = sheet.rawRows;
+    if (rows.isEmpty) return sheet;
+    final clamped = headerRowIndex.clamp(0, rows.length - 1);
+    return buildSheetInfoFromRows(
+          sheet.name,
+          rows,
+          headerRowIndex: clamped,
+        ) ??
+        sheet;
+  }
+
+  ExcelSheetInfo? buildSheetInfoFromRows(
+    String name,
+    List<List<String>> rows, {
+    int headerRowIndex = 0,
+  }) {
+    if (rows.isEmpty) return null;
+    final safeIdx = headerRowIndex.clamp(0, rows.length - 1);
+    final headerRow = rows[safeIdx];
+    final headers = <String>[];
+    for (var i = 0; i < headerRow.length; i++) {
+      final txt = _cleanText(headerRow[i]);
+      headers.add(txt.isEmpty ? 'عمود ${i + 1}' : txt);
+    }
+
+    // Trim trailing empty columns
+    while (headers.isNotEmpty &&
+        headers.last.startsWith('عمود ') &&
+        rows
+            .skip(safeIdx + 1)
+            .every(
+              (r) =>
+                  headers.length - 1 >= r.length ||
+                  _cleanText(r[headers.length - 1]).isEmpty,
+            )) {
+      headers.removeLast();
+    }
+    if (headers.isEmpty) return null;
+
+    final samples = <List<String>>[];
+    int nonEmptyCount = 0;
+    for (var r = safeIdx + 1; r < rows.length; r++) {
+      final row = rows[r];
+      final values = List<String>.generate(
+        headers.length,
+        (c) => c < row.length ? _cleanText(row[c]) : '',
+      );
+      if (_isRowEmpty(values)) continue;
+      nonEmptyCount++;
+      if (samples.length < 3) {
+        samples.add(values);
+      }
+    }
+
+    return ExcelSheetInfo(
+      name: name,
+      headers: headers,
+      sampleRows: samples,
+      dataRowCount: nonEmptyCount,
+      detectedEntity: _detectEntityFromSheet(name, headers),
+      headerRowIndex: safeIdx,
+      rawRows: rows,
+    );
+  }
+
+  static const List<String> _headerDetectionKeywords = [
+    'اسم',
+    'منتج',
+    'صنف',
+    'تصنيف',
+    'قسم',
+    'كود',
+    'باركود',
+    'sku',
+    'مقاس',
+    'لون',
+    'تكلفة',
+    'سعر',
+    'بيع',
+    'جملة',
+    'كمية',
+    'رصيد',
+    'حد الطلب',
+    'عميل',
+    'هاتف',
+    'موبايل',
+    'تليفون',
+    'نوع',
+    'خصم',
+    'نقاط',
+    'مورد',
+    'شركة',
+    'عنوان',
+    'اجمالي',
+    'مقدم',
+    'فائدة',
+    'اقساط',
+    'شهور',
+    'دورية',
+    'متبقي',
+    'مدفوع',
+    'مسدد',
+    'ضامن',
+    'تاريخ',
+    'حالة',
+    'بند',
+    'مبلغ',
+    'فاتورة',
+    'product',
+    'name',
+    'price',
+    'cost',
+    'sell',
+    'qty',
+    'quantity',
+    'phone',
+    'mobile',
+    'customer',
+    'supplier',
+    'total',
+    'remaining',
+    'date',
+    'amount',
+    'category',
+  ];
+
+  int _detectHeaderRowIndex(List<List<String>> rows) {
+    final limit = rows.length < 5 ? rows.length : 5;
+    var bestIdx = 0;
+    var bestScore = -1;
+
+    for (var r = 0; r < limit; r++) {
+      final row = rows[r];
+      final nonEmptyCells = row
+          .map(_cleanText)
+          .where((c) => c.isNotEmpty)
+          .toList();
+      if (nonEmptyCells.isEmpty) continue;
+
+      var keywordMatches = 0;
+      for (final cell in nonEmptyCells) {
+        final norm = _normalizeHeader(cell);
+        if (_matchesAny(norm, _headerDetectionKeywords)) {
+          keywordMatches++;
+        }
+      }
+
+      // Penalize single-cell title/banner rows when multi-column rows exist
+      final isBanner = nonEmptyCells.length == 1;
+      final score =
+          (isBanner ? 0 : 20) + (keywordMatches * 10) + nonEmptyCells.length;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = r;
+      }
+    }
+    return bestIdx;
   }
 
   /// Suggests initial column mapping for [entity] based on Arabic/English synonyms.
@@ -2124,11 +2320,40 @@ class ExcelWorkbookService {
           break;
 
         case ExcelImportEntity.installments:
-          if (map['customerPhone'] == null &&
-              _matchesAny(h, ['هاتف', 'موبايل', 'تليفون', 'phone', 'mobile'])) {
+          if (map['secondaryPhone'] == null &&
+              _matchesAny(h, [
+                'هاتف اضافي',
+                'رقم اضافي',
+                'هاتف بديل',
+                'موبايل اضافي',
+                'secondary',
+                'alt phone',
+              ])) {
+            map['secondaryPhone'] = i;
+          } else if (map['guarantorPhone'] == null &&
+              _matchesAny(h, [
+                'هاتف الضامن',
+                'رقم الضامن',
+                'موبايل الضامن',
+                'guarantor phone',
+              ])) {
+            map['guarantorPhone'] = i;
+          } else if (map['guarantorName'] == null &&
+              _matchesAny(h, [
+                'اسم الضامن',
+                'الضامن',
+                'ضامن',
+                'كفيل',
+                'guarantor',
+              ])) {
+            map['guarantorName'] = i;
+          } else if (map['customerPhone'] == null &&
+              _matchesAny(h, ['هاتف', 'موبايل', 'تليفون', 'phone', 'mobile']) &&
+              !_matchesAny(h, ['اضافي', 'بديل', 'ضامن', 'guarantor', 'secondary'])) {
             map['customerPhone'] = i;
           } else if (map['customerName'] == null &&
-              _matchesAny(h, ['اسم', 'عميل', 'customer', 'name'])) {
+              _matchesAny(h, ['اسم', 'عميل', 'customer', 'name']) &&
+              !_matchesAny(h, ['ضامن', 'guarantor'])) {
             map['customerName'] = i;
           } else if (map['total'] == null &&
               _matchesAny(h, [
@@ -2138,7 +2363,7 @@ class ExcelWorkbookService {
                 'فاتورة',
                 'total',
               ]) &&
-              !_matchesAny(h, ['مسدد', 'رقم', 'number', 'id'])) {
+              !_matchesAny(h, ['مسدد', 'مدفوع', 'رقم', 'number', 'id'])) {
             map['total'] = i;
           } else if (map['downPayment'] == null &&
               _matchesAny(h, ['مقدم', 'دفعة اولى', 'down'])) {
@@ -2146,19 +2371,36 @@ class ExcelWorkbookService {
           } else if (map['interestPercent'] == null &&
               _matchesAny(h, ['فائدة', 'فائده', 'نسبة', 'interest', 'rate'])) {
             map['interestPercent'] = i;
+          } else if (map['intervalDays'] == null &&
+              _matchesAny(h, [
+                'دورية',
+                'فترة السداد',
+                'ايام السداد',
+                'interval',
+                'period',
+                'days',
+              ])) {
+            map['intervalDays'] = i;
           } else if (map['durationMonths'] == null &&
               _matchesAny(h, [
+                'عدد الاقساط',
+                'اقساط',
                 'شهور',
                 'أشهر',
                 'اشهر',
                 'مدة',
                 'months',
                 'duration',
+                'installments',
               ])) {
             map['durationMonths'] = i;
           } else if (map['remaining'] == null &&
               _matchesAny(h, ['متبقي', 'باقي', 'remaining', 'balance'])) {
             map['remaining'] = i;
+          } else if (map['paidAmount'] == null &&
+              _matchesAny(h, ['مدفوع', 'مسدد', 'paid']) &&
+              !_matchesAny(h, ['مقدم', 'down'])) {
+            map['paidAmount'] = i;
           } else if (map['startDate'] == null &&
               _matchesAny(h, [
                 'تاريخ البداية',
@@ -2222,6 +2464,7 @@ class ExcelWorkbookService {
       sheetName: sheet.name,
       entity: entity,
       fieldToColumnIndex: map,
+      headerRowIndex: sheet.headerRowIndex,
     );
   }
 
@@ -2308,13 +2551,13 @@ class ExcelWorkbookService {
     }
 
     // Track in-file duplicates cleanly
-    final seenSkusInFile = <String>{};
+    final seenSkusInFile = <String, String>{};
     final seenPhonesInFile = <String>{};
     final seenSuppliersInFile = <String>{};
 
     for (final mapping in mappings) {
       final rows = workbook.sheets[mapping.sheetName];
-      if (rows == null || rows.length <= 1) continue;
+      if (rows == null || rows.length <= mapping.headerRowIndex + 1) continue;
 
       switch (mapping.entity) {
         case ExcelImportEntity.products:
@@ -2322,9 +2565,10 @@ class ExcelWorkbookService {
             rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
+            headerRowIndex: mapping.headerRowIndex,
             variantBySku: variantBySku,
             prodNameById: prodNameById,
-            seenSkusInFile: seenSkusInFile,
+            seenSkuToProductName: seenSkusInFile,
             newProducts: newProducts,
             conflicts: productConflicts,
             issues: issues,
@@ -2336,6 +2580,7 @@ class ExcelWorkbookService {
             rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
+            headerRowIndex: mapping.headerRowIndex,
             customerByPhone: customerByPhone,
             seenPhonesInFile: seenPhonesInFile,
             newCustomers: newCustomers,
@@ -2349,6 +2594,7 @@ class ExcelWorkbookService {
             rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
+            headerRowIndex: mapping.headerRowIndex,
             supplierByKey: supplierByKey,
             seenSuppliersInFile: seenSuppliersInFile,
             newSuppliers: newSuppliers,
@@ -2361,6 +2607,7 @@ class ExcelWorkbookService {
             rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
+            headerRowIndex: mapping.headerRowIndex,
             newInstallments: newInstallments,
             issues: issues,
           );
@@ -2370,6 +2617,7 @@ class ExcelWorkbookService {
             rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
+            headerRowIndex: mapping.headerRowIndex,
             newExpenses: newExpenses,
             issues: issues,
             lenientMode: lenientMode,
@@ -2380,6 +2628,7 @@ class ExcelWorkbookService {
             rows: rows,
             sheetName: mapping.sheetName,
             colMap: mapping.fieldToColumnIndex,
+            headerRowIndex: mapping.headerRowIndex,
             newSales: newHistoricalSales,
             issues: issues,
             lenientMode: lenientMode,
@@ -2406,9 +2655,10 @@ class ExcelWorkbookService {
     required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
+    int headerRowIndex = 0,
     required Map<String, ProductVariant> variantBySku,
     required Map<String, String> prodNameById,
-    required Set<String> seenSkusInFile,
+    required Map<String, String> seenSkuToProductName,
     required List<MigrationProductRow> newProducts,
     required List<MigrationProductConflict> conflicts,
     required List<ExcelRowIssue> issues,
@@ -2421,14 +2671,15 @@ class ExcelWorkbookService {
         ExcelRowIssue(
           entity: ExcelImportEntity.products,
           sheetName: sheetName,
-          rowNumber: 1,
-          message: 'لم يتم تحديد عمود «اسم المنتج».',
+          rowNumber: headerRowIndex + 1,
+          message:
+              'شيت «$sheetName» - صف ${headerRowIndex + 1} - عمود «اسم المنتج»: العمود غير مربوط. التوجيه: اختر العمود الذي يحتوي على اسم المنتج من قائمة الربط.',
         ),
       );
       return;
     }
 
-    for (var r = 1; r < rows.length; r++) {
+    for (var r = headerRowIndex + 1; r < rows.length; r++) {
       final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
@@ -2440,7 +2691,8 @@ class ExcelWorkbookService {
             entity: ExcelImportEntity.products,
             sheetName: sheetName,
             rowNumber: rowNum,
-            message: 'اسم المنتج فارغ — تم تخطي الصف.',
+            message:
+                'شيت «$sheetName» - صف $rowNum - عمود «اسم المنتج»: القيمة فارغة. التوجيه: أدخل اسم المنتج أو احذف الصف الفارغ.',
           ),
         );
         continue;
@@ -2456,26 +2708,32 @@ class ExcelWorkbookService {
               entity: ExcelImportEntity.products,
               sheetName: sheetName,
               rowNumber: rowNum,
-              message: 'تم توليد كود SKU تلقائياً ($sku) لعدم وجوده.',
+              message:
+                  'شيت «$sheetName» - صف $rowNum - عمود «الكود / SKU»: الكود فارغ وتم توليد كود ($sku) تلقائياً.',
               severity: ExcelIssueSeverity.warning,
             ),
           );
         }
       }
       final skuKey = sku.toLowerCase();
-      if (seenSkusInFile.contains(skuKey)) {
+      final existingSkuProdName = seenSkuToProductName[skuKey];
+      if (existingSkuProdName != null) {
+        final sameProd =
+            _normalizeHeader(existingSkuProdName) == _normalizeHeader(prodName);
         issues.add(
           ExcelRowIssue(
             entity: ExcelImportEntity.products,
             sheetName: sheetName,
             rowNumber: rowNum,
-            message: 'كود الصنف ($sku) مكرر داخل نفس الملف — تم تخطي التكرار.',
+            message: sameProd
+                ? 'شيت «$sheetName» - صف $rowNum - عمود «الكود / SKU»: الكود ($sku) مكرر لنفس المنتج داخل الملف وتم تخطيه. التوجيه: استخدم كوداً فريداً لكل مقاس/لون أو اتركه فارغاً للتوليد التلقائي.'
+                : 'شيت «$sheetName» - صف $rowNum - عمود «الكود / SKU»: الكود ($sku) مستخدم بالفعل للمنتج «$existingSkuProdName» ولا يمكن تكراره للمنتج «$prodName». التوجيه: صحّح الكود ليكون فريداً لكل منتج.',
             severity: ExcelIssueSeverity.warning,
           ),
         );
         continue;
       }
-      seenSkusInFile.add(skuKey);
+      seenSkuToProductName[skuKey] = prodName;
 
       final size = _valueAt(row, colMap['size']);
       final color = _valueAt(row, colMap['color']);
@@ -2493,7 +2751,8 @@ class ExcelWorkbookService {
             entity: ExcelImportEntity.products,
             sheetName: sheetName,
             rowNumber: rowNum,
-            message: 'الأسعار أو الكمية لا يمكن أن تكون سالبة.',
+            message:
+                'شيت «$sheetName» - صف $rowNum - أعمدة «الأسعار / الكمية»: توجد قيمة سالبة غير مسموح بها. التوجيه: تأكد أن أسعار التكلفة والبيع والجملة والكمية أرقام >= 0.',
           ),
         );
         continue;
@@ -2536,6 +2795,7 @@ class ExcelWorkbookService {
     required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
+    int headerRowIndex = 0,
     required Map<String, Customer> customerByPhone,
     required Set<String> seenPhonesInFile,
     required List<MigrationCustomerRow> newCustomers,
@@ -2545,63 +2805,78 @@ class ExcelWorkbookService {
   }) {
     final cName = colMap['name'];
     final cPhone = colMap['phone'];
-    if (cName == null || (cPhone == null && !lenientMode)) {
+    if (cName == null) {
       issues.add(
         ExcelRowIssue(
           entity: ExcelImportEntity.customers,
           sheetName: sheetName,
-          rowNumber: 1,
-          message: 'يجب تحديد عمودي «اسم العميل» و«رقم الهاتف».',
+          rowNumber: headerRowIndex + 1,
+          message:
+              'شيت «$sheetName» - صف ${headerRowIndex + 1} - عمود «اسم العميل»: العمود غير مربوط. التوجيه: حدد العمود الذي يحتوي على اسم العميل.',
         ),
       );
       return;
     }
 
-    for (var r = 1; r < rows.length; r++) {
+    final seenNamesWithoutPhoneInFile = <String>{};
+    final existingByNameNoPhone = <String, Customer>{
+      for (final c in customerByPhone.values)
+        if (!CustomerEntity.isRealPhoneValue(c.phone))
+          _normalizeHeader(c.name): c,
+    };
+
+    for (var r = headerRowIndex + 1; r < rows.length; r++) {
       final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
 
       final name = _valueAt(row, cName);
       var phone = cPhone != null ? _normalizePhone(_valueAt(row, cPhone)) : '';
-      if (name.isEmpty || (phone.isEmpty && !lenientMode)) {
-        issues.add(
-          ExcelRowIssue(
-            entity: ExcelImportEntity.customers,
-            sheetName: sheetName,
-            rowNumber: rowNum,
-            message: 'اسم العميل أو رقم الهاتف فارغ — تم تخطي الصف.',
-          ),
-        );
-        continue;
-      }
-      if (phone.isEmpty && lenientMode) {
-        phone = 'N/A-$rowNum';
+      if (name.isEmpty) {
         issues.add(
           ExcelRowIssue(
             entity: ExcelImportEntity.customers,
             sheetName: sheetName,
             rowNumber: rowNum,
             message:
-                'هاتف العميل ($name) مفقود — تم تعبئته بقيمة افتراضية ($phone).',
-            severity: ExcelIssueSeverity.warning,
-          ),
-        );
-      }
-
-      if (seenPhonesInFile.contains(phone)) {
-        issues.add(
-          ExcelRowIssue(
-            entity: ExcelImportEntity.customers,
-            sheetName: sheetName,
-            rowNumber: rowNum,
-            message: 'رقم الهاتف ($phone) مكرر داخل الملف — تم تخطي التكرار.',
-            severity: ExcelIssueSeverity.warning,
+                'شيت «$sheetName» - صف $rowNum - عمود «اسم العميل»: القيمة فارغة. التوجيه: أدخل اسم العميل أو احذف الصف.',
           ),
         );
         continue;
       }
-      seenPhonesInFile.add(phone);
+
+      if (phone.isNotEmpty) {
+        if (seenPhonesInFile.contains(phone)) {
+          issues.add(
+            ExcelRowIssue(
+              entity: ExcelImportEntity.customers,
+              sheetName: sheetName,
+              rowNumber: rowNum,
+              message:
+                  'شيت «$sheetName» - صف $rowNum - عمود «رقم الهاتف»: الرقم ($phone) مكرر داخل نفس الملف وتم تخطيه. التوجيه: تأكد من عدم تكرار رقم الهاتف لأكثر من عميل.',
+              severity: ExcelIssueSeverity.warning,
+            ),
+          );
+          continue;
+        }
+        seenPhonesInFile.add(phone);
+      } else {
+        final nameKey = _normalizeHeader(name);
+        if (seenNamesWithoutPhoneInFile.contains(nameKey)) {
+          issues.add(
+            ExcelRowIssue(
+              entity: ExcelImportEntity.customers,
+              sheetName: sheetName,
+              rowNumber: rowNum,
+              message:
+                  'شيت «$sheetName» - صف $rowNum - عمود «اسم العميل»: العميل ($name) بدون رقم مكرر داخل الملف وتم تخطيه. التوجيه: أضف رقم هاتف لتمييزه أو احذف الصف المكرر.',
+              severity: ExcelIssueSeverity.warning,
+            ),
+          );
+          continue;
+        }
+        seenNamesWithoutPhoneInFile.add(nameKey);
+      }
 
       final rawType = _valueAt(row, colMap['customerType']).toLowerCase();
       final customerType =
@@ -2624,7 +2899,9 @@ class ExcelWorkbookService {
         loyaltyPoints: points,
       );
 
-      final existing = customerByPhone[phone];
+      final existing = phone.isNotEmpty
+          ? customerByPhone[phone]
+          : existingByNameNoPhone[_normalizeHeader(name)];
       if (existing != null) {
         conflicts.add(
           MigrationCustomerConflict(
@@ -2643,6 +2920,7 @@ class ExcelWorkbookService {
     required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
+    int headerRowIndex = 0,
     required Map<String, Supplier> supplierByKey,
     required Set<String> seenSuppliersInFile,
     required List<MigrationSupplierRow> newSuppliers,
@@ -2655,14 +2933,15 @@ class ExcelWorkbookService {
         ExcelRowIssue(
           entity: ExcelImportEntity.suppliers,
           sheetName: sheetName,
-          rowNumber: 1,
-          message: 'يجب تحديد عمود «اسم المورد».',
+          rowNumber: headerRowIndex + 1,
+          message:
+              'شيت «$sheetName» - صف ${headerRowIndex + 1} - عمود «اسم المورد»: العمود غير مربوط. التوجيه: حدد العمود الذي يحتوي على اسم المورد.',
         ),
       );
       return;
     }
 
-    for (var r = 1; r < rows.length; r++) {
+    for (var r = headerRowIndex + 1; r < rows.length; r++) {
       final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
@@ -2674,20 +2953,22 @@ class ExcelWorkbookService {
             entity: ExcelImportEntity.suppliers,
             sheetName: sheetName,
             rowNumber: rowNum,
-            message: 'اسم المورد فارغ — تم تخطي الصف.',
+            message:
+                'شيت «$sheetName» - صف $rowNum - عمود «اسم المورد»: القيمة فارغة. التوجيه: أدخل اسم المورد أو احذف الصف.',
           ),
         );
         continue;
       }
 
-      final nameKey = name.toLowerCase();
+      final nameKey = _normalizeHeader(name);
       if (seenSuppliersInFile.contains(nameKey)) {
         issues.add(
           ExcelRowIssue(
             entity: ExcelImportEntity.suppliers,
             sheetName: sheetName,
             rowNumber: rowNum,
-            message: 'اسم المورد ($name) مكرر داخل الملف — تم تخطي التكرار.',
+            message:
+                'شيت «$sheetName» - صف $rowNum - عمود «اسم المورد»: المورد ($name) مكرر داخل نفس الملف وتم تخطيه. التوجيه: ادمج بيانات المورد في صف واحد.',
             severity: ExcelIssueSeverity.warning,
           ),
         );
@@ -2730,55 +3011,99 @@ class ExcelWorkbookService {
     required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
+    int headerRowIndex = 0,
     required List<MigrationInstallmentRow> newInstallments,
     required List<ExcelRowIssue> issues,
   }) {
     final cPhone = colMap['customerPhone'];
+    final cCustName = colMap['customerName'];
     final cTotal = colMap['total'];
     final cDuration = colMap['durationMonths'];
     final cRemaining = colMap['remaining'];
+    final cPaid = colMap['paidAmount'];
 
-    if (cPhone == null ||
+    if ((cPhone == null && cCustName == null) ||
         cTotal == null ||
         cDuration == null ||
-        cRemaining == null) {
+        (cRemaining == null && cPaid == null)) {
       issues.add(
         ExcelRowIssue(
           entity: ExcelImportEntity.installments,
           sheetName: sheetName,
-          rowNumber: 1,
+          rowNumber: headerRowIndex + 1,
           message:
-              'يجب تحديد أعمدة «هاتف العميل» و«الإجمالي» و«عدد الشهور» و«المتبقي الحالي».',
+              'شيت «$sheetName» - صف ${headerRowIndex + 1} - الأعمدة الأساسية: يجب ربط «هاتف العميل» أو «اسم العميل»، مع «إجمالي العقد»، و«عدد الأقساط»، و«المتبقي الحالي» (أو «إجمالي المدفوع»). التوجيه: راجع ربط الأعمدة قبل الفحص.',
         ),
       );
       return;
     }
 
-    for (var r = 1; r < rows.length; r++) {
+    for (var r = headerRowIndex + 1; r < rows.length; r++) {
       final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
 
-      final phone = _normalizePhone(_valueAt(row, cPhone));
-      final custName = _valueAt(row, colMap['customerName']);
+      final phone =
+          cPhone != null ? _normalizePhone(_valueAt(row, cPhone)) : '';
+      final custName =
+          cCustName != null ? _valueAt(row, cCustName) : '';
       final totalVal = _parseDouble(_valueAt(row, cTotal));
       final downVal = _parseDouble(_valueAt(row, colMap['downPayment']));
       final interestPct = _parseDouble(
         _valueAt(row, colMap['interestPercent']),
       );
       final duration = _parseInt(_valueAt(row, cDuration));
-      final remainingVal = _parseDouble(_valueAt(row, cRemaining));
+      final intervalDaysRaw = _valueAt(row, colMap['intervalDays']);
+      final intervalDays = intervalDaysRaw.isEmpty
+          ? 0
+          : _parseInt(intervalDaysRaw, fallback: -1);
+
+      final rawRemainingStr =
+          cRemaining != null ? _valueAt(row, cRemaining) : '';
+      final rawPaidStr = cPaid != null ? _valueAt(row, cPaid) : '';
+      final double remainingVal;
+      if (rawRemainingStr.isNotEmpty) {
+        remainingVal = _parseDouble(rawRemainingStr);
+      } else if (cPaid != null && rawPaidStr.isNotEmpty) {
+        final paidVal = _parseDouble(rawPaidStr);
+        if (paidVal < 0) {
+          issues.add(
+            ExcelRowIssue(
+              entity: ExcelImportEntity.installments,
+              sheetName: sheetName,
+              rowNumber: rowNum,
+              message:
+                  'شيت «$sheetName» - صف $rowNum - عمود «إجمالي المدفوع»: القيمة سالبة ($paidVal). التوجيه: أدخل مبلغاً >= 0.',
+            ),
+          );
+          continue;
+        }
+        remainingVal = totalVal - paidVal;
+      } else if (cRemaining != null) {
+        remainingVal = 0.0;
+      } else {
+        remainingVal = totalVal - downVal;
+      }
+
       final startDate =
           _parseDate(_valueAt(row, colMap['startDate'])) ?? DateTime.now();
       final statusRaw = _valueAt(row, colMap['status']).toLowerCase();
+      final secondaryPhone = _normalizePhone(
+        _valueAt(row, colMap['secondaryPhone']),
+      );
+      final guarantorName = _valueAt(row, colMap['guarantorName']);
+      final guarantorPhone = _normalizePhone(
+        _valueAt(row, colMap['guarantorPhone']),
+      );
 
-      if (phone.isEmpty) {
+      if (phone.isEmpty && custName.isEmpty) {
         issues.add(
           ExcelRowIssue(
             entity: ExcelImportEntity.installments,
             sheetName: sheetName,
             rowNumber: rowNum,
-            message: 'هاتف العميل فارغ — لا يمكن ربط عقد التقسيط.',
+            message:
+                'شيت «$sheetName» - صف $rowNum - عمود «هاتف العميل / اسم العميل»: كلاهما فارغ ولا يمكن ربط العقد بأي عميل. التوجيه: أدخل رقم هاتف العميل أو اسمه على الأقل.',
           ),
         );
         continue;
@@ -2790,7 +3115,7 @@ class ExcelWorkbookService {
             sheetName: sheetName,
             rowNumber: rowNum,
             message:
-                'إجمالي العقد أو المقدم غير صالح (يجب أن يكون المقدم <= الإجمالي).',
+                'شيت «$sheetName» - صف $rowNum - عمود «إجمالي العقد / المقدم»: القيمة غير صالحة (الإجمالي: $totalVal، المقدم: $downVal). التوجيه: يجب أن يكون الإجمالي > 0 والمقدم >= 0 وألا يتجاوز الإجمالي.',
           ),
         );
         continue;
@@ -2801,7 +3126,20 @@ class ExcelWorkbookService {
             entity: ExcelImportEntity.installments,
             sheetName: sheetName,
             rowNumber: rowNum,
-            message: 'عدد الشهور يجب أن يكون بين 1 و 120 شهراً.',
+            message:
+                'شيت «$sheetName» - صف $rowNum - عمود «عدد الأقساط»: القيمة ($duration) خارج النطاق المسموح. التوجيه: أدخل عدد أقساط بين 1 و 120.',
+          ),
+        );
+        continue;
+      }
+      if (intervalDays < 0 || intervalDays > 365) {
+        issues.add(
+          ExcelRowIssue(
+            entity: ExcelImportEntity.installments,
+            sheetName: sheetName,
+            rowNumber: rowNum,
+            message:
+                'شيت «$sheetName» - صف $rowNum - عمود «دورية السداد (أيام)»: القيمة ($intervalDaysRaw) غير صالحة. التوجيه: أدخل 0 للشهري أو عدداً بين 1 و 365 يوم.',
           ),
         );
         continue;
@@ -2812,7 +3150,8 @@ class ExcelWorkbookService {
             entity: ExcelImportEntity.installments,
             sheetName: sheetName,
             rowNumber: rowNum,
-            message: 'المبلغ المتبقي لا يمكن أن يكون سالباً.',
+            message:
+                'شيت «$sheetName» - صف $rowNum - عمود «المتبقي الحالي»: القيمة الناتجة سالبة ($remainingVal). التوجيه: تأكد أن المبلغ المتبقي >= 0 وأن إجمالي المدفوع لا يتجاوز إجمالي العقد.',
           ),
         );
         continue;
@@ -2824,7 +3163,8 @@ class ExcelWorkbookService {
             entity: ExcelImportEntity.installments,
             sheetName: sheetName,
             rowNumber: rowNum,
-            message: 'نسبة الفائدة يجب أن تكون بين 0% و 100%.',
+            message:
+                'شيت «$sheetName» - صف $rowNum - عمود «نسبة الفائدة (%)»: النسبة ($interestPct%) غير صالحة. التوجيه: أدخل نسبة بين 0 و 100.',
           ),
         );
         continue;
@@ -2832,12 +3172,12 @@ class ExcelWorkbookService {
 
       final remainingPiasters = (remainingVal * 100).round();
       String status = 'active';
-      if (statusRaw.contains('ملغ') || statusRaw.contains('cancel')) {
-        status = 'cancelled';
-      } else if (remainingPiasters == 0 ||
+      if (remainingPiasters == 0 ||
           statusRaw.contains('مكتمل') ||
           statusRaw.contains('complete')) {
         status = 'completed';
+      } else if (statusRaw.contains('ملغ') || statusRaw.contains('cancel')) {
+        status = 'cancelled';
       } else if (statusRaw.contains('متأخر') || statusRaw.contains('overdue')) {
         status = 'overdue';
       }
@@ -2851,9 +3191,13 @@ class ExcelWorkbookService {
           downPaymentPiasters: (downVal * 100).round(),
           interestBp: interestBp,
           durationMonths: duration,
+          intervalDays: intervalDays,
           remainingPiasters: remainingPiasters,
           startDate: startDate,
           status: status,
+          secondaryPhone: secondaryPhone.isEmpty ? null : secondaryPhone,
+          guarantorName: guarantorName.isEmpty ? null : guarantorName,
+          guarantorPhone: guarantorPhone.isEmpty ? null : guarantorPhone,
         ),
       );
     }
@@ -2863,6 +3207,7 @@ class ExcelWorkbookService {
     required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
+    int headerRowIndex = 0,
     required List<MigrationExpenseRow> newExpenses,
     required List<ExcelRowIssue> issues,
     bool lenientMode = false,
@@ -2874,14 +3219,15 @@ class ExcelWorkbookService {
         ExcelRowIssue(
           entity: ExcelImportEntity.expenses,
           sheetName: sheetName,
-          rowNumber: 1,
-          message: 'يجب تحديد عمودي «بند المصروف» و«المبلغ».',
+          rowNumber: headerRowIndex + 1,
+          message:
+              'شيت «$sheetName» - صف ${headerRowIndex + 1} - الأعمدة الأساسية: يجب تحديد عمودي «بند المصروف» و«المبلغ». التوجيه: اربط العمودين من قائمة الربط.',
         ),
       );
       return;
     }
 
-    for (var r = 1; r < rows.length; r++) {
+    for (var r = headerRowIndex + 1; r < rows.length; r++) {
       final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
@@ -2895,7 +3241,8 @@ class ExcelWorkbookService {
               entity: ExcelImportEntity.expenses,
               sheetName: sheetName,
               rowNumber: rowNum,
-              message: 'بند المصروف فارغ — تم تعيين «مصروفات عامة» تلقائياً.',
+              message:
+                  'شيت «$sheetName» - صف $rowNum - عمود «بند المصروف»: القيمة فارغة وتم تعيين «مصروفات عامة» تلقائياً.',
               severity: ExcelIssueSeverity.warning,
             ),
           );
@@ -2905,7 +3252,8 @@ class ExcelWorkbookService {
               entity: ExcelImportEntity.expenses,
               sheetName: sheetName,
               rowNumber: rowNum,
-              message: 'بند المصروف فارغ — تم تخطي الصف.',
+              message:
+                  'شيت «$sheetName» - صف $rowNum - عمود «بند المصروف»: القيمة فارغة. التوجيه: أدخل بند المصروف أو فعّل الوضع المرن.',
             ),
           );
           continue;
@@ -2919,7 +3267,8 @@ class ExcelWorkbookService {
             entity: ExcelImportEntity.expenses,
             sheetName: sheetName,
             rowNumber: rowNum,
-            message: 'مبلغ المصروف يجب أن يكون أكبر من صفر.',
+            message:
+                'شيت «$sheetName» - صف $rowNum - عمود «المبلغ»: القيمة ($amountVal) غير صالحة. التوجيه: أدخل مبلغاً أكبر من صفر.',
           ),
         );
         continue;
@@ -2955,6 +3304,7 @@ class ExcelWorkbookService {
     required List<List<String>> rows,
     required String sheetName,
     required Map<String, int?> colMap,
+    int headerRowIndex = 0,
     required List<MigrationHistoricalSaleRow> newSales,
     required List<ExcelRowIssue> issues,
     bool lenientMode = false,
@@ -2965,14 +3315,15 @@ class ExcelWorkbookService {
         ExcelRowIssue(
           entity: ExcelImportEntity.historicalSales,
           sheetName: sheetName,
-          rowNumber: 1,
-          message: 'يجب تحديد عمود «إجمالي الفاتورة».',
+          rowNumber: headerRowIndex + 1,
+          message:
+              'شيت «$sheetName» - صف ${headerRowIndex + 1} - عمود «إجمالي الفاتورة»: العمود غير مربوط. التوجيه: اختر العمود الذي يحتوي على إجمالي الفاتورة.',
         ),
       );
       return;
     }
 
-    for (var r = 1; r < rows.length; r++) {
+    for (var r = headerRowIndex + 1; r < rows.length; r++) {
       final row = rows[r];
       if (_isRowEmpty(row)) continue;
       final rowNum = r + 1;
@@ -2984,7 +3335,8 @@ class ExcelWorkbookService {
             entity: ExcelImportEntity.historicalSales,
             sheetName: sheetName,
             rowNumber: rowNum,
-            message: 'إجمالي الفاتورة يجب أن يكون أكبر من صفر.',
+            message:
+                'شيت «$sheetName» - صف $rowNum - عمود «إجمالي الفاتورة»: القيمة ($totalVal) غير صالحة. التوجيه: أدخل إجمالياً أكبر من صفر.',
           ),
         );
         continue;
@@ -3233,7 +3585,8 @@ class ExcelWorkbookService {
 
       for (final row in preview.newCustomers) {
         // Guard against soft-deleted row with same UNIQUE phone
-        final existingAny = customerIdByPhone[row.phone];
+        final existingAny =
+            row.phone.isNotEmpty ? customerIdByPhone[row.phone] : null;
         if (existingAny != null) {
           await (_db.update(
             _db.customers,
@@ -3252,6 +3605,8 @@ class ExcelWorkbookService {
         }
 
         final id = _uuid.v4();
+        final storedPhone =
+            row.phone.trim().isEmpty ? '__NO_PHONE__$id' : row.phone.trim();
         await _db
             .into(_db.customers)
             .insert(
@@ -3259,7 +3614,7 @@ class ExcelWorkbookService {
                 id: id,
                 branchId: branchId,
                 name: row.name,
-                phone: row.phone,
+                phone: storedPhone,
                 customerType: drift.Value(row.customerType),
                 discountPercent: drift.Value(row.discountPercent),
                 loyaltyPoints: drift.Value(row.loyaltyPoints),
@@ -3267,7 +3622,7 @@ class ExcelWorkbookService {
                 updatedAt: now,
               ),
             );
-        customerIdByPhone[row.phone] = id;
+        customerIdByPhone[storedPhone] = id;
         customersAdded++;
       }
 
@@ -3330,33 +3685,70 @@ class ExcelWorkbookService {
       }
 
       // ── 6. Open Installment Contracts (No Phantom Cash Movements) ────────
+      final customerIdByName = <String, String>{};
+      if (preview.newInstallments.any((r) => r.customerPhone.isEmpty)) {
+        final allCusts = await (_db.select(
+          _db.customers,
+        )..where((c) => c.deletedAt.isNull())).get();
+        for (final c in allCusts) {
+          customerIdByName[_normalizeHeader(c.name)] = c.id;
+        }
+      }
+
+      final newInstallmentNotesMeta = <String, Map<String, dynamic>>{};
+
       for (final row in preview.newInstallments) {
-        String? customerId = customerIdByPhone[row.customerPhone];
-        if (customerId == null) {
-          customerId = _uuid.v4();
-          await _db
-              .into(_db.customers)
-              .insert(
-                CustomersCompanion.insert(
-                  id: customerId,
-                  branchId: branchId,
-                  name: row.customerName,
-                  phone: row.customerPhone,
-                  createdAt: now,
-                  updatedAt: now,
-                ),
-              );
-          customerIdByPhone[row.customerPhone] = customerId;
-          customersAdded++;
+        String? customerId;
+        if (row.customerPhone.isNotEmpty) {
+          customerId = customerIdByPhone[row.customerPhone];
+          if (customerId == null) {
+            customerId = _uuid.v4();
+            await _db
+                .into(_db.customers)
+                .insert(
+                  CustomersCompanion.insert(
+                    id: customerId,
+                    branchId: branchId,
+                    name: row.customerName,
+                    phone: row.customerPhone,
+                    createdAt: now,
+                    updatedAt: now,
+                  ),
+                );
+            customerIdByPhone[row.customerPhone] = customerId;
+            customerIdByName[_normalizeHeader(row.customerName)] = customerId;
+            customersAdded++;
+          }
+        } else {
+          final nameKey = _normalizeHeader(row.customerName);
+          customerId = customerIdByName[nameKey];
+          if (customerId == null) {
+            customerId = _uuid.v4();
+            await _db
+                .into(_db.customers)
+                .insert(
+                  CustomersCompanion.insert(
+                    id: customerId,
+                    branchId: branchId,
+                    name: row.customerName,
+                    phone: '${CustomerEntity.noPhonePrefix}$customerId',
+                    createdAt: now,
+                    updatedAt: now,
+                  ),
+                );
+            customerIdByName[nameKey] = customerId;
+            customersAdded++;
+          }
         }
 
         final principal = row.principalPiasters;
         final interestAmount = (principal * row.interestBp / 10000).round();
         final financedTotal = principal + interestAmount;
         final monthlyAmount = (financedTotal / row.durationMonths).round();
-        final endDate = InstallmentCalculator.addMonths(
+        final endDate = InstallmentCalculator.addInstallmentInterval(
           row.startDate,
           row.durationMonths,
+          intervalDays: row.intervalDays,
         );
         final contractId = _uuid.v4();
 
@@ -3385,7 +3777,36 @@ class ExcelWorkbookService {
                 updatedAt: now,
               ),
             );
+
+        if (row.intervalDays > 0 ||
+            row.secondaryPhone != null ||
+            row.guarantorName != null ||
+            row.guarantorPhone != null) {
+          newInstallmentNotesMeta[contractId] = {
+            if (row.intervalDays > 0) 'intervalDays': row.intervalDays,
+            if (row.secondaryPhone != null)
+              'secondaryPhone': row.secondaryPhone,
+            if (row.guarantorName != null) 'guarantorName': row.guarantorName,
+            if (row.guarantorPhone != null)
+              'guarantorPhone': row.guarantorPhone,
+          };
+        }
         installmentsAdded++;
+      }
+
+      if (newInstallmentNotesMeta.isNotEmpty) {
+        final existingMeta = await _loadInstallmentNotesMeta();
+        final merged = <String, dynamic>{
+          ...existingMeta,
+          ...newInstallmentNotesMeta,
+        };
+        await _db.into(_db.appMeta).insertOnConflictUpdate(
+              AppMetaCompanion.insert(
+                key: 'installment_promissory_notes',
+                value: jsonEncode(merged),
+                updatedAt: now,
+              ),
+            );
       }
 
       // 5. Expenses
@@ -3477,6 +3898,26 @@ class ExcelWorkbookService {
   // ═══════════════════════════════════════════════════════════════════════════
   // 7. HELPERS
   // ═══════════════════════════════════════════════════════════════════════════
+
+  Future<Map<String, Map<String, dynamic>>> _loadInstallmentNotesMeta() async {
+    try {
+      final row = await (_db.select(
+        _db.appMeta,
+      )..where((t) => t.key.equals('installment_promissory_notes'))).getSingleOrNull();
+      if (row == null || row.value.trim().isEmpty) return const {};
+      final decoded = jsonDecode(row.value) as Map<String, dynamic>;
+      return decoded.map(
+        (key, value) => MapEntry(
+          key,
+          value is Map<String, dynamic>
+              ? value
+              : Map<String, dynamic>.from(value as Map),
+        ),
+      );
+    } catch (_) {
+      return const {};
+    }
+  }
 
   Future<List<PartnerEntity>> _loadPartners() async {
     try {
@@ -3571,8 +4012,8 @@ class ExcelWorkbookService {
     ])) {
       return ExcelImportEntity.products;
     }
-    if (_matchesAny(joined, ['عدد الشهور', 'القسط', 'المقدم']) &&
-        _matchesAny(joined, ['متبقي', 'فائدة'])) {
+    if (_matchesAny(joined, ['عدد الشهور', 'عدد الاقساط', 'القسط', 'المقدم', 'دورية السداد']) &&
+        _matchesAny(joined, ['متبقي', 'فائدة', 'مدفوع'])) {
       return ExcelImportEntity.installments;
     }
     if (_matchesAny(joined, ['شركة', 'مصنع', 'رصيد مستحق', 'مورد'])) {
@@ -3604,19 +4045,26 @@ class ExcelWorkbookService {
     ExcelStyleHelper.setColumnWidths(sheet, widths);
   }
 
+  String _cleanText(String raw) => SafeExcelReader.cleanCellText(raw);
+
   String _valueAt(List<String> row, int? colIndex) {
     if (colIndex == null || colIndex < 0 || colIndex >= row.length) return '';
-    return row[colIndex].trim();
+    return _cleanText(row[colIndex]);
   }
 
   bool _isRowEmpty(List<String> row) {
-    if (row.every((c) => c.trim().isEmpty)) return true;
-    final firstCell = row.firstOrNull?.trim() ?? '';
-    return firstCell.startsWith('الإجمالي');
+    if (row.every((c) => _cleanText(c).isEmpty)) return true;
+    final firstCell = _cleanText(row.firstOrNull ?? '').toLowerCase();
+    return firstCell.startsWith('الإجمالي') ||
+        firstCell.startsWith('الاجمالي') ||
+        firstCell.startsWith('المجموع') ||
+        firstCell == 'total' ||
+        firstCell.startsWith('total ') ||
+        firstCell.startsWith('grand total');
   }
 
   String _normalizeHeader(String text) {
-    return _toWesternDigits(text)
+    return _toWesternDigits(_cleanText(text))
         .toLowerCase()
         .replaceAll('_', ' ')
         .replaceAll('-', ' ')
@@ -3624,6 +4072,7 @@ class ExcelWorkbookService {
         .replaceAll('إ', 'ا')
         .replaceAll('آ', 'ا')
         .replaceAll('ة', 'ه')
+        .replaceAll('ى', 'ي')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
   }
@@ -3657,20 +4106,58 @@ class ExcelWorkbookService {
   }
 
   String _normalizePhone(String raw) {
-    final cleaned = _toWesternDigits(raw).replaceAll(RegExp(r'[\s\-\(\)]'), '');
+    var cleaned = _toWesternDigits(
+      _cleanText(raw),
+    ).replaceAll(RegExp(r'[\s\-\(\)]'), '');
+    if (cleaned.isEmpty) return '';
+
+    // Handle scientific notation (e.g. 1.012345678E+9 or 1.012E+10) or trailing .0
+    if (RegExp(r'^\d+(\.\d+)?([eE][+-]?\d+)?$').hasMatch(cleaned) &&
+        (cleaned.contains('e') ||
+            cleaned.contains('E') ||
+            cleaned.contains('.'))) {
+      final parsed = double.tryParse(cleaned);
+      if (parsed != null && parsed.isFinite && parsed > 0) {
+        cleaned = parsed.round().toString();
+      }
+    }
+
+    // Egyptian mobile stored as number without leading 0 (10 digits starting with 1)
+    if (RegExp(r'^1\d{9}$').hasMatch(cleaned)) {
+      cleaned = '0$cleaned';
+    }
     return cleaned.trim();
   }
 
   double _parseDouble(String raw) {
-    final cleaned = _toWesternDigits(
-      raw,
-    ).replaceAll(',', '').replaceAll('ج.م', '').replaceAll('%', '').trim();
+    var cleaned = _toWesternDigits(_cleanText(raw))
+        .replaceAll(',', '')
+        .replaceAll('،', '')
+        .replaceAll('٬', '')
+        .replaceAll('٫', '.')
+        .replaceAll('ج.م', '')
+        .replaceAll('جم', '')
+        .replaceAll('جنيه', '')
+        .replaceAll(RegExp(r'egp|l\.e\.?|le', caseSensitive: false), '')
+        .replaceAll('%', '')
+        .replaceAll('٪', '')
+        .replaceAll('\$', '')
+        .replaceAll(RegExp(r'\s+'), '')
+        .trim();
     if (cleaned.isEmpty) return 0.0;
     return double.tryParse(cleaned) ?? 0.0;
   }
 
   int _parseInt(String raw, {int fallback = 0}) {
-    final cleaned = _toWesternDigits(raw).replaceAll(',', '').trim();
+    final cleaned = _toWesternDigits(_cleanText(raw))
+        .replaceAll(',', '')
+        .replaceAll('،', '')
+        .replaceAll('٬', '')
+        .replaceAll('٫', '.')
+        .replaceAll('%', '')
+        .replaceAll('٪', '')
+        .replaceAll(RegExp(r'\s+'), '')
+        .trim();
     if (cleaned.isEmpty) return fallback;
     final asInt = int.tryParse(cleaned);
     if (asInt != null) return asInt;
@@ -3680,19 +4167,31 @@ class ExcelWorkbookService {
   }
 
   DateTime? _parseDate(String raw) {
-    final cleaned = _toWesternDigits(raw).trim();
+    final cleaned = _toWesternDigits(_cleanText(raw)).trim();
     if (cleaned.isEmpty) return null;
+
     final iso = DateTime.tryParse(cleaned);
     if (iso != null) return iso;
-    // Support DD/MM/YYYY or YYYY/MM/DD
+
+    // Support Excel serial dates (e.g. 46188 or 46188.5)
+    final serial = double.tryParse(cleaned);
+    if (serial != null && serial >= 20000 && serial <= 80000) {
+      return DateTime(1899, 12, 30).add(Duration(days: serial.floor()));
+    }
+
+    // Support DD/MM/YYYY, DD-MM-YYYY, or YYYY/MM/DD
     final parts = cleaned.split(RegExp(r'[/\-]'));
     if (parts.length == 3) {
       final a = int.tryParse(parts[0]);
       final b = int.tryParse(parts[1]);
       final c = int.tryParse(parts[2]);
       if (a != null && b != null && c != null) {
-        if (a > 1900) return DateTime(a, b, c);
-        if (c > 1900) return DateTime(c, b, a);
+        if (a > 1900 && b >= 1 && b <= 12 && c >= 1 && c <= 31) {
+          return DateTime(a, b, c);
+        }
+        if (c > 1900 && b >= 1 && b <= 12 && a >= 1 && a <= 31) {
+          return DateTime(c, b, a);
+        }
       }
     }
     return null;

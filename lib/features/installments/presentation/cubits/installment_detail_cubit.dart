@@ -179,6 +179,56 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
     );
   }
 
+  Future<bool> deferInstallment({
+    required int installmentNumber,
+    required InstallmentDeferralMode mode,
+    required String reason,
+    required String pin,
+  }) async {
+    emit(state.copyWith(isRescheduling: true, errorMessage: null));
+    final res = await _facade.deferInstallment(
+      contractId: contractId,
+      installmentNumber: installmentNumber,
+      mode: mode,
+      reason: reason,
+      pin: pin,
+    );
+    return res.fold(
+      (failure) {
+        emit(state.copyWith(isRescheduling: false, errorMessage: failure.message));
+        return false;
+      },
+      (_) {
+        emit(state.copyWith(isRescheduling: false));
+        load();
+        return true;
+      },
+    );
+  }
+
+  Future<bool> updateContractContactInfo({
+    String? secondaryPhone,
+    String? guarantorName,
+    String? guarantorPhone,
+  }) async {
+    final res = await _facade.updateContractContactInfo(
+      contractId: contractId,
+      secondaryPhone: secondaryPhone,
+      guarantorName: guarantorName,
+      guarantorPhone: guarantorPhone,
+    );
+    return res.fold(
+      (failure) {
+        emit(state.copyWith(errorMessage: failure.message));
+        return false;
+      },
+      (_) {
+        load();
+        return true;
+      },
+    );
+  }
+
   Future<bool> settleEarly({
     required int waivedInterestPiasters,
     required String paymentMethod,
@@ -208,9 +258,13 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
     );
   }
 
-  Future<bool> cancelContract(String pin) async {
+  Future<bool> cancelContract(String pin, {String? reason}) async {
     emit(state.copyWith(isCancelling: true));
-    final res = await _facade.cancelContract(contractId: contractId, pin: pin);
+    final res = await _facade.cancelContract(
+      contractId: contractId,
+      pin: pin,
+      reason: reason,
+    );
     return res.fold(
       (failure) {
         emit(state.copyWith(isCancelling: false, errorMessage: failure.message));

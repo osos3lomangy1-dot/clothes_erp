@@ -1596,3 +1596,20 @@ Future<String?> getMigrationOpenShiftBannerMessage(AppDatabase db) async {
   if (row == null || row.value.isEmpty) return null;
   return 'وردية ${row.value} كانت مفتوحة أثناء ترقية قاعدة البيانات. راجع حركاتها قبل الإغلاق.';
 }
+
+/// Prunes expired idempotency keys (`idempotency.tx.%`) older than [maxAge]
+/// from `app_meta` to keep the metadata table compact.
+Future<int> pruneOldIdempotencyKeys(
+  AppDatabase db, {
+  Duration maxAge = const Duration(days: 7),
+  DateTime? now,
+}) async {
+  final cutoff = (now ?? DateTime.now()).subtract(maxAge);
+  return (db.delete(db.appMeta)
+        ..where(
+          (t) =>
+              t.key.like('idempotency.tx.%') &
+              t.updatedAt.isSmallerThanValue(cutoff),
+        ))
+      .go();
+}

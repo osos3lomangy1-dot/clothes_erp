@@ -361,20 +361,57 @@ class _InstallmentsListViewState extends State<_InstallmentsListView> {
                   );
                 }
 
-                return ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: state.groupedByCustomer.length,
-                  separatorBuilder: (context, index) =>
-                      const SizedBox(height: 12),
-                  itemBuilder: (context, index) {
-                    final summary = state.groupedByCustomer[index];
-                    return CustomerInstallmentsCard(
-                      summary: summary,
-                      onContractTap: (contract) {
-                        setState(() => _selectedContractId = contract.id);
-                      },
-                    );
-                  },
+                return Column(
+                  children: [
+                    if (state.metaWarning != null)
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.amber.shade300),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              color: Colors.amber.shade800,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                state.metaWarning!,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.amber.shade900,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    Expanded(
+                      child: ListView.separated(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: state.groupedByCustomer.length,
+                        separatorBuilder: (context, index) =>
+                            const SizedBox(height: 12),
+                        itemBuilder: (context, index) {
+                          final summary = state.groupedByCustomer[index];
+                          return CustomerInstallmentsCard(
+                            summary: summary,
+                            onContractTap: (contract) {
+                              setState(() => _selectedContractId = contract.id);
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 );
               },
             ),
@@ -983,29 +1020,79 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
     required CustomerInstallmentEntity contract,
     required bool isOverdue,
   }) async {
-    String? phone;
+    String? primaryPhone;
     if (getIt.isRegistered<CustomerRepository>()) {
       final res = await getIt<CustomerRepository>().getCustomerById(customerId);
-      res.fold((_) {}, (c) => phone = c?.phone);
+      res.fold((_) {}, (c) => primaryPhone = c?.phone);
     }
 
     if (!context.mounted) return;
-    if (phone == null || phone!.trim().isEmpty) {
+    final recipients = InstallmentWhatsAppHelper.collectRecipients(
+      primaryPhone: primaryPhone,
+      secondaryPhone: contract.secondaryPhone,
+      guarantorName: contract.guarantorName,
+      guarantorPhone: contract.guarantorPhone,
+    );
+
+    if (recipients.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('لا يوجد رقم هاتف مسجل لهذا العميل'),
+          content: Text('لا يوجد رقم هاتف مسجل للعميل أو الضامن'),
           backgroundColor: AppColors.warning,
         ),
       );
       return;
     }
 
+    WhatsAppRecipientOption? chosen;
+    if (recipients.length == 1) {
+      chosen = recipients.first;
+    } else {
+      chosen = await showDialog<WhatsAppRecipientOption>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text(
+            'اختر مستلم تذكير الواتساب',
+            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          children: recipients
+              .map(
+                (r) => SimpleDialogOption(
+                  onPressed: () => Navigator.of(ctx).pop(r),
+                  child: Row(
+                    children: [
+                      Icon(
+                        r.isGuarantor ? Icons.verified_user_outlined : Icons.person_outline,
+                        color: const Color(0xFF16A34A),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(r.label, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13)),
+                            Text(r.phone, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+              .toList(),
+        ),
+      );
+    }
+
+    if (chosen == null || !context.mounted) return;
+
     final storeName = ReceiptSettingsService.current.storeName.trim().isNotEmpty
         ? ReceiptSettingsService.current.storeName.trim()
         : 'متجر بيعة';
 
     final uri = InstallmentWhatsAppHelper.buildWhatsAppUri(
-      phone: phone,
+      phone: chosen.phone,
       storeName: storeName,
       customerName: customerName,
       dueAmountPiasters: contract.monthlyAmountPiasters > 0
@@ -1014,19 +1101,11 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
       dueDate: contract.nextDueDate,
       isOverdue: isOverdue,
       overduePiasters: isOverdue ? contract.remainingPiasters : null,
+      isGuarantor: chosen.isGuarantor,
+      guarantorName: chosen.guarantorName,
     );
 
-    if (uri == null) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('رقم هاتف العميل غير صالح لفتح واتساب'),
-          backgroundColor: AppColors.warning,
-        ),
-      );
-      return;
-    }
-
+    if (uri == null) return;
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {}

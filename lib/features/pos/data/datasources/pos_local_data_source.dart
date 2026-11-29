@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:injectable/injectable.dart';
 import 'package:uuid/uuid.dart';
@@ -41,6 +43,15 @@ class PosLocalDataSource {
     return rows.map((r) => r.readTable(_db.productVariants)).toList();
   }
 
+  bool _isDuplicateKeyError(Object e) {
+    final msg = e.toString().toLowerCase();
+    return msg.contains('unique constraint failed') ||
+        msg.contains('constraint_primarykey') ||
+        msg.contains('sqlite_constraint') ||
+        msg.contains('1555') ||
+        msg.contains('2067');
+  }
+
   Future<String> checkout({
     required List<Map<String, dynamic>> items,
     required int total,
@@ -51,10 +62,16 @@ class PosLocalDataSource {
     List<PaymentSplit>? splits,
     String? saleId,
     PromotionEvaluationResult? promotionResult,
+    String? operationId,
+    String? cartHash,
   }) async {
     final now = DateTime.now();
     final branchId = await _branchId();
-    final effectiveSaleId = saleId ?? _uuid.v4();
+    var effectiveSaleId = saleId ?? _uuid.v4();
+    final trimmedOpId = operationId?.trim();
+    final idempotencyKey = (trimmedOpId != null && trimmedOpId.isNotEmpty)
+        ? 'idempotency.tx.$trimmedOpId'
+        : null;
 
     String? effectiveShiftId = shiftId;
     if (effectiveShiftId == null) {
@@ -93,6 +110,47 @@ class PosLocalDataSource {
 
     await _tx.write(
       writeFn: () async {
+        if (idempotencyKey != null) {
+          try {
+            await _db.into(_db.appMeta).insert(
+                  AppMetaCompanion.insert(
+                    key: idempotencyKey,
+                    value: jsonEncode({
+                      'type': 'pos_checkout',
+                      'saleId': effectiveSaleId,
+                      'cartHash': ?cartHash,
+                      'createdAt': now.toIso8601String(),
+                    }),
+                    updatedAt: now,
+                  ),
+                  mode: InsertMode.insert,
+                );
+          } catch (e) {
+            if (!_isDuplicateKeyError(e)) rethrow;
+            final existingMeta = await (_db.select(_db.appMeta)
+                  ..where((m) => m.key.equals(idempotencyKey)))
+                .getSingleOrNull();
+            if (existingMeta != null && existingMeta.value.trim().isNotEmpty) {
+              final decoded =
+                  jsonDecode(existingMeta.value) as Map<String, dynamic>;
+              final storedHash = decoded['cartHash'] as String?;
+              if (cartHash != null &&
+                  storedHash != null &&
+                  storedHash != cartHash) {
+                throw Exception(
+                  'مفتاح العملية (operationId) مستخدم مسبقاً لمحتويات سلة مختلفة.',
+                );
+              }
+              final prevSaleId = decoded['saleId'] as String?;
+              if (prevSaleId != null && prevSaleId.isNotEmpty) {
+                effectiveSaleId = prevSaleId;
+                return;
+              }
+            }
+            rethrow;
+          }
+        }
+
         final dbTotal = total < 0 ? 0 : total;
         final dbSubtotal = total < 0 ? 0 : total;
         final saleNote = total < 0 ? 'استبدال - استرداد باقي نقدية للعميل: ${total.abs()}' : null;

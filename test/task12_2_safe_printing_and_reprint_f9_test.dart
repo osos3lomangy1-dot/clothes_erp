@@ -71,6 +71,10 @@ class _SpyPosCubit extends Cubit<PosState> implements PosCubit {
     String? cashierId,
     String paymentMethod = 'cash',
     List<PaymentSplit>? splits,
+    String? operationId,
+    bool managerApproved = false,
+    bool? isCashierOverride,
+    Object? permissionsOverride,
     void Function(SaleEntity)? onSaleCreated,
   }) async {
     checkoutCalled = true;

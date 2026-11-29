@@ -1,5 +1,7 @@
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../../core/features/feature_gate.dart';
 import '../../domain/facades/installments_facade.dart';
@@ -73,6 +75,13 @@ class RecordPaymentCubit extends Cubit<RecordPaymentState> {
   final String contractId;
   final InstallmentsFacade _facade;
   final FeatureGate _featureGate;
+  final _uuid = const Uuid();
+  bool _isSubmitting = false;
+  String? _pendingOperationId;
+  String? _lastRequestSignature;
+
+  @visibleForTesting
+  String? get currentOperationId => _pendingOperationId;
 
   RecordPaymentCubit({
     required this.contractId,
@@ -101,28 +110,11 @@ class RecordPaymentCubit extends Cubit<RecordPaymentState> {
     // Reconstruct schedule & find the actual next unpaid installment
     final paymentsRes = await _facade.listPayments(contractId);
     final payments = paymentsRes.getOrElse(() => []);
-    final nonDownPaymentsTotal = payments
-        .where((p) => p.receiptNumber != 'DOWN_PAYMENT')
-        .fold<int>(0, (sum, p) => sum + p.amountPiasters);
-    final totalScheduled = contract.remainingPiasters + nonDownPaymentsTotal;
-    final exactTotalInterest =
-        (totalScheduled - contract.principalPiasters).clamp(0, totalScheduled);
-    final schedule = _facade
-        .calculateSchedule(
-          principalPiasters: contract.totalPiasters,
-          durationMonths: contract.durationMonths,
-          interestModel: InstallmentInterestModel.fixed,
-          interestValue: exactTotalInterest,
-          downPaymentPiasters: contract.downPaymentPiasters,
-          startDate: contract.startDate,
-          intervalDays: contract.intervalDays,
-        )
-        .getOrElse(() => []);
-    final allocations = InstallmentCalculator.allocatePaymentsToSchedule(
-      schedule: schedule,
+    final built = InstallmentCalculator.buildScheduleWithReschedule(
+      contract: contract,
       payments: payments,
     );
-    final nextUnpaid = allocations.where((a) => !a.isPaid).firstOrNull;
+    final nextUnpaid = built.allocations.where((a) => !a.isPaid).firstOrNull;
 
     // Check PIN requirement setting (defaults to true)
     final pinSetting = await _featureGate.getMeta('installments.pin.require');
@@ -148,6 +140,7 @@ class RecordPaymentCubit extends Cubit<RecordPaymentState> {
     String? receiptNumber,
     DateTime? paidAt,
   }) async {
+    if (_isSubmitting || state.isSubmitting) return false;
     if (amountPiasters <= 0) {
       emit(state.copyWith(errorMessage: 'المبلغ يجب أن يكون أكبر من صفر'));
       return false;
@@ -157,27 +150,41 @@ class RecordPaymentCubit extends Cubit<RecordPaymentState> {
       return false;
     }
 
-    emit(state.copyWith(isSubmitting: true, errorMessage: null));
+    _isSubmitting = true;
+    try {
+      final signature = '$contractId|$amountPiasters|$paymentMethod';
+      if (_pendingOperationId == null || _lastRequestSignature != signature) {
+        _pendingOperationId = _uuid.v4();
+        _lastRequestSignature = signature;
+      }
 
-    final res = await _facade.recordPayment(
-      contractId: contractId,
-      amountPiasters: amountPiasters,
-      paymentMethod: paymentMethod,
-      notes: notes,
-      pin: pin,
-      receiptNumber: receiptNumber,
-      paidAt: paidAt,
-    );
+      emit(state.copyWith(isSubmitting: true, errorMessage: null));
 
-    return res.fold(
-      (failure) {
-        emit(state.copyWith(isSubmitting: false, errorMessage: failure.message));
-        return false;
-      },
-      (_) {
-        emit(state.copyWith(isSubmitting: false));
-        return true;
-      },
-    );
+      final res = await _facade.recordPayment(
+        contractId: contractId,
+        amountPiasters: amountPiasters,
+        paymentMethod: paymentMethod,
+        notes: notes,
+        pin: pin,
+        receiptNumber: receiptNumber,
+        paidAt: paidAt,
+        operationId: _pendingOperationId,
+      );
+
+      return res.fold(
+        (failure) {
+          emit(state.copyWith(isSubmitting: false, errorMessage: failure.message));
+          return false;
+        },
+        (_) {
+          _pendingOperationId = null;
+          _lastRequestSignature = null;
+          emit(state.copyWith(isSubmitting: false));
+          return true;
+        },
+      );
+    } finally {
+      _isSubmitting = false;
+    }
   }
 }

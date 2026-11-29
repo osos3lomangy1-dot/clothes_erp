@@ -92,6 +92,15 @@ class CategoryLocalDataSource {
   }
 
   Future<void> deleteCategory(String id) async {
+    final activeProducts = await (_db.select(_db.products)
+          ..where((p) => p.categoryId.equals(id) & p.deletedAt.isNull()))
+        .get();
+    if (activeProducts.isNotEmpty) {
+      throw Exception(
+        'لا يمكن حذف هذه الفئة لوجود ${activeProducts.length} منتج نشط مرتبط بها. يرجى نقل المنتجات أو حذفها أولاً.',
+      );
+    }
+
     final now = DateTime.now();
     final branchId = await _branchId();
     await _db.transaction(() async {

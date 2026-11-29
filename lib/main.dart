@@ -237,6 +237,7 @@ Future<void> _startNormalApp() async {
   // Silent daily local SQLite auto-backup + Google Drive auto-upload (non-blocking)
   unawaited(getIt<LocalBackupService>().runAutoBackupIfDue());
   unawaited(getIt<GoogleDriveBackupService>().runAutoDriveBackupIfDue());
+  unawaited(pruneOldIdempotencyKeys(getIt<AppDatabase>()));
 
   // Check if first-time store onboarding setup is completed
   final setupMeta = await gate.getMeta('setup.completed');

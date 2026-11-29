@@ -8,6 +8,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/services/excel_workbook_models.dart';
 import '../../../../core/services/excel_workbook_service.dart';
+import '../../../../core/services/safe_excel_reader.dart';
 
 enum _ImportMode { multiSheetAuto, customColumnMapper }
 
@@ -136,7 +137,12 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      _showError('حدث خطأ أثناء فتح الملف: $e');
+      _showError(
+        _friendlyErrorMessage(
+          e,
+          'تعذر فتح ملف الإكسيل؛ تأكد أنه بصيغة (.xlsx) صالحة وبدون كلمة سر.',
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -178,7 +184,12 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      _showError('فشل تحليل الملف: $e');
+      _showError(
+        _friendlyErrorMessage(
+          e,
+          'تعذر تحليل بيانات الملف؛ يرجى مراجعة تنسيق الأعمدة والصفوف والمحاولة مرة أخرى.',
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -210,7 +221,12 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      _showError('فشل حفظ البيانات (لم يتم تغيير أي سجل): $e');
+      _showError(
+        _friendlyErrorMessage(
+          e,
+          'تعذر حفظ البيانات المستوردة (تم التراجع الكامل ولم يتم تعديل أي سجل).',
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -219,6 +235,33 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
         });
       }
     }
+  }
+
+  String _friendlyErrorMessage(Object error, String fallback) {
+    if (error is ExcelUserException) {
+      return error.message;
+    }
+    if (error is FileSystemException) {
+      return 'تعذر الوصول إلى الملف على الجهاز؛ تأكد أن الملف غير مفتوح في برنامج آخر وحاول مرة أخرى.';
+    }
+    final raw = error.toString();
+    final lower = raw.toLowerCase();
+    if (lower.contains('password') ||
+        lower.contains('encrypt') ||
+        lower.contains('zip') ||
+        lower.contains('archive')) {
+      return SafeExcelReader.unsupportedOrEncryptedMessage;
+    }
+    if (lower.contains('sqlite') || lower.contains('unique constraint')) {
+      return 'تعارض في البيانات أثناء الحفظ (يوجد سجل مكرر بنفس المعرف أو الكود)؛ تم التراجع بأمان دون تعديل قاعدة البيانات.';
+    }
+    if (lower.contains('exception') ||
+        lower.contains('null check') ||
+        lower.contains('rangeerror') ||
+        lower.contains('stateerror')) {
+      return fallback;
+    }
+    return raw.isEmpty ? fallback : raw;
   }
 
   void _showError(String msg) {
@@ -510,7 +553,7 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        if (_mode == _ImportMode.multiSheetAuto)
+        if (_mode == _ImportMode.multiSheetAuto) ...[
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -535,7 +578,61 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                 ],
               ),
             ),
-          )
+          ),
+          if (inspection.sheets.any((s) => s.detectedEntity == null)) ...[
+            const SizedBox(height: 12),
+            Card(
+              color: const Color(0xFFFFFBEB),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: AppColors.warning.withValues(alpha: 0.45)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.warning_amber_rounded, color: AppColors.warning),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'شيتات لم يتم التعرف عليها تلقائياً (سيتم تجاهلها في الوضع التلقائي):',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    for (final s in inspection.sheets.where((s) => s.detectedEntity == null))
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.table_chart_outlined, color: AppColors.warning),
+                        title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text('عدد الصفوف: ${s.dataRowCount}'),
+                        trailing: OutlinedButton.icon(
+                          icon: const Icon(Icons.link_rounded, size: 16),
+                          label: const Text('ربط أعمدة هذا الشيت يدوياً'),
+                          onPressed: () {
+                            setState(() {
+                              _mode = _ImportMode.customColumnMapper;
+                              _selectedSheet = s;
+                              _mapping = _service?.suggestMapping(
+                                s,
+                                _selectedEntity,
+                              );
+                            });
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ]
         else
           _buildCustomMapperCard(inspection),
         const SizedBox(height: 16),
@@ -644,6 +741,38 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                 ),
               ],
             ),
+            if (sheet.rawRows.length > 1) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<int>(
+                initialValue: sheet.headerRowIndex,
+                decoration: const InputDecoration(
+                  labelText: 'صف العناوين (Header Row)',
+                  helperText:
+                      'تم اكتشافه تلقائياً، ويمكنك تغييره يدوياً إذا كانت العناوين في صف آخر',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: List.generate(
+                  sheet.rawRows.length < 10 ? sheet.rawRows.length : 10,
+                  (idx) => DropdownMenuItem<int>(
+                    value: idx,
+                    child: Text('الصف ${idx + 1}'),
+                  ),
+                ),
+                onChanged: (val) {
+                  if (val == null || _service == null) return;
+                  final updated =
+                      _service!.rebuildSheetInfoWithHeaderRow(sheet, val);
+                  setState(() {
+                    _selectedSheet = updated;
+                    _mapping = _service!.suggestMapping(
+                      updated,
+                      _selectedEntity,
+                    );
+                  });
+                },
+              ),
+            ],
             const SizedBox(height: 16),
             for (final spec in specs)
               Padding(

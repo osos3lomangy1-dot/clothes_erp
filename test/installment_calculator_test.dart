@@ -287,4 +287,65 @@ void main() {
       expect(calc.settlementAmountPiasters, 80000);
     });
   });
+
+  group('percentMonthly pure-integer arithmetic with intervalDays > 0', () {
+    test('handles max duration = 120, intervalDays = 7, and various basis points without double drift', () {
+      // Case 1: financed = 1,000,000 piasters (10,000 EGP), 200 bps (2%/month),
+      // 120 weekly installments (intervalDays = 7)
+      // Exact: (1000000 * 200 * 120 * 7) / 300000 = 560,000 piasters
+      final longEntries = InstallmentCalculator.calculateSchedule(
+        principalPiasters: 1000000,
+        downPaymentPiasters: 0,
+        durationMonths: 120,
+        interestModel: InstallmentInterestModel.percentMonthly,
+        interestValue: 200,
+        startDate: DateTime(2026, 1, 1),
+        intervalDays: 7,
+      ).getOrElse(() => throw StateError('expected valid plan'));
+
+      expect(longEntries.length, 120);
+      expect(
+        longEntries.fold<int>(0, (s, e) => s + e.interestComponentPiasters),
+        560000,
+      );
+      expect(
+        longEntries.fold<int>(0, (s, e) => s + e.amountPiasters),
+        1560000,
+      );
+
+      // Case 2: exact division check:
+      // financed = 10,000, interest = 150 bps, duration = 3, intervalDays = 7
+      // ((10000 * 150 * 3 * 7) + 150000) ~/ 300000 = 105
+      final weekly = InstallmentCalculator.calculateSchedule(
+        principalPiasters: 10000,
+        downPaymentPiasters: 0,
+        durationMonths: 3,
+        interestModel: InstallmentInterestModel.percentMonthly,
+        interestValue: 150,
+        startDate: DateTime(2026, 1, 1),
+        intervalDays: 7,
+      ).getOrElse(() => throw StateError('expected valid plan'));
+      expect(
+        weekly.fold<int>(0, (s, e) => s + e.interestComponentPiasters),
+        105,
+      );
+
+      // Case 3: exact .5 boundary rounds up:
+      // financed = 15,000, interest = 150 bps, duration = 1, intervalDays = 1
+      // numerator = 2,250,000 -> 2,250,000 / 300,000 = 7.5 -> rounds to 8
+      final halfUp = InstallmentCalculator.calculateSchedule(
+        principalPiasters: 15000,
+        downPaymentPiasters: 0,
+        durationMonths: 1,
+        interestModel: InstallmentInterestModel.percentMonthly,
+        interestValue: 150,
+        startDate: DateTime(2026, 1, 1),
+        intervalDays: 1,
+      ).getOrElse(() => throw StateError('expected valid plan'));
+      expect(
+        halfUp.fold<int>(0, (s, e) => s + e.interestComponentPiasters),
+        8,
+      );
+    });
+  });
 }

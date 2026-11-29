@@ -577,6 +577,16 @@ class GoogleDriveBackupService {
         '${uploaded.sizeBytes}',
         userId: userId,
       );
+      await _featureGate.setMeta(
+        BackupMetaKeys.lastSuccessAt,
+        now.toIso8601String(),
+        userId: userId,
+      );
+      await _featureGate.setMeta(
+        BackupMetaKeys.lastSuccessSource,
+        'gdrive',
+        userId: userId,
+      );
 
       return uploaded;
     } finally {

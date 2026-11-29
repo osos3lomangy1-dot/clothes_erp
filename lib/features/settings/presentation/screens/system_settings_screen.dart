@@ -3290,6 +3290,51 @@ class _CashierPermissionsSettingsCardState
               value: _config.allowViewPurchases,
               onChanged: (v) => _update(_config.copyWith(allowViewPurchases: v)),
             ),
+            Divider(height: 1, color: AppColors.outlineVariant),
+            SwitchListTile(
+              key: const Key('cashier_perm_prevent_below_cost'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('منع البيع بأقل من سعر التكلفة', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+              subtitle: const Text('يتطلب اعتماد المدير بالرقم السري إذا قل سعر البيع عن التكلفة', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+              activeThumbColor: AppColors.secondary, activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
+              value: _config.preventBelowCostSale,
+              onChanged: (v) => _update(_config.copyWith(preventBelowCostSale: v)),
+            ),
+            Divider(height: 1, color: AppColors.outlineVariant),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'الحد الأقصى لنسبة الخصم المسموحة للكاشير',
+                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                      ),
+                      Text(
+                        '${_config.maxDiscountPercent.toStringAsFixed(0)}%',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    key: const Key('cashier_perm_max_discount_slider'),
+                    value: _config.maxDiscountPercent.clamp(0.0, 100.0),
+                    min: 0,
+                    max: 100,
+                    divisions: 20,
+                    label: '${_config.maxDiscountPercent.toStringAsFixed(0)}%',
+                    onChanged: (v) => _update(_config.copyWith(maxDiscountPercent: v)),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
       ),

@@ -14,6 +14,8 @@ class BackupMetaKeys {
   static const String lastBackupAt = 'backup.last_backup_at';
   static const String lastBackupPath = 'backup.last_backup_path';
   static const String lastAutoDate = 'backup.last_auto_date';
+  static const String lastSuccessAt = 'backup.last_success_at';
+  static const String lastSuccessSource = 'backup.last_success_source';
 }
 
 class LocalBackupConfig {
@@ -23,6 +25,8 @@ class LocalBackupConfig {
   final DateTime? lastBackupAt;
   final String? lastBackupPath;
   final String? lastAutoDate;
+  final DateTime? lastSuccessAt;
+  final String? lastSuccessSource;
 
   const LocalBackupConfig({
     required this.autoEnabled,
@@ -31,6 +35,8 @@ class LocalBackupConfig {
     this.lastBackupAt,
     this.lastBackupPath,
     this.lastAutoDate,
+    this.lastSuccessAt,
+    this.lastSuccessSource,
   });
 }
 
@@ -107,6 +113,9 @@ class LocalBackupService {
     final lastAtRaw = await _featureGate.getMeta(BackupMetaKeys.lastBackupAt);
     final lastPathRaw = await _featureGate.getMeta(BackupMetaKeys.lastBackupPath);
     final lastAutoRaw = await _featureGate.getMeta(BackupMetaKeys.lastAutoDate);
+    final lastSuccessAtRaw = await _featureGate.getMeta(BackupMetaKeys.lastSuccessAt);
+    final lastSuccessSourceRaw =
+        await _featureGate.getMeta(BackupMetaKeys.lastSuccessSource);
 
     final defaultDir = await _resolveDefaultBackupDir();
     final directoryPath = (dirRaw != null && dirRaw.trim().isNotEmpty)
@@ -120,6 +129,12 @@ class LocalBackupService {
       lastBackupAt: lastAtRaw != null ? DateTime.tryParse(lastAtRaw) : null,
       lastBackupPath: (lastPathRaw != null && lastPathRaw.isNotEmpty) ? lastPathRaw : null,
       lastAutoDate: lastAutoRaw,
+      lastSuccessAt:
+          lastSuccessAtRaw != null ? DateTime.tryParse(lastSuccessAtRaw) : null,
+      lastSuccessSource: (lastSuccessSourceRaw != null &&
+              lastSuccessSourceRaw.isNotEmpty)
+          ? lastSuccessSourceRaw
+          : null,
     );
   }
 
@@ -191,6 +206,10 @@ class LocalBackupService {
       await destFile.delete();
     }
 
+    try {
+      await _db.customStatement('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch (_) {}
+
     final escapedPath = destFile.path.replaceAll("'", "''");
     await _db.customStatement("VACUUM INTO '$escapedPath'");
 
@@ -211,6 +230,16 @@ class LocalBackupService {
       await _featureGate.setMeta(
         BackupMetaKeys.lastBackupPath,
         destFile.path,
+        userId: userId,
+      );
+      await _featureGate.setMeta(
+        BackupMetaKeys.lastSuccessAt,
+        now.toIso8601String(),
+        userId: userId,
+      );
+      await _featureGate.setMeta(
+        BackupMetaKeys.lastSuccessSource,
+        'local',
         userId: userId,
       );
     }

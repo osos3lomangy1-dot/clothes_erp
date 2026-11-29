@@ -1,11 +1,17 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:injectable/injectable.dart';
+import 'package:uuid/uuid.dart';
 import '../../domain/entities/payment_split.dart';
 import '../../domain/entities/sale_entity.dart';
 import '../../domain/entities/sale_item_entity.dart';
+import '../../domain/services/pos_discount_guard.dart';
 import '../../domain/usecases/create_sale_usecase.dart';
 import '../../domain/repositories/pos_repository.dart';
+import '../../../auth/data/datasources/auth_local_data_source.dart';
+import '../../../auth/domain/models/cashier_permissions_config.dart';
+import '../../../auth/services/cashier_permissions_service.dart';
 import '../../../product_variants/domain/entities/variant_entity.dart';
 import '../../../product_variants/domain/repositories/variant_repository.dart';
 import '../../../categories/domain/entities/category_entity.dart';
@@ -140,6 +146,17 @@ class PosCubit extends Cubit<PosState> {
   StreamSubscription? _variantsSubscription;
   StreamSubscription<List<ActivityType>>? _enabledActivitiesSubscription;
   Set<String> _currentEnabledActivities = {};
+  final _uuid = const Uuid();
+  bool _isCheckingOut = false;
+  String? _checkoutOperationId;
+  String? _lastCartHash;
+  String? lastCheckoutError;
+
+  @visibleForTesting
+  String? get currentCheckoutOperationId => _checkoutOperationId;
+
+  @visibleForTesting
+  bool get isCheckingOut => _isCheckingOut;
 
   Set<String> get currentEnabledActivities => _currentEnabledActivities;
   String get currentSearchQuery => _currentSearchQuery;
@@ -750,6 +767,9 @@ class PosCubit extends Cubit<PosState> {
   }
 
   void clearCart() {
+    _checkoutOperationId = null;
+    _lastCartHash = null;
+    lastCheckoutError = null;
     final state = this.state;
     emit(state.copyWith(
       cart: const [],
@@ -764,12 +784,28 @@ class PosCubit extends Cubit<PosState> {
     required List<SaleItemEntity> cart,
     CustomerEntity? customer,
   }) {
+    _checkoutOperationId = null;
+    _lastCartHash = null;
+    lastCheckoutError = null;
     final next = state.copyWith(
       customer: customer,
       clearCustomer: customer == null,
     );
     _updateCart(next, cart);
   }
+
+  String _computeCartHash(PosState s) {
+    final itemsSig = s.cart
+        .map(
+          (i) =>
+              '${i.variantId}:${i.quantity}:${i.decimalQuantity ?? ""}:${i.price}:${i.discount}:${i.promotionDiscount}:${i.isReturn}',
+        )
+        .join('|');
+    return '$itemsSig#${s.subtotal}#${s.total}#${s.customer?.id ?? ""}#${s.promotionDiscountPiasters}';
+  }
+
+  @visibleForTesting
+  String computeCurrentCartHash() => _computeCartHash(state);
 
   void assignCustomer(CustomerEntity? customer) {
     final next = state.copyWith(
@@ -785,27 +821,69 @@ class PosCubit extends Cubit<PosState> {
     String? cashierId,
     List<PaymentSplit>? splits,
     String paymentMethod = 'cash',
+    String? operationId,
+    bool managerApproved = false,
+    bool? isCashierOverride,
+    CashierPermissionsConfig? permissionsOverride,
     void Function(SaleEntity sale)? onSaleCreated,
   }) async {
-    final state = this.state;
-    if (state.cart.isEmpty) return false;
-
-    final isCredit = paymentMethod == 'credit';
-    final effectiveSplits = splits ?? [
-      PaymentSplit(
-        method: isCredit ? 'credit' : (paymentMethod == 'card' ? 'card' : 'cash'),
-        amountPiasters: state.total,
-      ),
-    ];
-
-    if (paymentMethod != 'installment') {
-      final splitTotal = effectiveSplits.fold<int>(0, (s, sp) => s + sp.amountPiasters);
-      if (splitTotal != state.total) return false;
-    }
-
-    emit(state.copyWith(isProcessing: true));
+    if (_isCheckingOut) return false;
+    _isCheckingOut = true;
+    lastCheckoutError = null;
 
     try {
+      final state = this.state;
+      if (state.cart.isEmpty) return false;
+
+      // Enforce cashier max-discount and prevent-below-cost rules inside PosCubit
+      // so recalled held bills and direct Cubit calls are also protected.
+      bool isCashier = isCashierOverride ?? false;
+      if (isCashierOverride == null && getIt.isRegistered<AuthLocalDataSource>()) {
+        try {
+          final cachedUser = await getIt<AuthLocalDataSource>().getCachedUser();
+          isCashier = cachedUser?.role.toLowerCase() == 'cashier';
+        } catch (_) {}
+      }
+      if (isCashier && !managerApproved) {
+        final perms = permissionsOverride ?? CashierPermissionsService.current;
+        final guardResult = PosDiscountGuard.evaluate(
+          cart: state.cart,
+          costLookup: (vid) => getVariantById(vid)?.costPrice ?? 0,
+          subtotalPiasters: state.subtotal,
+          totalPiasters: state.total,
+          maxDiscountPercent: perms.maxDiscountPercent,
+          preventBelowCostSale: perms.preventBelowCostSale,
+        );
+        if (guardResult.requiresManagerApproval) {
+          lastCheckoutError = guardResult.hasBelowCostSale
+              ? 'البيع بأقل من التكلفة يتطلب اعتماد المدير'
+              : 'تجاوز الحد الأقصى للخصم يتطلب اعتماد المدير';
+          return false;
+        }
+      }
+
+      final isCredit = paymentMethod == 'credit';
+      final effectiveSplits = splits ?? [
+        PaymentSplit(
+          method: isCredit ? 'credit' : (paymentMethod == 'card' ? 'card' : 'cash'),
+          amountPiasters: state.total,
+        ),
+      ];
+
+      if (paymentMethod != 'installment') {
+        final splitTotal = effectiveSplits.fold<int>(0, (s, sp) => s + sp.amountPiasters);
+        if (splitTotal != state.total) return false;
+      }
+
+      final currentHash = _computeCartHash(state);
+      if (_checkoutOperationId == null || _lastCartHash != currentHash) {
+        _checkoutOperationId = _uuid.v4();
+        _lastCartHash = currentHash;
+      }
+      final effectiveOpId = operationId ?? _checkoutOperationId!;
+
+      emit(state.copyWith(isProcessing: true));
+
       String effectiveCashierId = cashierId ?? '';
       if (effectiveCashierId.isEmpty) {
         final cashierResult = await _posRepository.getActiveCashierId();
@@ -830,10 +908,15 @@ class PosCubit extends Cubit<PosState> {
         splits: effectiveSplits,
         promotionResult: state.promotionResult,
         promotionDiscount: state.promotionDiscountPiasters,
+        operationId: effectiveOpId,
+        cartHash: currentHash,
       );
       final result = await _createSaleUseCase(sale);
       final success = result.isRight();
       if (success) {
+        _checkoutOperationId = null;
+        _lastCartHash = null;
+
         // Fire optional callback with the CREATED sale (contains generated ID)
         final createdSale = result.getOrElse(() => sale);
         onSaleCreated?.call(createdSale);
@@ -854,12 +937,16 @@ class PosCubit extends Cubit<PosState> {
           promotionDiscountPiasters: 0,
         ));
       } else {
+        result.fold((f) => lastCheckoutError = f.message, (_) {});
         emit(state.copyWith(isProcessing: false));
       }
       return success;
     } catch (e) {
+      lastCheckoutError = e.toString();
       emit(state.copyWith(isProcessing: false));
       return false;
+    } finally {
+      _isCheckingOut = false;
     }
   }
 

@@ -24,7 +24,9 @@ Future<void> showCustomerDialog(BuildContext context, {CustomerEntity? customer}
     final showCreditLimitField = creditEnabled || (customer != null && customer.creditLimit > 0);
 
     final nameCtrl = TextEditingController(text: customer?.name ?? '');
-    final phoneCtrl = TextEditingController(text: customer?.phone ?? '');
+    final phoneCtrl = TextEditingController(
+      text: (customer != null && customer.hasRealPhone) ? customer.phone : '',
+    );
     final pointsCtrl = TextEditingController(
       text: '${customer?.loyaltyPoints ?? 0}',
     );
@@ -58,12 +60,15 @@ Future<void> showCustomerDialog(BuildContext context, {CustomerEntity? customer}
               AppFeedback.showError(dialogCtx, 'يرجى إدخال اسم العميل');
               return;
             }
-            final phoneError = PhoneValidator.validate(phone, required: true);
-            if (phoneError != null) {
-              AppFeedback.showError(dialogCtx, phoneError);
-              return;
+            if (phone.isNotEmpty) {
+              final phoneError = PhoneValidator.validate(phone, required: false);
+              if (phoneError != null) {
+                AppFeedback.showError(dialogCtx, phoneError);
+                return;
+              }
             }
-            final normalizedPhone = PhoneValidator.normalize(phone);
+            final normalizedPhone =
+                phone.isEmpty ? '' : PhoneValidator.normalize(phone);
             if (discount < 0 || discount > 100) {
               AppFeedback.showError(dialogCtx, 'نسبة الخصم يجب أن تكون بين 0% و 100%');
               return;
@@ -175,7 +180,7 @@ Future<void> showCustomerDialog(BuildContext context, {CustomerEntity? customer}
                     textInputAction: TextInputAction.next,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     decoration: InputDecoration(
-                      labelText: 'رقم الهاتف *',
+                      labelText: 'رقم الهاتف (اختياري)',
                       hintText: 'مثال: 01012345678',
                       prefixIcon: const Icon(Icons.phone_outlined),
                       border: OutlineInputBorder(

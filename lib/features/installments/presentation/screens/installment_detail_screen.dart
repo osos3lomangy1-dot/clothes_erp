@@ -8,6 +8,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
+import '../../../auth/data/datasources/auth_local_data_source.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../../invoices/data/services/receipt_settings_service.dart';
 import '../../data/services/manager_pin_service.dart';
@@ -22,6 +23,7 @@ import '../../../invoices/domain/entities/invoice_item_details_entity.dart';
 import '../../../invoices/domain/repositories/invoices_repository.dart';
 import '../../../invoices/presentation/services/receipt_pdf_service.dart';
 import '../cubits/installment_detail_cubit.dart';
+import '../widgets/defer_installment_dialog.dart';
 import '../widgets/early_settlement_dialog.dart';
 import '../widgets/promissory_note_delivery_dialog.dart';
 import '../widgets/reschedule_installment_dialog.dart';
@@ -388,13 +390,54 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      'عقد تقسيط رقم: #${contract.id.substring(0, 8).toUpperCase()}',
-                      style: TextStyle(
-                        fontFamily: 'Cairo',
-                        fontSize: 12,
-                        color: Colors.grey.shade600,
-                      ),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          'عقد تقسيط رقم: #${contract.id.substring(0, 8).toUpperCase()}',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 12,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                        if (contract.secondaryPhone != null &&
+                            contract.secondaryPhone!.isNotEmpty)
+                          Text(
+                            'رقم إضافي: ${contract.secondaryPhone}',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12,
+                              color: Colors.grey.shade700,
+                            ),
+                          ),
+                        if (contract.guarantorName != null &&
+                            contract.guarantorName!.isNotEmpty)
+                          Text(
+                            'الضامن: ${contract.guarantorName}${contract.guarantorPhone != null && contract.guarantorPhone!.isNotEmpty ? ' (${contract.guarantorPhone})' : ''}',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12,
+                              color: Colors.grey.shade700,
+                            ),
+                          ),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () =>
+                              _openEditContactInfoDialog(context, cubit, contract),
+                          icon: const Icon(Icons.contact_phone_outlined, size: 15),
+                          label: const Text(
+                            'بيانات التواصل والضامن',
+                            style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -1080,26 +1123,76 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     InstallmentDetailState state,
     CustomerInstallmentEntity contract,
   ) async {
-    String? phone;
+    String? primaryPhone;
     String customerName = state.customerName ?? 'عميلنا العزيز';
     if (getIt.isRegistered<CustomerRepository>()) {
       final res = await getIt<CustomerRepository>().getCustomerById(contract.customerId);
       res.fold((_) {}, (c) {
-        phone = c?.phone;
+        primaryPhone = c?.phone;
         if (c != null && c.name.trim().isNotEmpty) customerName = c.name;
       });
     }
 
     if (!context.mounted) return;
-    if (phone == null || phone!.trim().isEmpty) {
+    final recipients = InstallmentWhatsAppHelper.collectRecipients(
+      primaryPhone: primaryPhone,
+      secondaryPhone: contract.secondaryPhone,
+      guarantorName: contract.guarantorName,
+      guarantorPhone: contract.guarantorPhone,
+    );
+
+    if (recipients.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('لا يوجد رقم هاتف مسجل لهذا العميل'),
+          content: Text('لا يوجد رقم هاتف مسجل للعميل أو الضامن'),
           backgroundColor: AppColors.warning,
         ),
       );
       return;
     }
+
+    WhatsAppRecipientOption? chosen;
+    if (recipients.length == 1) {
+      chosen = recipients.first;
+    } else {
+      chosen = await showDialog<WhatsAppRecipientOption>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text(
+            'اختر مستلم تذكير الواتساب',
+            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          children: recipients
+              .map(
+                (r) => SimpleDialogOption(
+                  onPressed: () => Navigator.of(ctx).pop(r),
+                  child: Row(
+                    children: [
+                      Icon(
+                        r.isGuarantor ? Icons.verified_user_outlined : Icons.person_outline,
+                        color: const Color(0xFF16A34A),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(r.label, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13)),
+                            Text(r.phone, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+              .toList(),
+        ),
+      );
+    }
+
+    if (chosen == null || !context.mounted) return;
 
     final storeName = ReceiptSettingsService.current.storeName.trim().isNotEmpty
         ? ReceiptSettingsService.current.storeName.trim()
@@ -1119,7 +1212,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
         : contract.statusAt(now) == 'overdue';
 
     final uri = InstallmentWhatsAppHelper.buildWhatsAppUri(
-      phone: phone,
+      phone: chosen.phone,
       storeName: storeName,
       customerName: customerName,
       dueAmountPiasters: nextAlloc?.remainingPiasters ?? contract.monthlyAmountPiasters,
@@ -1128,22 +1221,131 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       overduePiasters: isOverdue
           ? (nextAlloc?.remainingPiasters ?? contract.remainingPiasters)
           : null,
+      isGuarantor: chosen.isGuarantor,
+      guarantorName: chosen.guarantorName,
     );
 
-    if (uri == null) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('رقم هاتف العميل غير صالح لفتح واتساب'),
-          backgroundColor: AppColors.warning,
-        ),
-      );
-      return;
-    }
-
+    if (uri == null) return;
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {}
+  }
+
+  Future<void> _openEditContactInfoDialog(
+    BuildContext context,
+    InstallmentDetailCubit cubit,
+    CustomerInstallmentEntity contract,
+  ) async {
+    final secPhoneCtrl = TextEditingController(text: contract.secondaryPhone ?? '');
+    final gNameCtrl = TextEditingController(text: contract.guarantorName ?? '');
+    final gPhoneCtrl = TextEditingController(text: contract.guarantorPhone ?? '');
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'بيانات التواصل الإضافية والضامن',
+          style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: secPhoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'رقم هاتف إضافي للعميل (اختياري)',
+                  prefixIcon: Icon(Icons.phone_android_rounded),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: gNameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'اسم الضامن (اختياري)',
+                  prefixIcon: Icon(Icons.person_outline_rounded),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: gPhoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'رقم هاتف الضامن (اختياري)',
+                  prefixIcon: Icon(Icons.verified_user_outlined),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('حفظ', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (saved == true && context.mounted) {
+      await cubit.updateContractContactInfo(
+        secondaryPhone: secPhoneCtrl.text.trim(),
+        guarantorName: gNameCtrl.text.trim(),
+        guarantorPhone: gPhoneCtrl.text.trim(),
+      );
+    }
+    secPhoneCtrl.dispose();
+    gNameCtrl.dispose();
+    gPhoneCtrl.dispose();
+  }
+
+  Future<void> _openDeferInstallmentDialog(
+    BuildContext context,
+    InstallmentDetailCubit cubit,
+    InstallmentScheduleAllocation alloc,
+  ) async {
+    final entry = alloc.entry;
+    final isPinRequired = getIt.isRegistered<ManagerPinService>()
+        ? await getIt<ManagerPinService>().isPinRequired()
+        : (await getIt<FeatureGate>().getMeta('installments.pin.require')) != '0';
+    if (!context.mounted) return;
+
+    final submission = await showDialog<DeferInstallmentSubmission>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => DeferInstallmentDialog(
+        entry: entry,
+        isPinRequired: isPinRequired,
+        isPartiallyPaid: alloc.isPartiallyPaid,
+        paidPiasters: alloc.totalPaidPiasters,
+      ),
+    );
+    if (submission == null || !context.mounted) return;
+
+    final ok = await cubit.deferInstallment(
+      installmentNumber: entry.installmentNumber,
+      mode: submission.mode,
+      reason: submission.reason,
+      pin: submission.pin,
+    );
+    if (ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.teal.shade700,
+          content: Text(
+            'تم ترحيل القسط #${entry.installmentNumber} وتحديث مواعيد العقد بنجاح',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _printShortStatement(
@@ -1190,92 +1392,295 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     final isPinRequired = getIt.isRegistered<ManagerPinService>()
         ? await getIt<ManagerPinService>().isPinRequired()
         : (await featureGate.getMeta('installments.pin.require')) != '0';
+    var hasPin = !isPinRequired ||
+        (getIt.isRegistered<ManagerPinService>()
+            ? await getIt<ManagerPinService>().isPinSet()
+            : true);
     if (!context.mounted) return;
 
     final pinController = TextEditingController();
+    final reasonController = TextEditingController();
     showDialog(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text(
-          'تأكيد إلغاء العقد',
-          style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'هل أنت متأكد من رغبتك في إلغاء هذا العقد؟ لن يمكن تسجيل دفعات جديدة عليه بعد الإلغاء.',
-              style: TextStyle(fontFamily: 'Cairo', fontSize: 13),
-            ),
-            if (isPinRequired) ...[
-              const SizedBox(height: 16),
-              TextField(
-                controller: pinController,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: 'الرقم السري للمدير (PIN)',
-                  labelStyle: const TextStyle(fontFamily: 'Cairo'),
-                  border: OutlineInputBorder(
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDlgState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text(
+            'تأكيد إلغاء العقد',
+            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'هل أنت متأكد من رغبتك في إلغاء هذا العقد؟ لن يمكن تسجيل دفعات جديدة عليه بعد الإلغاء.',
+                  style: TextStyle(fontFamily: 'Cairo', fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningContainer,
                     borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: AppColors.warning.withValues(alpha: 0.4),
+                    ),
                   ),
-                  prefixIcon: const Icon(Icons.lock_outline_rounded),
+                  child: const Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 18,
+                        color: AppColors.warning,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'ملاحظة: إلغاء العقد يوقف الأقساط المتبقية فقط؛ في حال رد مبالغ نقدية أو استرجاع بضاعة يرجى تسجيلها من الفواتير/المرتجعات',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 11.5,
+                            color: AppColors.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: reasonController,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: 'سبب الإلغاء (اختياري)',
+                    labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    prefixIcon: const Icon(Icons.note_alt_outlined),
+                  ),
+                ),
+                if (isPinRequired) ...[
+                  const SizedBox(height: 14),
+                  if (!hasPin)
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.errorContainer,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AppColors.error.withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'لم يتم تعيين كلمة سر المدير (PIN) بعد. يمكنك تعيينها الآن:',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12,
+                              color: AppColors.error,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.lock_reset_rounded, size: 16),
+                            label: const Text(
+                              'تعيين كلمة سر المدير الآن',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 12,
+                              ),
+                            ),
+                            onPressed: () async {
+                              final savedPin =
+                                  await _showSetManagerPinDialog(dialogCtx);
+                              if (savedPin != null && dialogCtx.mounted) {
+                                setDlgState(() {
+                                  hasPin = true;
+                                  pinController.text = savedPin;
+                                });
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    TextField(
+                      controller: pinController,
+                      obscureText: true,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: 'الرقم السري للمدير (PIN)',
+                        labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        prefixIcon: const Icon(Icons.lock_outline_rounded),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: Text(
+                'رجوع',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  color: Colors.grey.shade700,
                 ),
               ),
-            ],
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.error,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              onPressed: (isPinRequired && !hasPin)
+                  ? null
+                  : () async {
+                      final pin =
+                          isPinRequired ? pinController.text.trim() : '';
+                      if (isPinRequired && pin.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('الرجاء إدخال الرقم السري للمدير'),
+                          ),
+                        );
+                        return;
+                      }
+                      final reason = reasonController.text.trim();
+                      Navigator.of(dialogCtx).pop();
+                      final success = await cubit.cancelContract(
+                        pin,
+                        reason: reason.isEmpty ? null : reason,
+                      );
+                      if (success && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('تم إلغاء العقد بنجاح'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      }
+                    },
+              child: const Text(
+                'تأكيد الإلغاء',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: Text(
-              'رجوع',
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                color: Colors.grey.shade700,
-              ),
-            ),
+      ),
+    );
+  }
+
+  Future<String?> _showSetManagerPinDialog(BuildContext context) async {
+    final pin1Ctrl = TextEditingController();
+    final pin2Ctrl = TextEditingController();
+    String? dlgErr;
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text(
+            'تعيين كلمة سر المدير (PIN)',
+            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.error,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: pin1Ctrl,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'الرقم السري الجديد',
+                  border: OutlineInputBorder(),
+                ),
               ),
-            ),
-            onPressed: () async {
-              final pin = isPinRequired ? pinController.text.trim() : '';
-              if (isPinRequired && pin.isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('الرجاء إدخال الرقم السري للمدير'),
-                  ),
-                );
-                return;
-              }
-              Navigator.of(dialogCtx).pop();
-              final success = await cubit.cancelContract(pin);
-              if (success && context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('تم إلغاء العقد بنجاح'),
-                    backgroundColor: Colors.green,
-                  ),
-                );
-              }
-            },
-            child: Text(
-              'تأكيد الإلغاء',
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontWeight: FontWeight.bold,
+              const SizedBox(height: 10),
+              TextField(
+                controller: pin2Ctrl,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'تأكيد الرقم السري',
+                  border: OutlineInputBorder(),
+                ),
               ),
-            ),
+              if (dlgErr != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  dlgErr!,
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    color: Colors.red,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ],
           ),
-        ],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final p1 = pin1Ctrl.text.trim();
+                final p2 = pin2Ctrl.text.trim();
+                if (p1.length < 4 || p1.length > 12) {
+                  setDlgState(
+                    () => dlgErr = 'الرقم السري يجب أن يكون من 4 إلى 12 خانة',
+                  );
+                  return;
+                }
+                if (p1 != p2) {
+                  setDlgState(() => dlgErr = 'كلمتا السر غير متطابقتين');
+                  return;
+                }
+                String userId = 'admin';
+                if (getIt.isRegistered<AuthLocalDataSource>()) {
+                  final user = await getIt<AuthLocalDataSource>().getCachedUser();
+                  userId = user?.id ?? 'admin';
+                }
+                final res = await getIt<ManagerPinService>().setPin(
+                  pin: p1,
+                  userId: userId,
+                );
+                if (!ctx.mounted) return;
+                res.fold(
+                  (f) => setDlgState(() => dlgErr = f.message),
+                  (_) => Navigator.pop(ctx, p1),
+                );
+              },
+              child: const Text(
+                'حفظ',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1479,6 +1884,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     DataColumn(label: Text('المتبقي')),
                     DataColumn(label: Text('تاريخ السداد الفعلي')),
                     DataColumn(label: Text('الحالة')),
+                    DataColumn(label: Text('إجراء')),
                   ],
                   rows: allocations.asMap().entries.map((mapEntry) {
                     final index = mapEntry.key;
@@ -1701,35 +2107,93 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                         ),
                         DataCell(paidDateWidget),
                         DataCell(
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: statusBg,
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: statusColor.withValues(alpha: 0.3),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: statusBg,
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: statusColor.withValues(alpha: 0.3),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(statusIcon, size: 14, color: statusColor),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      statusLabel,
+                                      style: TextStyle(
+                                        fontFamily: 'Cairo',
+                                        color: statusColor,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(statusIcon, size: 14, color: statusColor),
-                                const SizedBox(width: 4),
-                                Text(
-                                  statusLabel,
-                                  style: TextStyle(
-                                    fontFamily: 'Cairo',
-                                    color: statusColor,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 11,
+                              if (entry.isDeferred) ...[
+                                const SizedBox(width: 6),
+                                Tooltip(
+                                  message: entry.deferralReason ?? 'تم ترحيل هذا القسط',
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.amber.shade50,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: Colors.amber.shade400),
+                                    ),
+                                    child: Text(
+                                      'مرحّل',
+                                      style: TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.amber.shade900,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ],
-                            ),
+                            ],
                           ),
+                        ),
+                        DataCell(
+                          (!isPaid &&
+                                  !isContractCompleted &&
+                                  contract.status != 'cancelled')
+                              ? TextButton.icon(
+                                  onPressed: () => _openDeferInstallmentDialog(
+                                    context,
+                                    context.read<InstallmentDetailCubit>(),
+                                    alloc,
+                                  ),
+                                  icon: Icon(
+                                    Icons.update_rounded,
+                                    size: 16,
+                                    color: Colors.amber.shade800,
+                                  ),
+                                  label: Text(
+                                    'ترحيل قسط',
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.amber.shade900,
+                                    ),
+                                  ),
+                                )
+                              : const Text('—'),
                         ),
                       ],
                     );
