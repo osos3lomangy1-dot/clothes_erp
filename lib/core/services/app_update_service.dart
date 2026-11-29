@@ -9,6 +9,8 @@ import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import '../constants/app_colors.dart';
+import '../di/injection.dart';
+import '../features/feature_gate.dart';
 import 'crash_logger_service.dart';
 import 'widgets/app_update_dialog.dart';
 
@@ -97,6 +99,26 @@ class AppUpdateService {
 
   static const String configCollection = 'app_config';
   static const String updateDoc = 'update_info';
+  static const String updateChannelMetaKey = 'updates.channel';
+  static const String channelStable = 'stable';
+  static const String channelBeta = 'beta';
+  static const String _fallbackBetaVersionJsonUrl =
+      'https://osos3lomangy1-dot.github.io/version_beta.json';
+
+  static String activeChannel = channelStable;
+  static bool get isBetaChannel => activeChannel == channelBeta;
+
+  static Future<String> loadChannelFromStorage() async {
+    try {
+      if (getIt.isRegistered<FeatureGate>()) {
+        final stored = await getIt<FeatureGate>().getMeta(updateChannelMetaKey);
+        if (stored == channelBeta || stored == channelStable) {
+          activeChannel = stored!;
+        }
+      }
+    } catch (_) {}
+    return activeChannel;
+  }
 
   static bool _hasAutoChecked = false;
 
@@ -310,12 +332,15 @@ class AppUpdateService {
     http.Client httpClient, {
     Future<String?> Function(String url)? windowsCurlFetcher,
     Object? previousError,
+    bool beta = false,
   }) async {
+    final targetUrl =
+        beta ? _fallbackBetaVersionJsonUrl : _fallbackVersionJsonUrl;
     Object? latestError = previousError;
     try {
       final response = await httpClient
           .get(
-            Uri.parse(_fallbackVersionJsonUrl),
+            Uri.parse(targetUrl),
             headers: const {
               'Accept': 'application/json',
               'User-Agent': 'clothes_erp-updater',
@@ -325,7 +350,7 @@ class AppUpdateService {
 
       if (response.statusCode != 200) {
         debugPrint(
-          'AppUpdateService: version.json fallback returned status ${response.statusCode}',
+          'AppUpdateService: ${beta ? 'version_beta.json' : 'version.json'} fallback returned status ${response.statusCode}',
         );
         return null;
       }
@@ -337,7 +362,7 @@ class AppUpdateService {
       }
       return info;
     } catch (e) {
-      debugPrint('AppUpdateService: Error fetching version.json fallback: $e');
+      debugPrint('AppUpdateService: Error fetching ${beta ? 'version_beta.json' : 'version.json'} fallback: $e');
       latestError = e;
 
       final isRecoverableTlsOrSocket = e is HandshakeException ||
@@ -349,8 +374,8 @@ class AppUpdateService {
                   !Platform.environment.containsKey('FLUTTER_TEST')))) {
         try {
           final curlBody = await (windowsCurlFetcher != null
-              ? windowsCurlFetcher(_fallbackVersionJsonUrl)
-              : _defaultWindowsCurlFetch(_fallbackVersionJsonUrl));
+              ? windowsCurlFetcher(targetUrl)
+              : _defaultWindowsCurlFetch(targetUrl));
           if (curlBody != null && curlBody.trim().isNotEmpty) {
             final info = _parseVersionJsonBody(curlBody);
             if (info != null) {
@@ -415,10 +440,13 @@ class AppUpdateService {
     String? repo,
     String? token,
     Future<String?> Function(String url)? windowsCurlFetcher,
+    String? channel,
   }) async {
     lastCheckErrorMessage = null;
     final effectiveRepo = repo ?? _githubRepo;
     final effectiveToken = token ?? _githubToken;
+    final effectiveChannel = channel ?? activeChannel;
+    final isBeta = effectiveChannel == channelBeta;
 
     if (effectiveRepo.isEmpty) return null;
 
@@ -439,10 +467,32 @@ class AppUpdateService {
       var shouldTryFallbackJson = false;
       Object? githubError;
       try {
-        final response =
-            await _getWithAuthRetry(httpClient, latestUrl, headers);
+        final response = isBeta
+            ? await _getWithAuthRetry(httpClient, releasesListUrl, headers)
+            : await _getWithAuthRetry(httpClient, latestUrl, headers);
 
-        if (response.statusCode == 200) {
+        if (isBeta && response.statusCode == 200) {
+          final rawList = utf8.decode(response.bodyBytes);
+          final decodedList = jsonDecode(rawList);
+          if (decodedList is List) {
+            for (final item in decodedList) {
+              if (item is Map<String, dynamic>) {
+                if (item['draft'] == true) continue;
+                if (!_hasValidInstallerAsset(item)) continue;
+                final parsed = _parseGitHubRelease(item);
+                if (parsed != null) {
+                  return await _attachSha256FromRelease(
+                    httpClient,
+                    item,
+                    parsed,
+                    headers,
+                  );
+                }
+              }
+            }
+          }
+          shouldTryFallbackJson = true;
+        } else if (!isBeta && response.statusCode == 200) {
           final rawBody = utf8.decode(response.bodyBytes);
           final data = jsonDecode(rawBody) as Map<String, dynamic>;
           final parsed = _parseGitHubRelease(data);
@@ -454,7 +504,7 @@ class AppUpdateService {
               headers,
             );
           }
-        } else if (response.statusCode == 404) {
+        } else if (!isBeta && response.statusCode == 404) {
           debugPrint(
             'AppUpdateService: /releases/latest returned 404, trying /releases?per_page=5',
           );
@@ -467,6 +517,8 @@ class AppUpdateService {
               for (final item in decodedList) {
                 if (item is Map<String, dynamic>) {
                   if (item['draft'] == true) continue;
+                  // Stable channel MUST ignore Beta pre-releases!
+                  if (item['prerelease'] == true) continue;
                   if (!_hasValidInstallerAsset(item)) continue;
                   final parsed = _parseGitHubRelease(item);
                   if (parsed != null) {
@@ -500,10 +552,20 @@ class AppUpdateService {
       }
 
       if (shouldTryFallbackJson) {
+        if (isBeta) {
+          final betaInfo = await _fetchFromVersionJson(
+            httpClient,
+            windowsCurlFetcher: windowsCurlFetcher,
+            previousError: githubError,
+            beta: true,
+          );
+          if (betaInfo != null) return betaInfo;
+        }
         return await _fetchFromVersionJson(
           httpClient,
           windowsCurlFetcher: windowsCurlFetcher,
           previousError: githubError,
+          beta: false,
         );
       }
       return null;
@@ -522,10 +584,12 @@ class AppUpdateService {
     dynamic firestore,
     http.Client? httpClient,
     Future<String?> Function(String url)? windowsCurlFetcher,
+    String? channel,
   }) async {
     final githubInfo = await fetchFromGitHubReleases(
       client: httpClient,
       windowsCurlFetcher: windowsCurlFetcher,
+      channel: channel,
     );
     if (githubInfo != null) {
       return githubInfo;
@@ -802,6 +866,7 @@ exit /b 1
     lastCheckErrorMessage = null;
 
     try {
+      await loadChannelFromStorage();
       final packageInfo = mockPackageInfo ?? await PackageInfo.fromPlatform();
       final currentVersion = packageInfo.version.trim();
       final currentBuildNumber = int.tryParse(packageInfo.buildNumber.trim()) ?? 0;

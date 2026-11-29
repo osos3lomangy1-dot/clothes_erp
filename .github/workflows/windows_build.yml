@@ -6,10 +6,16 @@ permissions:
 on:
   push:
     branches: [ main, dev ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
     inputs:
+      publish_to_production:
+        description: 'Publish as Official Production Release for ALL customers? (true = Stable, false = Beta only)'
+        required: false
+        type: boolean
+        default: false
       build_msix:
         description: 'Also build MSIX installer? (true/false)'
         required: false
@@ -281,12 +287,20 @@ jobs:
           if-no-files-found: error
 
       # ─────────────────────────────────────────────────────────────────────────
-      # AUTOMATIC GITHUB RELEASE CREATION
-      # Publishes an official GitHub Release with installer & zip assets
-      # whenever changes are pushed to main.
+      # STAGED RELEASE CREATION (Beta on push to main; Production on Tag or dispatch)
       # ─────────────────────────────────────────────────────────────────────────
+      - name: Determine Release Channel (Beta vs Production)
+        if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $isTag = "${{ github.ref }}".StartsWith("refs/tags/v")
+          $isProdDispatch = ("${{ github.event_name }}" -eq "workflow_dispatch") -and ("${{ github.event.inputs.publish_to_production }}" -eq "true")
+          $isProd = $isTag -or $isProdDispatch
+          "IS_PRODUCTION_RELEASE=$($isProd.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Release channel: $(if ($isProd) { 'PRODUCTION (Stable)' } else { 'BETA (Pre-release)' })"
+
       - name: Create or Update GitHub Release
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.RELEASES_REPO_TOKEN }}
@@ -305,13 +319,13 @@ jobs:
             build/installer/*.exe
             build/installer/*.sha256
           draft: false
-          prerelease: false
+          prerelease: ${{ env.IS_PRODUCTION_RELEASE != 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         continue-on-error: true
 
       - name: Verify Uploaded Release Installer SHA-256
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.INSTALLER_SHA256 != ''
+        if: ((github.ref == 'refs/heads/main' && github.event_name == 'push') || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && env.INSTALLER_SHA256 != ''
         shell: pwsh
         env:
           RELEASES_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
@@ -334,18 +348,20 @@ jobs:
           }
           Write-Host "Verified uploaded installer SHA-256: $actual"
 
-      - name: Publish version.json Fallback to Releases Repo
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+      - name: Publish version.json / version_beta.json Fallback to Releases Repo
+        if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         env:
           RELEASES_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         run: |
           if (-not $env:RELEASES_TOKEN) {
-            Write-Warning "RELEASES_REPO_TOKEN is not set; skipping version.json publish."
+            Write-Warning "RELEASES_REPO_TOKEN is not set; skipping manifest publish."
             exit 0
           }
           $appVersion = $env:APP_VERSION
           $buildNumber = [int]($env:APP_BUILD_NUMBER ? $env:APP_BUILD_NUMBER : 0)
+          $isProd = $env:IS_PRODUCTION_RELEASE -eq 'true'
+          $targetFileName = if ($isProd) { "version.json" } else { "version_beta.json" }
           $releaseNotes = @"
           ## تحديث نظام بيعة ERP v$appVersion
           - **مركز التقارير والتحليل:** تنظيم التقارير في 3 أقسام (الملخص المالي، كشف اليوم والتفاصيل، المخزون والأصناف) مع شريط تاريخ موحد.
@@ -365,7 +381,7 @@ jobs:
           }
           $jsonContent = $payloadObj | ConvertTo-Json -Depth 4
           $base64Content = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($jsonContent))
-          $apiUrl = "https://api.github.com/repos/osos3lomangy1-dot/osos3lomangy1-dot.github.io/contents/version.json"
+          $apiUrl = "https://api.github.com/repos/osos3lomangy1-dot/osos3lomangy1-dot.github.io/contents/$targetFileName"
           $headers = @{
             Authorization = "Bearer $($env:RELEASES_TOKEN)"
             Accept        = "application/vnd.github+json"
@@ -377,11 +393,11 @@ jobs:
             $existing = Invoke-RestMethod -Uri $apiUrl -Headers $headers -Method Get
             $existingSha = $existing.sha
           } catch {
-            Write-Host "version.json does not exist yet or could not be fetched; creating new."
+            Write-Host "$targetFileName does not exist yet or could not be fetched; creating new."
           }
 
           $bodyObj = @{
-            message = "chore: publish version.json for v$appVersion+$buildNumber"
+            message = "chore: publish $targetFileName for v$appVersion+$buildNumber"
             content = $base64Content
           }
           if ($existingSha) {
@@ -389,11 +405,11 @@ jobs:
           }
           $bodyJson = $bodyObj | ConvertTo-Json -Depth 4
           Invoke-RestMethod -Uri $apiUrl -Headers $headers -Method Put -Body $bodyJson -ContentType "application/json; charset=utf-8" | Out-Null
-          Write-Host "✅ Published version.json for v$appVersion+$buildNumber"
+          Write-Host "✅ Published $targetFileName for v$appVersion+$buildNumber"
         continue-on-error: true
 
-      - name: Upload Latest Release to Google Drive (Replace Old)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+      - name: Upload Latest Release to Google Drive (Production Only)
+        if: env.IS_PRODUCTION_RELEASE == 'true'
         shell: pwsh
         env:
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}

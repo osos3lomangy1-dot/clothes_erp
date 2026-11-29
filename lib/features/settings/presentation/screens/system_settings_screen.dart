@@ -13,6 +13,7 @@ import '../../../../core/constants/retail_sector.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
+import '../../../../core/services/app_update_service.dart';
 import '../../../../core/services/crash_logger_service.dart';
 import '../../../../core/services/database_reset_service.dart';
 import '../../../../core/services/license_activation_service.dart';
@@ -1348,6 +1349,9 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
                           _sectionTitle('ترخيص وتفعيل النظام (License & Activation)'),
                           const _LicenseActivationCard(),
                           if (_isMasterAdmin(context)) ...[
+                            const SizedBox(height: 20),
+                            _sectionTitle('قناة التحديثات (تجريبية Beta / مستقرة Stable)'),
+                            const _UpdateChannelSettingsCard(),
                             const SizedBox(height: 24),
                             _sectionTitle('منطقة العمليات المتقدمة للآدمن (تهيئة النظام وتصفير البيانات)'),
                             _AdminDangerZoneResetCard(userId: userId),
@@ -5892,6 +5896,110 @@ class _TelegramBotSettingsCardState extends State<_TelegramBotSettingsCard> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _UpdateChannelSettingsCard extends StatefulWidget {
+  const _UpdateChannelSettingsCard();
+
+  @override
+  State<_UpdateChannelSettingsCard> createState() =>
+      _UpdateChannelSettingsCardState();
+}
+
+class _UpdateChannelSettingsCardState extends State<_UpdateChannelSettingsCard> {
+  bool _isBeta = AppUpdateService.isBetaChannel;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final channel = await AppUpdateService.loadChannelFromStorage();
+    if (!mounted) return;
+    setState(() {
+      _isBeta = channel == AppUpdateService.channelBeta;
+      _loading = false;
+    });
+  }
+
+  Future<void> _toggleBeta(bool enabled) async {
+    final nextChannel = enabled
+        ? AppUpdateService.channelBeta
+        : AppUpdateService.channelStable;
+    setState(() => _isBeta = enabled);
+    AppUpdateService.activeChannel = nextChannel;
+    if (getIt.isRegistered<FeatureGate>()) {
+      await getIt<FeatureGate>().setMeta(
+        AppUpdateService.updateChannelMetaKey,
+        nextChannel,
+      );
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          enabled
+              ? 'تم تفعيل قناة التحديثات التجريبية (Beta) لهذا الجهاز فقط.'
+              : 'تم التحويل إلى قناة التحديثات المستقرة الرسمية (Stable).',
+        ),
+        backgroundColor: enabled ? Colors.indigo : Colors.teal,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: _isBeta ? Colors.indigo.shade200 : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: SwitchListTile(
+        key: const Key('beta_update_channel_switch'),
+        contentPadding: EdgeInsets.zero,
+        title: Row(
+          children: [
+            const Text(
+              'استقبال التحديثات التجريبية (Beta)',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: _isBeta
+                    ? Colors.indigo.withValues(alpha: 0.12)
+                    : Colors.teal.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                _isBeta ? 'Beta' : 'Stable',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: _isBeta ? Colors.indigo : Colors.teal,
+                ),
+              ),
+            ),
+          ],
+        ),
+        subtitle: const Text(
+          'فعّل هذا الخيار على جهاز الاختبار فقط لتجربة التحديثات الجديدة قبل إطلاقها لبقية المحلات.',
+          style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+        ),
+        value: _isBeta,
+        onChanged: _loading ? null : _toggleBeta,
       ),
     );
   }

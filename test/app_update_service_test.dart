@@ -656,6 +656,61 @@ void main() {
         isFalse,
       );
     });
+
+    test('stable channel ignores prereleases while beta channel picks prereleases and version_beta.json', () async {
+      final client = MockClient((request) async {
+        final url = request.url.toString();
+        if (url.endsWith('/releases/latest')) {
+          return http.Response('{"message":"Not Found"}', 404);
+        }
+        if (url.contains('/releases?per_page=5')) {
+          return http.Response(
+            jsonEncode([
+              {
+                'tag_name': 'v1.0.10',
+                'draft': false,
+                'prerelease': true,
+                'body': 'Beta build',
+                'assets': [
+                  {
+                    'name': 'Bay3ahERP_Setup_v1.0.10.exe',
+                    'browser_download_url':
+                        'https://example.com/Bay3ahERP_Setup_v1.0.10.exe',
+                  },
+                ],
+              },
+            ]),
+            200,
+          );
+        }
+        if (url.endsWith('/version.json')) {
+          return http.Response(
+            jsonEncode({
+              'latest_version': '1.0.9',
+              'latest_build_number': 10,
+              'download_url': 'https://example.com/Bay3ahERP_Setup_v1.0.9.exe',
+              'enabled': true,
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final stableInfo = await AppUpdateService.fetchFromGitHubReleases(
+        client: client,
+        channel: AppUpdateService.channelStable,
+      );
+      expect(stableInfo, isNotNull);
+      expect(stableInfo!.latestVersion, '1.0.9');
+
+      final betaInfo = await AppUpdateService.fetchFromGitHubReleases(
+        client: client,
+        channel: AppUpdateService.channelBeta,
+      );
+      expect(betaInfo, isNotNull);
+      expect(betaInfo!.latestVersion, '1.0.10');
+    });
   });
 }
 
