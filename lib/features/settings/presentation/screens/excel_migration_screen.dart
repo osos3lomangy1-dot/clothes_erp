@@ -238,30 +238,7 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
   }
 
   String _friendlyErrorMessage(Object error, String fallback) {
-    if (error is ExcelUserException) {
-      return error.message;
-    }
-    if (error is FileSystemException) {
-      return 'تعذر الوصول إلى الملف على الجهاز؛ تأكد أن الملف غير مفتوح في برنامج آخر وحاول مرة أخرى.';
-    }
-    final raw = error.toString();
-    final lower = raw.toLowerCase();
-    if (lower.contains('password') ||
-        lower.contains('encrypt') ||
-        lower.contains('zip') ||
-        lower.contains('archive')) {
-      return SafeExcelReader.unsupportedOrEncryptedMessage;
-    }
-    if (lower.contains('sqlite') || lower.contains('unique constraint')) {
-      return 'تعارض في البيانات أثناء الحفظ (يوجد سجل مكرر بنفس المعرف أو الكود)؛ تم التراجع بأمان دون تعديل قاعدة البيانات.';
-    }
-    if (lower.contains('exception') ||
-        lower.contains('null check') ||
-        lower.contains('rangeerror') ||
-        lower.contains('stateerror')) {
-      return fallback;
-    }
-    return raw.isEmpty ? fallback : raw;
+    return ExcelWorkbookService.friendlyErrorMessage(error, fallback);
   }
 
   void _showError(String msg) {

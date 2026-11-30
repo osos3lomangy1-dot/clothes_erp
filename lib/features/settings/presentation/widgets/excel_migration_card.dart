@@ -96,7 +96,12 @@ class _ExcelMigrationCardState extends State<ExcelMigrationCard> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppColors.error,
-          content: Text('فشل التصدير الشامل: $e'),
+          content: Text(
+            ExcelWorkbookService.friendlyErrorMessage(
+              e,
+              'تعذر إتمام التصدير الشامل؛ تأكد أن الملف غير مفتوح في برنامج آخر وحاول مرة أخرى.',
+            ),
+          ),
         ),
       );
     } finally {
@@ -130,7 +135,12 @@ class _ExcelMigrationCardState extends State<ExcelMigrationCard> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppColors.error,
-          content: Text('فشل تحميل القالب: $e'),
+          content: Text(
+            ExcelWorkbookService.friendlyErrorMessage(
+              e,
+              'تعذر حفظ قالب النقل؛ تأكد أن الملف غير مفتوح في برنامج آخر وحاول مرة أخرى.',
+            ),
+          ),
         ),
       );
     } finally {

@@ -110,6 +110,42 @@ class ExcelWorkbookService {
   // 1. FIELD SPECIFICATIONS FOR SMART COLUMN MAPPER
   // ═══════════════════════════════════════════════════════════════════════════
 
+  /// Converts low-level file, ZIP, Excel, and SQLite errors into clear,
+  /// actionable Arabic messages for end users.
+  static String friendlyErrorMessage(Object error, String fallback) {
+    if (error is ExcelUserException) {
+      return error.message;
+    }
+    if (error is FileSystemException) {
+      final msg = error.osError?.message.toLowerCase() ?? '';
+      final errCode = error.osError?.errorCode;
+      if (errCode == 32 ||
+          msg.contains('being used by another process') ||
+          msg.contains('access')) {
+        return 'الملف مفتوح حالياً في برنامج آخر (مثل Excel أو WPS)؛ يرجى إغلاقه أولاً أو حفظه باسم مختلف.';
+      }
+      return 'تعذر الوصول إلى الملف على الجهاز؛ تأكد من صلاحية المجلد وحاول مرة أخرى.';
+    }
+    final raw = error.toString();
+    final lower = raw.toLowerCase();
+    if (lower.contains('password') ||
+        lower.contains('encrypt') ||
+        lower.contains('zip') ||
+        lower.contains('archive')) {
+      return SafeExcelReader.unsupportedOrEncryptedMessage;
+    }
+    if (lower.contains('sqlite') || lower.contains('unique constraint')) {
+      return 'تعارض في البيانات أثناء الحفظ (يوجد سجل مكرر بنفس المعرف أو الكود)؛ تم التراجع بأمان دون تعديل قاعدة البيانات.';
+    }
+    if (lower.contains('exception') ||
+        lower.contains('null check') ||
+        lower.contains('rangeerror') ||
+        lower.contains('stateerror')) {
+      return fallback;
+    }
+    return raw.isEmpty ? fallback : raw;
+  }
+
   static List<ExcelFieldSpec> fieldSpecsFor(ExcelImportEntity entity) {
     switch (entity) {
       case ExcelImportEntity.products:
