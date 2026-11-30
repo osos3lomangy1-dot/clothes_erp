@@ -92,20 +92,86 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
 
   @override
   Future<ProfitSummary> getProfitSummary({DateTime? from, DateTime? to}) async {
-    // 1. Sales Revenue
-    var salesQ = _db.select(_db.sales)..where((s) => s.deletedAt.isNull());
+    // 1. Sales Revenue (exclude deleted, cancelled, and unrealized installment sales)
+    var salesQ = _db.select(_db.sales)
+      ..where((s) => s.deletedAt.isNull() & s.status.isNotValue('cancelled'));
     if (from != null) salesQ = salesQ..where((s) => s.date.isBiggerOrEqualValue(from));
     if (to != null) salesQ = salesQ..where((s) => s.date.isSmallerOrEqualValue(to));
-    final sales = await salesQ.get();
-    final totalRevenue = sales.fold<int>(0, (sum, s) => sum + s.total);
+    final allSales = await salesQ.get();
 
-    // 2. Cost of Goods Sold from SaleItems
+    final installmentContracts = await (_db.select(_db.customerInstallments)
+          ..where((ci) => ci.deletedAt.isNull()))
+        .get();
+    final installmentSaleIds = installmentContracts.map((ci) => ci.saleId).toSet();
+    final sales = allSales
+        .where((s) => !installmentSaleIds.contains(s.id) && s.paymentMethod != 'installment')
+        .toList();
+    final salesRevenue = sales.fold<int>(0, (sum, s) => sum + s.total);
+
+    // 2. Cost of Goods Sold from SaleItems (costSnapshot at time of sale)
     final saleIds = sales.map((s) => s.id).toSet();
     final items = saleIds.isEmpty
         ? <SaleItem>[]
         : await (_db.select(_db.saleItems)..where((i) => i.saleId.isIn(saleIds))).get();
-    final totalCost = items.fold<int>(0, (sum, i) => sum + (i.costSnapshot * i.qty));
+    final salesCost = items.fold<int>(0, (sum, i) => sum + (i.costSnapshot * i.qty));
 
+    // 2b. Deduct returns (refund amount from revenue, returned COGS from cost)
+    var retQ = _db.select(_db.returns)..where((r) => r.deletedAt.isNull());
+    if (from != null) retQ = retQ..where((r) => r.date.isBiggerOrEqualValue(from));
+    if (to != null) retQ = retQ..where((r) => r.date.isSmallerOrEqualValue(to));
+    final allReturns = await retQ.get();
+    final nonInstallmentReturns = allReturns
+        .where((r) => r.saleId == null || !installmentSaleIds.contains(r.saleId))
+        .toList();
+    final returnsRefund =
+        nonInstallmentReturns.fold<int>(0, (sum, r) => sum + r.refundAmount);
+    int returnedCost = 0;
+    if (nonInstallmentReturns.isNotEmpty) {
+      final retIds = nonInstallmentReturns.map((r) => r.id).toList();
+      final retItems = await (_db.select(_db.returnItems)
+            ..where((ri) => ri.returnId.isIn(retIds)))
+          .get();
+      final retSaleItemIds =
+          retItems.map((ri) => ri.saleItemId).whereType<String>().toSet().toList();
+      final Map<String, int> snapMap = {};
+      if (retSaleItemIds.isNotEmpty) {
+        final sis = await (_db.select(_db.saleItems)
+              ..where((si) => si.id.isIn(retSaleItemIds)))
+            .get();
+        for (final si in sis) {
+          snapMap[si.id] = si.costSnapshot;
+        }
+      }
+      final retVariantIds = retItems.map((ri) => ri.variantId).toSet().toList();
+      final Map<String, int> varCostMap = {};
+      if (retVariantIds.isNotEmpty) {
+        final vs = await (_db.select(_db.productVariants)
+              ..where((v) => v.id.isIn(retVariantIds)))
+            .get();
+        for (final v in vs) {
+          varCostMap[v.id] = v.costPrice;
+        }
+      }
+      for (final ri in retItems) {
+        final snap = ri.saleItemId != null ? (snapMap[ri.saleItemId!] ?? 0) : 0;
+        final unitCost = snap > 0 ? snap : (varCostMap[ri.variantId] ?? 0);
+        returnedCost += unitCost * ri.qty;
+      }
+    }
+
+    // 2c. Delivered repair tickets revenue & parts cost (matching Reports)
+    var repQ = _db.select(_db.repairTickets)
+      ..where((r) => r.status.equals('delivered') & r.deletedAt.isNull());
+    if (from != null) repQ = repQ..where((r) => r.deliveredAt.isBiggerOrEqualValue(from));
+    if (to != null) repQ = repQ..where((r) => r.deliveredAt.isSmallerOrEqualValue(to));
+    final deliveredRepairs = await repQ.get();
+    final repairRevenue =
+        deliveredRepairs.fold<int>(0, (sum, r) => sum + r.finalCost);
+    final repairPartsCost =
+        deliveredRepairs.fold<int>(0, (sum, r) => sum + r.partsCost);
+
+    final totalRevenue = salesRevenue + repairRevenue - returnsRefund;
+    final totalCost = salesCost + repairPartsCost - returnedCost;
     final grossProfit = totalRevenue - totalCost;
 
     // 3. Expenses (Operating expenses only)

@@ -16,6 +16,7 @@ import '../../../../core/utils/money.dart';
 import '../../../../core/utils/quantity_guard.dart';
 import '../../../../core/utils/sound_alert_helper.dart';
 import '../../../../core/widgets/mobile_wifi_scanner_dialog.dart';
+import '../../../inventory/data/datasources/inventory_local_data_source.dart';
 import '../../../inventory/data/services/device_serial_service.dart';
 import '../../../inventory/presentation/widgets/used_device_intake_dialog.dart';
 import '../../../auth/presentation/cubits/auth_cubit.dart';
@@ -2762,6 +2763,214 @@ Future<void> _addVariantWithOptionalImei(
   }
 }
 
+Future<bool> _promptQuickStockAdjustAndAdd(
+  BuildContext context,
+  PosCubit posCubit,
+  VariantEntity variant, {
+  int requestedAddQty = 1,
+  int? targetTotalCartQty,
+  bool popSheetOnSuccess = false,
+}) async {
+  if (!getIt.isRegistered<InventoryLocalDataSource>()) {
+    AppFloatingToast.show(
+      context,
+      message: 'تعذر الوصول لمصدر بيانات المخزون',
+      type: ToastType.error,
+    );
+    return false;
+  }
+
+  final authState = context.read<AuthCubit>().state;
+  final isCashier = authState is AuthAuthenticated &&
+      authState.user.role.toLowerCase() == 'cashier';
+  final userId =
+      authState is AuthAuthenticated ? authState.user.id : 'pos-user';
+
+  if (isCashier) {
+    final approved = await ManagerAuthHelper.requestManagerApproval(
+      context,
+      title: 'تسوية كمية مخزون من الكاشير',
+      message:
+          'يتطلب تعديل رصيد المخزون (${variant.productName}) اعتماد المدير أولاً.',
+    );
+    if (!approved || !context.mounted) return false;
+  }
+
+  final qtyCtrl = TextEditingController(
+    text: '${requestedAddQty < 1 ? 1 : requestedAddQty}',
+  );
+  final reasonCtrl = TextEditingController(text: 'موجود فعلياً بالرف');
+  const quickReasons = <String>[
+    'موجود فعلياً بالرف',
+    'فرق جرد',
+    'بضاعة إضافية',
+  ];
+  String? err;
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dlgCtx) => StatefulBuilder(
+      builder: (dlgCtx, setDlgState) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Row(
+          children: [
+            Icon(Icons.inventory_rounded, color: AppColors.primary),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'تسوية سريعة للمخزون + إضافة للفاتورة',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '${variant.productName} (${variant.color} / ${variant.size})\nالرصيد المسجل حالياً: ${variant.quantity}',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 12.5,
+                  color: Colors.grey.shade700,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: qtyCtrl,
+                keyboardType: TextInputType.number,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'الكمية المضافة للمخزون',
+                  prefixIcon: Icon(Icons.add_box_outlined),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: quickReasons.map((r) {
+                  return ActionChip(
+                    label: Text(
+                      r,
+                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                    ),
+                    onPressed: () => setDlgState(() => reasonCtrl.text = r),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: reasonCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'سبب التسوية',
+                  prefixIcon: Icon(Icons.notes_rounded),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (err != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  err!,
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    color: AppColors.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(false),
+            child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+          ),
+          ElevatedButton.icon(
+            onPressed: () {
+              final delta = int.tryParse(qtyCtrl.text.trim()) ?? 0;
+              if (delta <= 0) {
+                setDlgState(() => err = 'أدخل كمية صحيحة أكبر من 0');
+                return;
+              }
+              if (reasonCtrl.text.trim().isEmpty) {
+                setDlgState(() => err = 'يجب كتابة سبب التسوية');
+                return;
+              }
+              Navigator.of(dlgCtx).pop(true);
+            },
+            icon: const Icon(Icons.check_rounded, size: 18),
+            label: const Text(
+              'تسوية وإضافة',
+              style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  final delta = int.tryParse(qtyCtrl.text.trim()) ?? 0;
+  final reason = reasonCtrl.text.trim();
+  qtyCtrl.dispose();
+  reasonCtrl.dispose();
+
+  if (confirmed != true || delta <= 0 || reason.isEmpty || !context.mounted) {
+    return false;
+  }
+
+  try {
+    await getIt<InventoryLocalDataSource>().applyStockMovement(
+      variantId: variant.id,
+      qtyDelta: delta,
+      type: StockMovementType.adjustment,
+      reason: reason,
+      userId: userId,
+      refType: 'pos_quick_adjustment',
+    );
+    final updatedVariant = posCubit.updateVariantQuantityInCache(
+          variant.id,
+          variant.quantity + delta,
+        ) ??
+        variant.copyWith(quantity: variant.quantity + delta);
+
+    if (!context.mounted) return false;
+    if (targetTotalCartQty != null) {
+      posCubit.updateQuantity(variant.id, targetTotalCartQty);
+    } else {
+      await _addVariantWithOptionalImei(context, posCubit, updatedVariant);
+    }
+    if (!context.mounted) return true;
+    AppFloatingToast.show(
+      context,
+      message: 'تمت تسوية المخزون (+$delta) وإضافة الصنف للفاتورة',
+      type: ToastType.success,
+    );
+    if (popSheetOnSuccess && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+    return true;
+  } catch (e) {
+    if (!context.mounted) return false;
+    AppFloatingToast.show(
+      context,
+      message: 'تعذر تسجيل التسوية: $e',
+      type: ToastType.error,
+    );
+    return false;
+  }
+}
+
 class _ProductCard extends StatelessWidget {
   final VariantEntity variant;
   final String? categoryId;
@@ -2877,7 +3086,7 @@ class _ProductCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(10),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              onTap: effectiveOut
+              onTap: (isHospitality && effectiveOut)
                   ? null
                   : () {
                       if (isHospitality) {
@@ -2898,6 +3107,12 @@ class _ProductCard extends StatelessWidget {
                         );
                       } else if (inCartQty < variant.quantity) {
                         _addVariantWithOptionalImei(context, posCubit, variant);
+                      } else {
+                        _promptQuickStockAdjustAndAdd(
+                          context,
+                          posCubit,
+                          variant,
+                        );
                       }
                     },
               child: Container(
@@ -3131,12 +3346,17 @@ class _ProductCard extends StatelessWidget {
                                           ),
                                         ),
                                         InkWell(
-                                          onTap: inCartQty >= variant.quantity
-                                              ? null
-                                              : () => posCubit.addToCart(
-                                                  variant,
-                                                  1,
-                                                ),
+                                          onTap: () {
+                                            if (inCartQty >= variant.quantity) {
+                                              _promptQuickStockAdjustAndAdd(
+                                                context,
+                                                posCubit,
+                                                variant,
+                                              );
+                                            } else {
+                                              posCubit.addToCart(variant, 1);
+                                            }
+                                          },
                                           child: const Padding(
                                             padding: EdgeInsets.symmetric(
                                               horizontal: 5,
@@ -4508,36 +4728,47 @@ class _VariantModalState extends State<_VariantModal> {
 
               const SizedBox(height: 20),
 
-              // Add to Cart Button
+              // Add to Cart Button (or Quick Stock Adjust if out of stock)
               SizedBox(
                 width: double.infinity,
                 height: 50,
                 child: ElevatedButton.icon(
-                  onPressed: maxStock <= 0
-                      ? null
-                      : () {
-                          context.read<PosCubit>().addToCart(v, _qty);
-                          Navigator.of(context).pop();
-                        },
+                  onPressed: () {
+                    final posCubit = context.read<PosCubit>();
+                    if (maxStock <= 0) {
+                      _promptQuickStockAdjustAndAdd(
+                        context,
+                        posCubit,
+                        v,
+                        requestedAddQty: _qty < 1 ? 1 : _qty,
+                        popSheetOnSuccess: true,
+                      );
+                    } else {
+                      posCubit.addToCart(v, _qty);
+                      Navigator.of(context).pop();
+                    }
+                  },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
+                    backgroundColor: maxStock <= 0
+                        ? AppColors.warning
+                        : AppColors.primary,
                     foregroundColor: Colors.white,
-                    disabledBackgroundColor: const Color(0xFFE2E8F0),
-                    disabledForegroundColor: const Color(0xFF64748B),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
                   icon: Icon(
-                    Icons.add_shopping_cart_rounded,
-                    color: maxStock <= 0 ? const Color(0xFF64748B) : Colors.white,
+                    maxStock <= 0
+                        ? Icons.inventory_rounded
+                        : Icons.add_shopping_cart_rounded,
+                    color: Colors.white,
                     size: 18,
                   ),
                   label: Text(
                     maxStock <= 0
-                        ? 'المنتج غير متوفر'
+                        ? 'تسوية سريعة للمخزون + إضافة للفاتورة'
                         : 'إضافة إلى السلة ($_qty قطعة - ${Money(v.salePrice * _qty).toDisplay()} ج.م)',
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontFamily: 'Cairo',
                       fontSize: 15,
                       fontWeight: FontWeight.bold,
@@ -8948,6 +9179,21 @@ class _CartItemTileState extends State<_CartItemTile> {
       final parsedInt = parsedDouble.toInt();
       int valid = parsedInt;
       if (!widget.item.isReturn && widget.maxStock > 0 && parsedInt > widget.maxStock) {
+        final posCubit = context.read<PosCubit>();
+        final variantMatch = posCubit.allVariants
+            .where((v) => v.id == widget.item.variantId)
+            .firstOrNull;
+        if (variantMatch != null) {
+          _qtyCtrl.text = '${widget.maxStock}';
+          _promptQuickStockAdjustAndAdd(
+            context,
+            posCubit,
+            variantMatch,
+            requestedAddQty: parsedInt - widget.maxStock,
+            targetTotalCartQty: parsedInt,
+          );
+          return;
+        }
         valid = widget.maxStock;
         AppFloatingToast.show(
           context,

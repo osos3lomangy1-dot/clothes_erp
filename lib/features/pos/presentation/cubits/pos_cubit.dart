@@ -749,6 +749,22 @@ class PosCubit extends Cubit<PosState> {
     _applyFilters();
   }
 
+  VariantEntity? updateVariantQuantityInCache(
+    String variantId,
+    int newQuantity,
+  ) {
+    VariantEntity? updated;
+    _allVariants = _allVariants.map((v) {
+      if (v.id == variantId) {
+        updated = v.copyWith(quantity: newQuantity);
+        return updated!;
+      }
+      return v;
+    }).toList();
+    _applyFilters();
+    return updated;
+  }
+
   void applyItemDiscount(String variantId, int discount) {
     final state = this.state;
     final newCart = state.cart.map((item) {

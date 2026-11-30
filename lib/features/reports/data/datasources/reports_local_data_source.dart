@@ -73,10 +73,17 @@ class ReportsLocalDataSourceImpl implements ReportsLocalDataSource {
       for (final r in itemsRows) {
         final item = r.readTable(_db.saleItems);
         final variant = r.readTable(_db.productVariants);
-        final unitCost = variant.costPrice > 0 ? variant.costPrice : item.costSnapshot;
+        final unitCost = item.costSnapshot > 0 ? item.costSnapshot : variant.costPrice;
         totalCost += unitCost * item.qty;
       }
     }
+
+    // 2b. Deduct returns (refund amount from revenue, returned COGS from cost)
+    final returnsImpact = await _computeReturnsImpact(
+      start: start,
+      end: end,
+      installmentSaleIds: installmentSaleIds,
+    );
 
     final deliveredRepairs = await (_db.select(_db.repairTickets)
           ..where((r) =>
@@ -90,8 +97,10 @@ class ReportsLocalDataSourceImpl implements ReportsLocalDataSource {
     final int repairPartsCost =
         deliveredRepairs.fold<int>(0, (sum, r) => sum + r.partsCost);
 
-    final int effectiveTotalRevenue = totalRevenue + repairRevenue;
-    final int effectiveTotalCost = totalCost + repairPartsCost;
+    final int effectiveTotalRevenue =
+        totalRevenue + repairRevenue - returnsImpact.refundAmount;
+    final int effectiveTotalCost =
+        totalCost + repairPartsCost - returnsImpact.returnedCost;
     final totalProfit = effectiveTotalRevenue - effectiveTotalCost;
 
     // 3. Calculate expenses in this period (operating expenses only)
@@ -279,10 +288,15 @@ class ReportsLocalDataSourceImpl implements ReportsLocalDataSource {
       for (final r in prevItemsRows) {
         final item = r.readTable(_db.saleItems);
         final variant = r.readTable(_db.productVariants);
-        final unitCost = variant.costPrice > 0 ? variant.costPrice : item.costSnapshot;
+        final unitCost = item.costSnapshot > 0 ? item.costSnapshot : variant.costPrice;
         prevCost += unitCost * item.qty;
       }
     }
+    final prevReturnsImpact = await _computeReturnsImpact(
+      start: prevRange.start,
+      end: prevRange.end,
+      installmentSaleIds: installmentSaleIds,
+    );
     final prevExpenseRows = await (_db.select(_db.expenses)
           ..where((e) =>
               e.kind.equals('operating') &
@@ -302,8 +316,11 @@ class ReportsLocalDataSourceImpl implements ReportsLocalDataSource {
       0,
       (sum, r) => sum + (r.finalCost - r.partsCost),
     );
+    final int effectivePrevRevenue =
+        previousTotalRevenue - prevReturnsImpact.refundAmount;
+    final int effectivePrevCost = prevCost - prevReturnsImpact.returnedCost;
     final int previousNetProfit =
-        previousTotalRevenue - prevCost - prevExpenses + prevRepairProfit;
+        effectivePrevRevenue - effectivePrevCost - prevExpenses + prevRepairProfit;
 
     // 4d. Inventory cost capital (active stock * costPrice)
     final stockRows = await (_db.select(_db.productVariants).join([
@@ -369,7 +386,7 @@ class ReportsLocalDataSourceImpl implements ReportsLocalDataSource {
       cashFlowOut: cashFlowOut,
       cashFlowInByMethod: cashFlowInByMethod,
       cashFlowOutByMethod: cashFlowOutByMethod,
-      previousTotalRevenue: previousTotalRevenue,
+      previousTotalRevenue: effectivePrevRevenue,
       previousNetProfit: previousNetProfit,
       previousTotalTransactions: previousTotalTransactions,
       inventoryCostCapitalPiasters: inventoryCostCapitalPiasters,
@@ -378,6 +395,66 @@ class ReportsLocalDataSourceImpl implements ReportsLocalDataSource {
       categoryRevenueBreakdown: categoryRevenueBreakdown,
       mostProfitableProducts: mostProfitableProducts,
     );
+  }
+
+  Future<({int refundAmount, int returnedCost})> _computeReturnsImpact({
+    required DateTime start,
+    required DateTime end,
+    required Set<String> installmentSaleIds,
+  }) async {
+    final returnsRows = await (_db.select(_db.returns)
+          ..where((r) =>
+              r.date.isBiggerOrEqualValue(start) &
+              r.date.isSmallerOrEqualValue(end) &
+              r.deletedAt.isNull()))
+        .get();
+    final nonInstallmentReturns = returnsRows
+        .where((r) => r.saleId == null || !installmentSaleIds.contains(r.saleId))
+        .toList();
+    if (nonInstallmentReturns.isEmpty) {
+      return (refundAmount: 0, returnedCost: 0);
+    }
+    final refundAmount =
+        nonInstallmentReturns.fold<int>(0, (sum, r) => sum + r.refundAmount);
+    final returnIds = nonInstallmentReturns.map((r) => r.id).toList();
+    final retItems = await (_db.select(_db.returnItems)
+          ..where((ri) => ri.returnId.isIn(returnIds)))
+        .get();
+    if (retItems.isEmpty) {
+      return (refundAmount: refundAmount, returnedCost: 0);
+    }
+
+    final saleItemIds =
+        retItems.map((ri) => ri.saleItemId).whereType<String>().toSet().toList();
+    final Map<String, int> saleItemCostMap = {};
+    if (saleItemIds.isNotEmpty) {
+      final sis = await (_db.select(_db.saleItems)
+            ..where((si) => si.id.isIn(saleItemIds)))
+          .get();
+      for (final si in sis) {
+        saleItemCostMap[si.id] = si.costSnapshot;
+      }
+    }
+
+    final variantIds = retItems.map((ri) => ri.variantId).toSet().toList();
+    final Map<String, int> variantCostMap = {};
+    if (variantIds.isNotEmpty) {
+      final vs = await (_db.select(_db.productVariants)
+            ..where((v) => v.id.isIn(variantIds)))
+          .get();
+      for (final v in vs) {
+        variantCostMap[v.id] = v.costPrice;
+      }
+    }
+
+    int returnedCost = 0;
+    for (final ri in retItems) {
+      final snap =
+          ri.saleItemId != null ? (saleItemCostMap[ri.saleItemId!] ?? 0) : 0;
+      final unitCost = snap > 0 ? snap : (variantCostMap[ri.variantId] ?? 0);
+      returnedCost += unitCost * ri.qty;
+    }
+    return (refundAmount: refundAmount, returnedCost: returnedCost);
   }
 
   String _formatHourLabel(int hour) {
