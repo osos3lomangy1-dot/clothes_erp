@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:injectable/injectable.dart';
 import '../../../../core/database/app_database.dart';
@@ -151,15 +152,19 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
       );
     }).toList();
 
-    // 5. Last 7 Days Sales Trend (excluding cancelled invoices)
+    // 5. Last 7 Days Sales Trend (excluding cancelled & unrealized installment sales)
     final sevenDaysAgo = DateTime(now.year, now.month, now.day).subtract(const Duration(days: 6));
-    final weekSalesRows = await (_db.select(_db.sales)
+    final weekSalesRowsRaw = await (_db.select(_db.sales)
           ..where((s) =>
               s.date.isBiggerOrEqualValue(sevenDaysAgo) &
               s.date.isSmallerOrEqualValue(endOfDay) &
               s.deletedAt.isNull() &
               s.status.isNotValue('cancelled')))
         .get();
+    final weekSalesRows = weekSalesRowsRaw
+        .where((s) =>
+            !installmentSaleIds.contains(s.id) && s.paymentMethod != 'installment')
+        .toList();
 
     final Map<String, ({int total, int count})> dayTotals = {};
     for (final s in weekSalesRows) {
@@ -356,10 +361,23 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
           );
     }
 
+    final notesMetaRow = await (_db.select(_db.appMeta)
+          ..where((m) => m.key.equals('installment_promissory_notes')))
+        .getSingleOrNull();
+    final Map<String, dynamic> notesMetaMap = notesMetaRow != null
+        ? (jsonDecode(notesMetaRow.value) as Map<String, dynamic>)
+        : const {};
+
     int overdueInstallmentsCount = 0;
     int overdueInstallmentsAmount = 0;
     for (final c in openContracts) {
-      bool isContractOverdue = c.status == 'overdue' || c.endDate.isBefore(now);
+      final contractMeta = notesMetaMap[c.id];
+      final intervalDays = contractMeta is Map
+          ? ((contractMeta['intervalDays'] as num?)?.toInt() ?? 0)
+          : 0;
+      final endDateOnly =
+          DateTime(c.endDate.year, c.endDate.month, c.endDate.day);
+      bool isContractOverdue = false;
       int overdueForContract = 0;
       final sched = InstallmentCalculator.calculateSchedule(
         principalPiasters: c.totalPiasters,
@@ -368,6 +386,7 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
         interestValue: (c.principalPiasters * c.interestBp / 10000).round(),
         downPaymentPiasters: c.downPaymentPiasters,
         startDate: c.startDate,
+        intervalDays: intervalDays,
       ).getOrElse(() => const []);
       if (sched.isNotEmpty) {
         final allocs = InstallmentCalculator.allocatePaymentsToSchedule(
@@ -385,6 +404,9 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
             overdueForContract += a.remainingPiasters;
           }
         }
+      } else {
+        isContractOverdue =
+            c.status == 'overdue' || startOfDay.isAfter(endDateOnly);
       }
       if (isContractOverdue) {
         overdueInstallmentsCount++;
