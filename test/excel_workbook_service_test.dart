@@ -8,6 +8,8 @@ import 'package:clothes_erp/core/database/tx_writer.dart';
 import 'package:clothes_erp/core/services/excel_workbook_models.dart';
 import 'package:clothes_erp/core/services/excel_workbook_service.dart';
 import 'package:clothes_erp/core/services/safe_excel_reader.dart';
+import 'package:clothes_erp/features/installments/domain/entities/installment_payment_entity.dart';
+import 'package:clothes_erp/features/installments/domain/services/installment_calculator.dart';
 import 'package:clothes_erp/features/partners/domain/entities/partner_entity.dart';
 import 'package:clothes_erp/features/settings/presentation/screens/excel_migration_screen.dart';
 import 'package:clothes_erp/features/settings/presentation/widgets/excel_migration_card.dart';
@@ -930,12 +932,46 @@ void main() {
         userId: 'admin-1',
       );
       expect(result.installmentsAdded, 1);
-      expect(result.installmentPaymentsAdded, 1);
+      expect(result.installmentPaymentsAdded, 2);
 
       final payments = await db.select(db.installmentPayments).get();
-      expect(payments.length, 1);
-      expect(payments.first.receiptNumber, 'OPENING_PAID');
-      expect(payments.first.amountPiasters, 100000);
+      expect(payments.length, 2);
+      expect(payments.every((p) => p.receiptNumber == 'OPENING_PAID'), isTrue);
+      expect(payments.fold<int>(0, (s, p) => s + p.amountPiasters), 100000);
+
+      // Verify chronological allocation marks #1 & #2 paid, leaving #3 & #4 unpaid
+      final contract = await db.select(db.customerInstallments).getSingle();
+      final sched = InstallmentCalculator.calculateSchedule(
+        principalPiasters: contract.totalPiasters,
+        durationMonths: contract.durationMonths,
+        interestModel: InstallmentInterestModel.fixed,
+        interestValue: 0,
+        downPaymentPiasters: contract.downPaymentPiasters,
+        startDate: contract.startDate,
+      ).getOrElse(() => const []);
+      final mappedPayments = payments
+          .map(
+            (p) => InstallmentPaymentEntity(
+              id: p.id,
+              branchId: p.branchId,
+              customerInstallmentId: p.customerInstallmentId,
+              amountPiasters: p.amountPiasters,
+              paymentMethod: p.paymentMethod,
+              paidAt: p.paidAt,
+              receiptNumber: p.receiptNumber,
+              recordedBy: p.recordedBy,
+              createdAt: p.createdAt,
+            ),
+          )
+          .toList();
+      final allocs = InstallmentCalculator.allocatePaymentsToSchedule(
+        schedule: sched,
+        payments: mappedPayments,
+      );
+      expect(allocs[0].isPaid, isTrue);
+      expect(allocs[1].isPaid, isTrue);
+      expect(allocs[2].isPaid, isFalse);
+      expect(allocs[3].isPaid, isFalse);
     });
   });
 }

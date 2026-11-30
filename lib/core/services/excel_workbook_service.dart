@@ -4043,26 +4043,85 @@ class ExcelWorkbookService {
         }
 
         // If no separate installment payment rows were imported for this contract
-        // but remaining < financedTotal, record an opening paid settlement so
-        // previously paid installments are not flagged as overdue in the schedule.
+        // but remaining < financedTotal, split the prior paid amount into
+        // chronological per-installment OPENING_PAID entries so allocatePaymentsToSchedule
+        // marks the earliest installments paid (instead of rolling excess to the tail).
         if (regularPaymentsForContract == 0 && financedTotal > importedRemaining) {
-          final priorPaid = financedTotal - importedRemaining;
-          await _db.into(_db.installmentPayments).insert(
-                InstallmentPaymentsCompanion.insert(
-                  id: _uuid.v4(),
-                  branchId: branchId,
-                  customerInstallmentId: contractId,
-                  amountPiasters: priorPaid,
-                  paymentMethod: 'cash',
-                  paidAt: row.startDate,
-                  receiptNumber: const drift.Value('OPENING_PAID'),
-                  notes: const drift.Value('دفعة سابقة مسددة قبل الترحيل'),
-                  recordedBy: userId,
-                  createdAt: now,
-                  updatedAt: now,
-                ),
-              );
-          installmentPaymentsAdded++;
+          var remainingPrior = financedTotal - importedRemaining;
+          final schedRes = InstallmentCalculator.calculateSchedule(
+            principalPiasters: row.totalPiasters,
+            durationMonths: row.durationMonths,
+            interestModel: InstallmentInterestModel.fixed,
+            interestValue: interestAmount,
+            downPaymentPiasters: row.downPaymentPiasters,
+            startDate: row.startDate,
+            intervalDays: row.intervalDays,
+          );
+          final schedule = schedRes.getOrElse(() => const []);
+          if (schedule.isEmpty) {
+            await _db.into(_db.installmentPayments).insert(
+                  InstallmentPaymentsCompanion.insert(
+                    id: _uuid.v4(),
+                    branchId: branchId,
+                    customerInstallmentId: contractId,
+                    amountPiasters: remainingPrior,
+                    paymentMethod: 'cash',
+                    paidAt: row.startDate,
+                    receiptNumber: const drift.Value('OPENING_PAID'),
+                    notes: const drift.Value('دفعة سابقة مسددة قبل الترحيل'),
+                    recordedBy: userId,
+                    createdAt: now,
+                    updatedAt: now,
+                  ),
+                );
+            installmentPaymentsAdded++;
+          } else {
+            for (var idx = 0;
+                idx < schedule.length && remainingPrior > 0;
+                idx++) {
+              final entry = schedule[idx];
+              final payAmt = remainingPrior >= entry.amountPiasters
+                  ? entry.amountPiasters
+                  : remainingPrior;
+              remainingPrior -= payAmt;
+              await _db.into(_db.installmentPayments).insert(
+                    InstallmentPaymentsCompanion.insert(
+                      id: _uuid.v4(),
+                      branchId: branchId,
+                      customerInstallmentId: contractId,
+                      amountPiasters: payAmt,
+                      paymentMethod: 'cash',
+                      paidAt: entry.dueDate,
+                      receiptNumber: const drift.Value('OPENING_PAID'),
+                      notes: drift.Value(
+                        'سداد سابق قبل الترحيل (قسط رقم ${entry.installmentNumber})',
+                      ),
+                      recordedBy: userId,
+                      createdAt: now,
+                      updatedAt: now,
+                    ),
+                  );
+              installmentPaymentsAdded++;
+            }
+            if (remainingPrior > 0) {
+              await _db.into(_db.installmentPayments).insert(
+                    InstallmentPaymentsCompanion.insert(
+                      id: _uuid.v4(),
+                      branchId: branchId,
+                      customerInstallmentId: contractId,
+                      amountPiasters: remainingPrior,
+                      paymentMethod: 'cash',
+                      paidAt: row.startDate,
+                      receiptNumber: const drift.Value('OPENING_PAID'),
+                      notes: const drift.Value('دفعة سابقة مسددة قبل الترحيل'),
+                      recordedBy: userId,
+                      createdAt: now,
+                      updatedAt: now,
+                    ),
+                  );
+              installmentPaymentsAdded++;
+            }
+          }
         }
         installmentsAdded++;
       }
