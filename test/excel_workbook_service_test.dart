@@ -961,6 +961,7 @@ void main() {
               receiptNumber: p.receiptNumber,
               recordedBy: p.recordedBy,
               createdAt: p.createdAt,
+              updatedAt: p.updatedAt,
             ),
           )
           .toList();
