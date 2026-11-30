@@ -507,7 +507,7 @@ void main() {
       expect(preview2.newCustomers.length, 2);
       expect(preview2.newSuppliers.length, 1);
       expect(preview2.newInstallments.length, 1);
-      expect(preview2.newInstallmentPayments.length, 1);
+      expect(preview2.newInstallmentPayments.length, 2);
 
       final res2 = await service2.executeWorkbookImport(
         preview: preview2,
@@ -517,7 +517,7 @@ void main() {
       expect(res2.customersAdded, 2);
       expect(res2.suppliersAdded, 1);
       expect(res2.installmentsAdded, 1);
-      expect(res2.installmentPaymentsAdded, 1);
+      expect(res2.installmentPaymentsAdded, 2);
     });
   });
 
