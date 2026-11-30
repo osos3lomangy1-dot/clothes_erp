@@ -466,6 +466,29 @@ void main() {
       final tpl = service.buildMigrationTemplateBytes();
       final p1 = await service.analyzeMultiSheetWorkbook(tpl);
       await service.executeWorkbookImport(preview: p1, userId: 'admin-1');
+      final importedContract = await db.select(db.customerInstallments).getSingle();
+      await db.into(db.installmentPayments).insert(
+            InstallmentPaymentsCompanion.insert(
+              id: 'migrated-pay-1',
+              branchId: importedContract.branchId,
+              customerInstallmentId: importedContract.id,
+              amountPiasters: 1100,
+              paymentMethod: 'cash',
+              paidAt: DateTime(2026, 6, 20),
+              receiptNumber: const drift.Value('RCPT-1'),
+              recordedBy: 'admin-1',
+              createdAt: DateTime(2026, 6, 20),
+              updatedAt: DateTime(2026, 6, 20),
+            ),
+          );
+      await (db.update(db.customerInstallments)
+            ..where((t) => t.id.equals(importedContract.id)))
+          .write(
+        const CustomerInstallmentsCompanion(
+          remainingPiasters: drift.Value(0),
+          status: drift.Value('completed'),
+        ),
+      );
 
       // Export full 19-sheet linked workbook
       final exported = await service.buildFullWorkbookBytes();
@@ -484,6 +507,7 @@ void main() {
       expect(preview2.newCustomers.length, 2);
       expect(preview2.newSuppliers.length, 1);
       expect(preview2.newInstallments.length, 1);
+      expect(preview2.newInstallmentPayments.length, 1);
 
       final res2 = await service2.executeWorkbookImport(
         preview: preview2,
@@ -493,6 +517,7 @@ void main() {
       expect(res2.customersAdded, 2);
       expect(res2.suppliersAdded, 1);
       expect(res2.installmentsAdded, 1);
+      expect(res2.installmentPaymentsAdded, 1);
     });
   });
 
@@ -869,6 +894,48 @@ void main() {
       expect(preview.warningCount, 1);
       expect(preview.issues.first.message, contains('قميص كتان'));
       expect(preview.issues.first.message, contains('منتج آخر'));
+    });
+
+    test('auto-records OPENING_PAID installment payment when remaining < financedTotal without separate payments sheet', () async {
+      final excel = Excel.createExcel();
+      final instSheet = excel[ExcelWorkbookService.sheetInstallments];
+      excel.delete('Sheet1');
+      instSheet.appendRow([
+        TextCellValue('هاتف العميل'),
+        TextCellValue('اسم العميل'),
+        TextCellValue('إجمالي الفاتورة (ج.م)'),
+        TextCellValue('المقدم (ج.م)'),
+        TextCellValue('نسبة الفائدة (%)'),
+        TextCellValue('عدد الأقساط'),
+        TextCellValue('المتبقي الحالي (ج.م)'),
+        TextCellValue('تاريخ البداية'),
+        TextCellValue('الحالة'),
+      ]);
+      instSheet.appendRow([
+        TextCellValue('01099887766'),
+        TextCellValue('سعيد حسن'),
+        DoubleCellValue(2400),
+        DoubleCellValue(400),
+        DoubleCellValue(0),
+        IntCellValue(4),
+        DoubleCellValue(1000),
+        TextCellValue('2025-01-01'),
+        TextCellValue('نشط'),
+      ]);
+
+      final bytes = Uint8List.fromList(excel.encode()!);
+      final preview = await service.analyzeMultiSheetWorkbook(bytes);
+      final result = await service.executeWorkbookImport(
+        preview: preview,
+        userId: 'admin-1',
+      );
+      expect(result.installmentsAdded, 1);
+      expect(result.installmentPaymentsAdded, 1);
+
+      final payments = await db.select(db.installmentPayments).get();
+      expect(payments.length, 1);
+      expect(payments.first.receiptNumber, 'OPENING_PAID');
+      expect(payments.first.amountPiasters, 100000);
     });
   });
 }

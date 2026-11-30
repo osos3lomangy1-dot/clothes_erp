@@ -197,6 +197,10 @@ class ExcelWorkbookService {
       case ExcelImportEntity.installments:
         return const [
           ExcelFieldSpec(
+            key: 'contractId',
+            arabicLabel: 'رقم العقد',
+          ),
+          ExcelFieldSpec(
             key: 'customerPhone',
             arabicLabel: 'هاتف العميل',
             required: false,
@@ -260,6 +264,40 @@ class ExcelWorkbookService {
           ExcelFieldSpec(
             key: 'guarantorPhone',
             arabicLabel: 'هاتف الضامن',
+          ),
+        ];
+      case ExcelImportEntity.installmentPayments:
+        return const [
+          ExcelFieldSpec(
+            key: 'contractId',
+            arabicLabel: 'رقم العقد',
+            required: true,
+          ),
+          ExcelFieldSpec(
+            key: 'customerName',
+            arabicLabel: 'اسم العميل',
+          ),
+          ExcelFieldSpec(
+            key: 'paidAt',
+            arabicLabel: 'تاريخ الدفع',
+            required: true,
+          ),
+          ExcelFieldSpec(
+            key: 'amount',
+            arabicLabel: 'المبلغ (ج.م)',
+            required: true,
+          ),
+          ExcelFieldSpec(
+            key: 'paymentMethod',
+            arabicLabel: 'طريقة الدفع',
+          ),
+          ExcelFieldSpec(
+            key: 'receiptNumber',
+            arabicLabel: 'رقم الإيصال',
+          ),
+          ExcelFieldSpec(
+            key: 'notes',
+            arabicLabel: 'ملاحظات',
           ),
         ];
       case ExcelImportEntity.expenses:
@@ -1938,6 +1976,7 @@ class ExcelWorkbookService {
 
     // Installments template
     _appendStyledHeader(instSheet, const [
+      'رقم العقد',
       'هاتف العميل',
       'اسم العميل',
       'إجمالي الفاتورة (ج.م)',
@@ -1953,6 +1992,7 @@ class ExcelWorkbookService {
       'هاتف الضامن',
     ], headerStyle);
     instSheet.appendRow([
+      TextCellValue('C-1001'),
       TextCellValue('01012345678'),
       TextCellValue('أحمد محمود'),
       DoubleCellValue(2400),
@@ -1969,8 +2009,30 @@ class ExcelWorkbookService {
     ]);
     _setColumnWidths(
       instSheet,
-      const [18, 22, 18, 14, 16, 14, 18, 18, 16, 12, 18, 20, 16],
+      const [14, 18, 22, 18, 14, 16, 14, 18, 18, 16, 12, 18, 20, 16],
     );
+
+    // Installment payments template
+    final instPaySheet = excel['دفعات_الأقساط'];
+    _appendStyledHeader(instPaySheet, const [
+      'رقم العقد',
+      'اسم العميل',
+      'تاريخ الدفع',
+      'المبلغ (ج.م)',
+      'طريقة الدفع',
+      'رقم الإيصال',
+      'ملاحظات',
+    ], headerStyle);
+    instPaySheet.appendRow([
+      TextCellValue('C-1001'),
+      TextCellValue('أحمد محمود'),
+      TextCellValue(_formatDate(DateTime.now())),
+      DoubleCellValue(1100),
+      TextCellValue('نقدي'),
+      TextCellValue('REC-101'),
+      TextCellValue('دفعات سابقة مسددة قبل الترحيل'),
+    ]);
+    _setColumnWidths(instPaySheet, const [14, 22, 16, 16, 14, 16, 28]);
 
     final encoded = excel.encode();
     if (encoded == null) {
@@ -2320,7 +2382,10 @@ class ExcelWorkbookService {
           break;
 
         case ExcelImportEntity.installments:
-          if (map['secondaryPhone'] == null &&
+          if (map['contractId'] == null &&
+              _matchesAny(h, ['رقم العقد', 'contract', 'contract id', 'id العقد'])) {
+            map['contractId'] = i;
+          } else if (map['secondaryPhone'] == null &&
               _matchesAny(h, [
                 'هاتف اضافي',
                 'رقم اضافي',
@@ -2414,6 +2479,31 @@ class ExcelWorkbookService {
           } else if (map['status'] == null &&
               _matchesAny(h, ['حالة', 'حاله', 'status'])) {
             map['status'] = i;
+          }
+          break;
+
+        case ExcelImportEntity.installmentPayments:
+          if (map['contractId'] == null &&
+              _matchesAny(h, ['رقم العقد', 'contract', 'contract id', 'id العقد'])) {
+            map['contractId'] = i;
+          } else if (map['customerName'] == null &&
+              _matchesAny(h, ['اسم العميل', 'عميل', 'customer', 'name'])) {
+            map['customerName'] = i;
+          } else if (map['paidAt'] == null &&
+              _matchesAny(h, ['تاريخ الدفع', 'تاريخ', 'paid at', 'date'])) {
+            map['paidAt'] = i;
+          } else if (map['amount'] == null &&
+              _matchesAny(h, ['المبلغ', 'قيمة الدفع', 'amount', 'paid'])) {
+            map['amount'] = i;
+          } else if (map['paymentMethod'] == null &&
+              _matchesAny(h, ['طريقة الدفع', 'دفع', 'payment', 'method'])) {
+            map['paymentMethod'] = i;
+          } else if (map['receiptNumber'] == null &&
+              _matchesAny(h, ['رقم الايصال', 'رقم الإيصال', 'receipt', 'reference'])) {
+            map['receiptNumber'] = i;
+          } else if (map['notes'] == null &&
+              _matchesAny(h, ['ملاحظات', 'بيان', 'ملاحظة', 'notes'])) {
+            map['notes'] = i;
           }
           break;
 
@@ -2516,6 +2606,7 @@ class ExcelWorkbookService {
     final newSuppliers = <MigrationSupplierRow>[];
     final supplierConflicts = <MigrationSupplierConflict>[];
     final newInstallments = <MigrationInstallmentRow>[];
+    final newInstallmentPayments = <MigrationInstallmentPaymentRow>[];
     final newExpenses = <MigrationExpenseRow>[];
     final newHistoricalSales = <MigrationHistoricalSaleRow>[];
     final issues = <ExcelRowIssue>[];
@@ -2612,6 +2703,16 @@ class ExcelWorkbookService {
             issues: issues,
           );
           break;
+        case ExcelImportEntity.installmentPayments:
+          _parseInstallmentPaymentsSheet(
+            rows: rows,
+            sheetName: mapping.sheetName,
+            colMap: mapping.fieldToColumnIndex,
+            headerRowIndex: mapping.headerRowIndex,
+            newInstallmentPayments: newInstallmentPayments,
+            issues: issues,
+          );
+          break;
         case ExcelImportEntity.expenses:
           _parseExpensesSheet(
             rows: rows,
@@ -2645,6 +2746,7 @@ class ExcelWorkbookService {
       newSuppliers: newSuppliers,
       supplierConflicts: supplierConflicts,
       newInstallments: newInstallments,
+      newInstallmentPayments: newInstallmentPayments,
       newExpenses: newExpenses,
       newHistoricalSales: newHistoricalSales,
       issues: issues,
@@ -3015,6 +3117,7 @@ class ExcelWorkbookService {
     required List<MigrationInstallmentRow> newInstallments,
     required List<ExcelRowIssue> issues,
   }) {
+    final cContractId = colMap['contractId'];
     final cPhone = colMap['customerPhone'];
     final cCustName = colMap['customerName'];
     final cTotal = colMap['total'];
@@ -3062,8 +3165,10 @@ class ExcelWorkbookService {
           cRemaining != null ? _valueAt(row, cRemaining) : '';
       final rawPaidStr = cPaid != null ? _valueAt(row, cPaid) : '';
       final double remainingVal;
+      final bool remainingWasExplicit;
       if (rawRemainingStr.isNotEmpty) {
         remainingVal = _parseDouble(rawRemainingStr);
+        remainingWasExplicit = true;
       } else if (cPaid != null && rawPaidStr.isNotEmpty) {
         final paidVal = _parseDouble(rawPaidStr);
         if (paidVal < 0) {
@@ -3079,10 +3184,13 @@ class ExcelWorkbookService {
           continue;
         }
         remainingVal = totalVal - paidVal;
+        remainingWasExplicit = false;
       } else if (cRemaining != null) {
         remainingVal = 0.0;
+        remainingWasExplicit = true;
       } else {
         remainingVal = totalVal - downVal;
+        remainingWasExplicit = false;
       }
 
       final startDate =
@@ -3185,6 +3293,11 @@ class ExcelWorkbookService {
       newInstallments.add(
         MigrationInstallmentRow(
           rowNumber: rowNum,
+          contractId: cContractId != null
+              ? _valueAt(row, cContractId).trim().isEmpty
+                  ? null
+                  : _valueAt(row, cContractId).trim()
+              : null,
           customerPhone: phone,
           customerName: custName.isEmpty ? 'عميل $phone' : custName,
           totalPiasters: (totalVal * 100).round(),
@@ -3193,11 +3306,89 @@ class ExcelWorkbookService {
           durationMonths: duration,
           intervalDays: intervalDays,
           remainingPiasters: remainingPiasters,
+          remainingWasExplicit: remainingWasExplicit,
           startDate: startDate,
           status: status,
           secondaryPhone: secondaryPhone.isEmpty ? null : secondaryPhone,
           guarantorName: guarantorName.isEmpty ? null : guarantorName,
           guarantorPhone: guarantorPhone.isEmpty ? null : guarantorPhone,
+        ),
+      );
+    }
+  }
+
+  void _parseInstallmentPaymentsSheet({
+    required List<List<String>> rows,
+    required String sheetName,
+    required Map<String, int?> colMap,
+    int headerRowIndex = 0,
+    required List<MigrationInstallmentPaymentRow> newInstallmentPayments,
+    required List<ExcelRowIssue> issues,
+  }) {
+    final cContractId = colMap['contractId'];
+    final cPaidAt = colMap['paidAt'];
+    final cAmount = colMap['amount'];
+    if (cContractId == null || cPaidAt == null || cAmount == null) {
+      issues.add(
+        ExcelRowIssue(
+          entity: ExcelImportEntity.installmentPayments,
+          sheetName: sheetName,
+          rowNumber: headerRowIndex + 1,
+          message:
+              'شيت «$sheetName» - يجب ربط «رقم العقد»، «تاريخ الدفع» و«المبلغ».',
+        ),
+      );
+      return;
+    }
+
+    for (var r = headerRowIndex + 1; r < rows.length; r++) {
+      final row = rows[r];
+      if (_isRowEmpty(row)) continue;
+      final rowNum = r + 1;
+      final contractId = _valueAt(row, cContractId).trim();
+      final paidAt = _parseDate(_valueAt(row, cPaidAt));
+      final amount = _parseDouble(_valueAt(row, cAmount));
+      if (contractId.isEmpty || paidAt == null || amount <= 0) {
+        issues.add(
+          ExcelRowIssue(
+            entity: ExcelImportEntity.installmentPayments,
+            sheetName: sheetName,
+            rowNumber: rowNum,
+            message:
+                'صف دفعة غير صالح: رقم العقد وتاريخ الدفع والمبلغ المطلوبة.',
+          ),
+        );
+        continue;
+      }
+
+      final methodRaw = colMap['paymentMethod'] == null
+          ? ''
+          : _valueAt(row, colMap['paymentMethod']).toLowerCase();
+      final paymentMethod = methodRaw.contains('card') ||
+              methodRaw.contains('فيزا') ||
+              methodRaw.contains('بطاقة')
+          ? 'card'
+          : 'cash';
+      final receiptNumber = colMap['receiptNumber'] == null
+          ? null
+          : _valueAt(row, colMap['receiptNumber']).trim();
+      final notes = colMap['notes'] == null
+          ? null
+          : _valueAt(row, colMap['notes']).trim();
+      final customerName = colMap['customerName'] == null
+          ? ''
+          : _valueAt(row, colMap['customerName']).trim();
+
+      newInstallmentPayments.add(
+        MigrationInstallmentPaymentRow(
+          rowNumber: rowNum,
+          contractId: contractId,
+          customerName: customerName,
+          paidAt: paidAt,
+          amountPiasters: (amount * 100).round(),
+          paymentMethod: paymentMethod,
+          receiptNumber: receiptNumber?.isEmpty == true ? null : receiptNumber,
+          notes: notes?.isEmpty == true ? null : notes,
         ),
       );
     }
@@ -3420,6 +3611,8 @@ class ExcelWorkbookService {
     int suppliersUpdated = 0;
     int suppliersSkipped = 0;
     int installmentsAdded = 0;
+    int installmentPaymentsAdded = 0;
+    final newContractIdByOldContractId = <String, String>{};
 
     await _db.transaction(() async {
       // ── 1. Categories & Products Cache ───────────────────────────────────
@@ -3751,6 +3944,25 @@ class ExcelWorkbookService {
           intervalDays: row.intervalDays,
         );
         final contractId = _uuid.v4();
+        if (row.contractId != null && row.contractId!.isNotEmpty) {
+          newContractIdByOldContractId[row.contractId!] = contractId;
+        }
+
+        final regularPaymentsForContract = row.contractId == null
+            ? 0
+            : preview.newInstallmentPayments
+                .where((payment) =>
+                    payment.contractId == row.contractId &&
+                    payment.receiptNumber != 'DOWN_PAYMENT' &&
+                    payment.receiptNumber != 'INTEREST_WAIVER' &&
+                    payment.paymentMethod != 'waiver')
+                .fold<int>(0, (sum, payment) => sum + payment.amountPiasters);
+        var importedRemaining = row.remainingPiasters;
+        if (!row.remainingWasExplicit) {
+          importedRemaining =
+              ((financedTotal - regularPaymentsForContract).clamp(0, financedTotal))
+                  .toInt();
+        }
 
         await _db
             .into(_db.customerInstallments)
@@ -3767,11 +3979,13 @@ class ExcelWorkbookService {
                 principalPiasters: principal,
                 interestBp: row.interestBp,
                 monthlyAmountPiasters: monthlyAmount,
-                remainingPiasters: row.remainingPiasters,
+                remainingPiasters: importedRemaining,
                 durationMonths: row.durationMonths,
                 startDate: row.startDate,
                 endDate: endDate,
-                status: drift.Value(row.status),
+                status: drift.Value(
+                  importedRemaining == 0 ? 'completed' : row.status,
+                ),
                 createdBy: userId,
                 createdAt: now,
                 updatedAt: now,
@@ -3791,7 +4005,59 @@ class ExcelWorkbookService {
               'guarantorPhone': row.guarantorPhone,
           };
         }
+
+        // If no separate installment payment rows were imported for this contract
+        // but remaining < financedTotal, record an opening paid settlement so
+        // previously paid installments are not flagged as overdue in the schedule.
+        if (regularPaymentsForContract == 0 && financedTotal > importedRemaining) {
+          final priorPaid = financedTotal - importedRemaining;
+          await _db.into(_db.installmentPayments).insert(
+                InstallmentPaymentsCompanion.insert(
+                  id: _uuid.v4(),
+                  branchId: branchId,
+                  customerInstallmentId: contractId,
+                  amountPiasters: priorPaid,
+                  paymentMethod: 'cash',
+                  paidAt: row.startDate,
+                  receiptNumber: const drift.Value('OPENING_PAID'),
+                  notes: const drift.Value('دفعة سابقة مسددة قبل الترحيل'),
+                  recordedBy: userId,
+                  createdAt: now,
+                  updatedAt: now,
+                ),
+              );
+          installmentPaymentsAdded++;
+        }
         installmentsAdded++;
+      }
+
+      for (final payment in preview.newInstallmentPayments) {
+        var newContractId = newContractIdByOldContractId[payment.contractId];
+        if (newContractId == null) {
+          final existingContract = await (_db.select(_db.customerInstallments)
+                ..where(
+                  (t) => t.id.equals(payment.contractId) & t.deletedAt.isNull(),
+                ))
+              .getSingleOrNull();
+          newContractId = existingContract?.id;
+        }
+        if (newContractId == null) continue;
+        await _db.into(_db.installmentPayments).insert(
+              InstallmentPaymentsCompanion.insert(
+                id: _uuid.v4(),
+                branchId: branchId,
+                customerInstallmentId: newContractId,
+                amountPiasters: payment.amountPiasters,
+                paymentMethod: payment.paymentMethod,
+                paidAt: payment.paidAt,
+                receiptNumber: drift.Value(payment.receiptNumber),
+                notes: drift.Value(payment.notes),
+                recordedBy: userId,
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
+        installmentPaymentsAdded++;
       }
 
       if (newInstallmentNotesMeta.isNotEmpty) {
@@ -3874,6 +4140,7 @@ class ExcelWorkbookService {
         'suppliersAdded': suppliersAdded,
         'suppliersUpdated': suppliersUpdated,
         'installmentsAdded': installmentsAdded,
+        'installmentPaymentsAdded': installmentPaymentsAdded,
         'expensesAdded': expensesAdded,
         'historicalSalesAdded': historicalSalesAdded,
       }),
@@ -3890,6 +4157,7 @@ class ExcelWorkbookService {
       suppliersUpdated: suppliersUpdated,
       suppliersSkipped: suppliersSkipped,
       installmentsAdded: installmentsAdded,
+      installmentPaymentsAdded: installmentPaymentsAdded,
       expensesAdded: expensesAdded,
       historicalSalesAdded: historicalSalesAdded,
     );
@@ -3990,6 +4258,9 @@ class ExcelWorkbookService {
     if (_matchesAny(s, ['مورد', 'supplier', 'vendor'])) {
       return ExcelImportEntity.suppliers;
     }
+    if (_matchesAny(s, ['دفعات التقسيط', 'دفعات الاقساط', 'دفعات أقساط', 'installment payments'])) {
+      return ExcelImportEntity.installmentPayments;
+    }
     if (_matchesAny(s, ['تقسيط', 'اقساط', 'أقساط', 'installment']) &&
         !_matchesAny(s, ['دفعات', 'payment'])) {
       return ExcelImportEntity.installments;
@@ -4003,6 +4274,10 @@ class ExcelWorkbookService {
 
     // Fallback: inspect headers for arbitrary single-sheet shop files
     final joined = headers.map(_normalizeHeader).join(' ');
+    if (_matchesAny(joined, ['رقم العقد', 'تاريخ الدفع', 'دفعة قسط']) &&
+        _matchesAny(joined, ['المبلغ', 'طريقة الدفع'])) {
+      return ExcelImportEntity.installmentPayments;
+    }
     if (_matchesAny(joined, [
       'sku',
       'مقاس',

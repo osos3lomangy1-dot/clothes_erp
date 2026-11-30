@@ -6,6 +6,7 @@ enum ExcelImportEntity {
   customers,
   suppliers,
   installments,
+  installmentPayments,
   expenses,
   historicalSales,
 }
@@ -21,6 +22,8 @@ extension ExcelImportEntityX on ExcelImportEntity {
         return 'الموردين';
       case ExcelImportEntity.installments:
         return 'عقود التقسيط القائمة';
+      case ExcelImportEntity.installmentPayments:
+        return 'دفعات الأقساط';
       case ExcelImportEntity.expenses:
         return 'المصروفات السابقة';
       case ExcelImportEntity.historicalSales:
@@ -258,6 +261,7 @@ class MigrationSupplierConflict {
 
 class MigrationInstallmentRow {
   final int rowNumber;
+  final String? contractId;
   final String customerPhone;
   final String customerName;
   final int totalPiasters;
@@ -266,6 +270,7 @@ class MigrationInstallmentRow {
   final int durationMonths;
   final int intervalDays; // 0 = monthly, > 0 = custom days (e.g. 7, 15)
   final int remainingPiasters;
+  final bool remainingWasExplicit;
   final DateTime startDate;
   final String status; // active, completed, overdue, cancelled
   final String? referenceCode;
@@ -275,6 +280,7 @@ class MigrationInstallmentRow {
 
   const MigrationInstallmentRow({
     required this.rowNumber,
+    this.contractId,
     required this.customerPhone,
     required this.customerName,
     required this.totalPiasters,
@@ -283,6 +289,7 @@ class MigrationInstallmentRow {
     required this.durationMonths,
     this.intervalDays = 0,
     required this.remainingPiasters,
+    this.remainingWasExplicit = true,
     required this.startDate,
     required this.status,
     this.referenceCode,
@@ -292,6 +299,28 @@ class MigrationInstallmentRow {
   });
 
   int get principalPiasters => totalPiasters - downPaymentPiasters;
+}
+
+class MigrationInstallmentPaymentRow {
+  final int rowNumber;
+  final String contractId;
+  final String customerName;
+  final DateTime paidAt;
+  final int amountPiasters;
+  final String paymentMethod;
+  final String? receiptNumber;
+  final String? notes;
+
+  const MigrationInstallmentPaymentRow({
+    required this.rowNumber,
+    required this.contractId,
+    required this.customerName,
+    required this.paidAt,
+    required this.amountPiasters,
+    required this.paymentMethod,
+    this.receiptNumber,
+    this.notes,
+  });
 }
 
 class MigrationExpenseRow {
@@ -338,6 +367,7 @@ class WorkbookImportPreview {
   final List<MigrationSupplierRow> newSuppliers;
   final List<MigrationSupplierConflict> supplierConflicts;
   final List<MigrationInstallmentRow> newInstallments;
+  final List<MigrationInstallmentPaymentRow> newInstallmentPayments;
   final List<MigrationExpenseRow> newExpenses;
   final List<MigrationHistoricalSaleRow> newHistoricalSales;
   final List<ExcelRowIssue> issues;
@@ -350,6 +380,7 @@ class WorkbookImportPreview {
     this.newSuppliers = const [],
     this.supplierConflicts = const [],
     this.newInstallments = const [],
+    this.newInstallmentPayments = const [],
     this.newExpenses = const [],
     this.newHistoricalSales = const [],
     this.issues = const [],
@@ -360,6 +391,7 @@ class WorkbookImportPreview {
       newCustomers.length +
       newSuppliers.length +
       newInstallments.length +
+      newInstallmentPayments.length +
       newExpenses.length +
       newHistoricalSales.length;
 
@@ -388,6 +420,7 @@ class WorkbookImportResult {
   final int suppliersUpdated;
   final int suppliersSkipped;
   final int installmentsAdded;
+  final int installmentPaymentsAdded;
   final int expensesAdded;
   final int historicalSalesAdded;
 
@@ -402,6 +435,7 @@ class WorkbookImportResult {
     this.suppliersUpdated = 0,
     this.suppliersSkipped = 0,
     this.installmentsAdded = 0,
+    this.installmentPaymentsAdded = 0,
     this.expensesAdded = 0,
     this.historicalSalesAdded = 0,
   });
@@ -414,6 +448,7 @@ class WorkbookImportResult {
       suppliersAdded +
       suppliersUpdated +
       installmentsAdded +
+      installmentPaymentsAdded +
       expensesAdded +
       historicalSalesAdded;
 }

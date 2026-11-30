@@ -901,6 +901,12 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
               preview.newInstallments.length,
               Colors.deepPurple,
             ),
+            if (preview.newInstallmentPayments.isNotEmpty)
+              _statBadge(
+                'دفعات أقساط',
+                preview.newInstallmentPayments.length,
+                Colors.teal,
+              ),
             if (preview.newExpenses.isNotEmpty)
               _statBadge(
                 'مصروفات سابقة',
@@ -1210,6 +1216,8 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                 _statBadge('عملاء حُدّثوا', r.customersUpdated, Colors.blueGrey),
                 _statBadge('موردين أُضيفوا', r.suppliersAdded, Colors.brown),
                 _statBadge('عقود تقسيط', r.installmentsAdded, Colors.deepPurple),
+                if (r.installmentPaymentsAdded > 0)
+                  _statBadge('دفعات أقساط', r.installmentPaymentsAdded, Colors.teal),
               ],
             ),
             const SizedBox(height: 24),
