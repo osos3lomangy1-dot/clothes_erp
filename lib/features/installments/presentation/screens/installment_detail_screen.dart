@@ -165,7 +165,10 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                       InvoiceItemDetailsEntity(
                         id: contract.id,
                         variantId: contract.id,
-                        productName: 'سلع مشتراة بالتقسيط',
+                        productName: (contract.productDescription != null &&
+                                contract.productDescription!.trim().isNotEmpty)
+                            ? contract.productDescription!.trim()
+                            : 'سلع مشتراة بالتقسيط',
                         color: '',
                         size: '',
                         qty: 1,
@@ -423,6 +426,27 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                               color: Colors.grey.shade700,
                             ),
                           ),
+                        if (contract.productDescription != null &&
+                            contract.productDescription!.trim().isNotEmpty)
+                          Text(
+                            'السلعة: ${contract.productDescription!.trim()}',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        if (contract.contractNotes != null &&
+                            contract.contractNotes!.trim().isNotEmpty)
+                          Text(
+                            'ملاحظات: ${contract.contractNotes!.trim()}',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12,
+                              color: Colors.grey.shade700,
+                            ),
+                          ),
                         TextButton.icon(
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -431,9 +455,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                           ),
                           onPressed: () =>
                               _openEditContactInfoDialog(context, cubit, contract),
-                          icon: const Icon(Icons.contact_phone_outlined, size: 15),
+                          icon: const Icon(Icons.edit_note_rounded, size: 16),
                           label: const Text(
-                            'بيانات التواصل والضامن',
+                            'بيانات العقد والسلعة والضامن',
                             style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
                           ),
                         ),
@@ -608,6 +632,23 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                       ? 'قيمة القسط (${InstallmentCalculator.formatIntervalLabel(contract.intervalDays)})'
                       : 'القسط الشهري التقديري',
                   '${Money(contract.monthlyAmountPiasters).toDisplay()} ج.م',
+                ),
+                _buildMetaItem(
+                  Icons.percent_rounded,
+                  'نسبة وقيمة الفائدة',
+                  () {
+                    if (contract.interestBp <= 0) {
+                      return '0% (بدون فائدة)';
+                    }
+                    final pct = contract.interestBp / 100.0;
+                    final pctStr = pct == pct.roundToDouble()
+                        ? '${pct.toInt()}%'
+                        : '${pct.toStringAsFixed(2)}%';
+                    final interestAmt =
+                        (contract.principalPiasters * contract.interestBp / 10000)
+                            .round();
+                    return '$pctStr (${Money(interestAmt).toDisplay()} ج.م)';
+                  }(),
                 ),
               ],
             ),
@@ -1236,6 +1277,14 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     InstallmentDetailCubit cubit,
     CustomerInstallmentEntity contract,
   ) async {
+    final savedGuarantors = await cubit.getSavedGuarantors(
+      customerId: contract.customerId,
+    );
+    if (!context.mounted) return;
+    final productDescCtrl = TextEditingController(
+      text: contract.productDescription ?? '',
+    );
+    final notesCtrl = TextEditingController(text: contract.contractNotes ?? '');
     final secPhoneCtrl = TextEditingController(text: contract.secondaryPhone ?? '');
     final gNameCtrl = TextEditingController(text: contract.guarantorName ?? '');
     final gPhoneCtrl = TextEditingController(text: contract.guarantorPhone ?? '');
@@ -1243,43 +1292,99 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text(
-          'بيانات التواصل الإضافية والضامن',
+          'بيانات العقد والسلعة والضامن',
           style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
         ),
         content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: secPhoneCtrl,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  labelText: 'رقم هاتف إضافي للعميل (اختياري)',
-                  prefixIcon: Icon(Icons.phone_android_rounded),
-                  border: OutlineInputBorder(),
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: productDescCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'اسم المنتج / بيان السلعة (اختياري)',
+                    hintText: 'مثال: تكييف كاريير 1.5 حصان / طقم ملابس...',
+                    prefixIcon: Icon(Icons.inventory_2_outlined),
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: gNameCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'اسم الضامن (اختياري)',
-                  prefixIcon: Icon(Icons.person_outline_rounded),
-                  border: OutlineInputBorder(),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: notesCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'ملاحظات العقد (اختياري)',
+                    prefixIcon: Icon(Icons.notes_rounded),
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: gPhoneCtrl,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  labelText: 'رقم هاتف الضامن (اختياري)',
-                  prefixIcon: Icon(Icons.verified_user_outlined),
-                  border: OutlineInputBorder(),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: secPhoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'رقم هاتف إضافي للعميل (اختياري)',
+                    prefixIcon: Icon(Icons.phone_android_rounded),
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-              ),
-            ],
+                if (savedGuarantors.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'اختيار من الضامنين المسجلين سابقاً:',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: savedGuarantors.take(8).map((g) {
+                      final label = g.phone.isNotEmpty
+                          ? '${g.name} (${g.phone})'
+                          : g.name;
+                      return ActionChip(
+                        avatar: const Icon(Icons.verified_user_outlined, size: 14),
+                        label: Text(
+                          label,
+                          style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                        ),
+                        onPressed: () {
+                          gNameCtrl.text = g.name;
+                          gPhoneCtrl.text = g.phone;
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: gNameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'اسم الضامن (اختياري)',
+                    prefixIcon: Icon(Icons.person_outline_rounded),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: gPhoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'رقم هاتف الضامن (اختياري)',
+                    prefixIcon: Icon(Icons.verified_user_outlined),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         actions: [
@@ -1299,8 +1404,12 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
         secondaryPhone: secPhoneCtrl.text.trim(),
         guarantorName: gNameCtrl.text.trim(),
         guarantorPhone: gPhoneCtrl.text.trim(),
+        productDescription: productDescCtrl.text.trim(),
+        contractNotes: notesCtrl.text.trim(),
       );
     }
+    productDescCtrl.dispose();
+    notesCtrl.dispose();
     secPhoneCtrl.dispose();
     gNameCtrl.dispose();
     gPhoneCtrl.dispose();

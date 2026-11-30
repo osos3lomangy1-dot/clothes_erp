@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import '../../../../core/utils/arabic_text_helper.dart';
 import '../../domain/entities/supplier_entity.dart';
 import '../../domain/entities/supplier_payment_entity.dart';
 
@@ -25,11 +26,12 @@ class SuppliersState extends Equatable {
     if (searchQuery == null || searchQuery!.trim().isEmpty) {
       return suppliers;
     }
-    final q = searchQuery!.toLowerCase().trim();
+    final q = searchQuery!.trim();
     return suppliers.where((s) {
-      return s.name.toLowerCase().contains(q) ||
+      return ArabicTextHelper.containsNormalized(s.name, q) ||
           (s.phone != null && s.phone!.contains(q)) ||
-          (s.companyName != null && s.companyName!.toLowerCase().contains(q));
+          (s.companyName != null &&
+              ArabicTextHelper.containsNormalized(s.companyName!, q));
     }).toList();
   }
 

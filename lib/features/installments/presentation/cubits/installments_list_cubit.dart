@@ -5,6 +5,7 @@ import 'package:injectable/injectable.dart';
 
 import 'package:dartz/dartz.dart';
 import '../../../../core/errors/failures.dart';
+import '../../../../core/utils/arabic_text_helper.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../domain/entities/bulk_installment_payment_result.dart';
 import '../../domain/entities/customer_installment_entity.dart';
@@ -403,15 +404,29 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
       }).toList();
     }
 
-    // 3. Search Query (Customer name or customer ID or contract ID)
-    final q = query.trim().toLowerCase();
+    // 3. Search Query (Customer name, phone, contract ID, guarantor, or item)
+    final q = query.trim();
     if (q.isNotEmpty) {
+      final lowerQ = q.toLowerCase();
       result = result.where((summary) {
-        final name = summary.customerName.toLowerCase();
-        final id = summary.customerId.toLowerCase();
-        final matchesContractId =
-            summary.contracts.any((c) => c.id.toLowerCase().contains(q));
-        return name.contains(q) || id.contains(q) || matchesContractId;
+        if (ArabicTextHelper.containsNormalized(summary.customerName, q)) {
+          return true;
+        }
+        if (summary.customerPhone.contains(q)) return true;
+        if (summary.customerId.toLowerCase().contains(lowerQ)) return true;
+        return summary.contracts.any(
+          (c) =>
+              c.id.toLowerCase().contains(lowerQ) ||
+              (c.secondaryPhone?.contains(q) ?? false) ||
+              (c.guarantorPhone?.contains(q) ?? false) ||
+              (c.guarantorName != null &&
+                  ArabicTextHelper.containsNormalized(c.guarantorName!, q)) ||
+              (c.productDescription != null &&
+                  ArabicTextHelper.containsNormalized(
+                    c.productDescription!,
+                    q,
+                  )),
+        );
       }).toList();
     }
 

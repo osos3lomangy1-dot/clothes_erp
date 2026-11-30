@@ -210,12 +210,16 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
     String? secondaryPhone,
     String? guarantorName,
     String? guarantorPhone,
+    String? productDescription,
+    String? contractNotes,
   }) async {
     final res = await _facade.updateContractContactInfo(
       contractId: contractId,
       secondaryPhone: secondaryPhone,
       guarantorName: guarantorName,
       guarantorPhone: guarantorPhone,
+      productDescription: productDescription,
+      contractNotes: contractNotes,
     );
     return res.fold(
       (failure) {
@@ -228,6 +232,11 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
       },
     );
   }
+
+  Future<List<({String name, String phone})>> getSavedGuarantors({
+    String? customerId,
+  }) =>
+      _facade.getSavedGuarantors(customerId: customerId);
 
   Future<bool> settleEarly({
     required int waivedInterestPiasters,

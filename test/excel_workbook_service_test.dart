@@ -974,5 +974,40 @@ void main() {
       expect(allocs[2].isPaid, isFalse);
       expect(allocs[3].isPaid, isFalse);
     });
+
+    test('blank remaining cell keeps contract active with 0 OPENING_PAID', () async {
+      final workbook = Excel.createExcel();
+      workbook.delete('Sheet1');
+      final sheet = workbook['عقود التقسيط'];
+      sheet.appendRow([
+        TextCellValue('هاتف العميل'),
+        TextCellValue('اسم العميل'),
+        TextCellValue('إجمالي العقد'),
+        TextCellValue('المقدم'),
+        TextCellValue('نسبة الفائدة'),
+        TextCellValue('عدد الأقساط'),
+        TextCellValue('المتبقي الحالي'),
+      ]);
+      sheet.appendRow([
+        TextCellValue('01099988877'),
+        TextCellValue('عبدالرحمن أحمد'),
+        IntCellValue(10000),
+        IntCellValue(2000),
+        IntCellValue(0),
+        IntCellValue(4),
+        TextCellValue(''),
+      ]);
+      final bytes = Uint8List.fromList(workbook.encode()!);
+      final preview = await service.analyzeMultiSheetWorkbook(bytes);
+      final result = await service.executeWorkbookImport(
+        preview: preview,
+        userId: 'admin-1',
+      );
+      expect(result.installmentsAdded, 1);
+      expect(result.installmentPaymentsAdded, 0);
+      final contract = await db.select(db.customerInstallments).getSingle();
+      expect(contract.status, 'active');
+      expect(contract.remainingPiasters, 800000);
+    });
   });
 }

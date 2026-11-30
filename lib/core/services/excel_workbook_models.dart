@@ -271,12 +271,15 @@ class MigrationInstallmentRow {
   final int intervalDays; // 0 = monthly, > 0 = custom days (e.g. 7, 15)
   final int remainingPiasters;
   final bool remainingWasExplicit;
+  final int? paidPiasters;
   final DateTime startDate;
   final String status; // active, completed, overdue, cancelled
   final String? referenceCode;
   final String? secondaryPhone;
   final String? guarantorName;
   final String? guarantorPhone;
+  final String? productDescription;
+  final String? notes;
 
   const MigrationInstallmentRow({
     required this.rowNumber,
@@ -290,12 +293,15 @@ class MigrationInstallmentRow {
     this.intervalDays = 0,
     required this.remainingPiasters,
     this.remainingWasExplicit = true,
+    this.paidPiasters,
     required this.startDate,
     required this.status,
     this.referenceCode,
     this.secondaryPhone,
     this.guarantorName,
     this.guarantorPhone,
+    this.productDescription,
+    this.notes,
   });
 
   int get principalPiasters => totalPiasters - downPaymentPiasters;

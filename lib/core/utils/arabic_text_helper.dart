@@ -16,6 +16,18 @@ class ArabicTextHelper {
     return s;
   }
 
+  /// Returns true if [target] contains [query] after Arabic normalization,
+  /// also matching compound names with or without spaces (e.g. عبدالرحمن / عبد الرحمن).
+  static bool containsNormalized(String target, String query) {
+    final normQ = normalize(query);
+    if (normQ.isEmpty) return true;
+    final normT = normalize(target);
+    if (normT.contains(normQ)) return true;
+    final compactQ = normQ.replaceAll(' ', '');
+    if (compactQ.isEmpty) return true;
+    return normT.replaceAll(' ', '').contains(compactQ);
+  }
+
   /// Returns true if two strings are identical after Arabic normalization.
   static bool isExactMatch(String a, String b) {
     final normA = normalize(a);

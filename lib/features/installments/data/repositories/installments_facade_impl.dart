@@ -636,6 +636,7 @@ class InstallmentsFacadeImpl
     final existingSecondaryPhone = existing?['secondaryPhone'];
     final existingGuarantorName = existing?['guarantorName'];
     final existingGuarantorPhone = existing?['guarantorPhone'];
+    final existingProductDescription = existing?['productDescription'];
     notes[contractId] = {
       'delivered': delivered,
       'deliveredAt': deliveredAt?.toIso8601String(),
@@ -647,6 +648,7 @@ class InstallmentsFacadeImpl
       'secondaryPhone': ?existingSecondaryPhone,
       'guarantorName': ?existingGuarantorName,
       'guarantorPhone': ?existingGuarantorPhone,
+      'productDescription': ?existingProductDescription,
     };
     final payload = <String, dynamic>{
       'v': _promissoryNotesSchemaVersion,
@@ -744,6 +746,7 @@ class InstallmentsFacadeImpl
             ..where((c) => c.id.isIn(customerIds)))
           .get();
       final nameMap = {for (final c in customerRows) c.id: c.name};
+      final phoneMap = {for (final c in customerRows) c.id: c.phone};
 
       final summaries = byCustomer.entries.map((entry) {
         final contracts = entry.value;
@@ -761,6 +764,7 @@ class InstallmentsFacadeImpl
         return CustomerInstallmentsSummary(
           customerId: entry.key,
           customerName: nameMap[entry.key] ?? fallbackName,
+          customerPhone: phoneMap[entry.key] ?? '',
           contractsCount: contracts.length,
           totalRemainingPiasters: totalRemaining,
           totalMonthlyAmountPiasters: totalMonthly,
@@ -1427,6 +1431,8 @@ class InstallmentsFacadeImpl
     String? secondaryPhone,
     String? guarantorName,
     String? guarantorPhone,
+    String? productDescription,
+    String? contractNotes,
   }) async {
     if (!await _featureGate.isEnabled(FeatureKeys.installments)) {
       return Left(FeatureDisabledFailure(FeatureKeys.installments));
@@ -1445,6 +1451,12 @@ class InstallmentsFacadeImpl
     setOrRemove('secondaryPhone', secondaryPhone);
     setOrRemove('guarantorName', guarantorName);
     setOrRemove('guarantorPhone', guarantorPhone);
+    if (productDescription != null) {
+      setOrRemove('productDescription', productDescription);
+    }
+    if (contractNotes != null) {
+      setOrRemove('contractNotes', contractNotes);
+    }
     metaMap[contractId] = existing;
 
     await _db.into(_db.appMeta).insertOnConflictUpdate(
@@ -1455,6 +1467,53 @@ class InstallmentsFacadeImpl
       ),
     );
     return const Right(unit);
+  }
+
+  @override
+  Future<List<({String name, String phone})>> getSavedGuarantors({
+    String? customerId,
+  }) async {
+    final metaMap = await _loadPromissoryNotes();
+    if (metaMap.isEmpty) return const [];
+
+    Set<String> customerContractIds = const {};
+    if (customerId != null && customerId.isNotEmpty) {
+      final rows = await (_db.select(_db.customerInstallments)
+            ..where(
+              (c) => c.customerId.equals(customerId) & c.deletedAt.isNull(),
+            ))
+          .get();
+      customerContractIds = rows.map((r) => r.id).toSet();
+    }
+
+    final prioritized = <({String name, String phone})>[];
+    final others = <({String name, String phone})>[];
+    final seen = <String>{};
+
+    void addEntry(String contractId, Map<String, dynamic> info) {
+      final name = (info['guarantorName'] as String?)?.trim() ?? '';
+      if (name.isEmpty) return;
+      final phone = (info['guarantorPhone'] as String?)?.trim() ?? '';
+      final key = '${name.toLowerCase()}|$phone';
+      if (!seen.add(key)) return;
+      final item = (name: name, phone: phone);
+      if (customerContractIds.contains(contractId)) {
+        prioritized.add(item);
+      } else {
+        others.add(item);
+      }
+    }
+
+    // Add customer's own contracts first so they always take priority in seen set
+    for (final id in customerContractIds) {
+      final info = metaMap[id];
+      if (info != null) addEntry(id, info);
+    }
+    for (final entry in metaMap.entries) {
+      addEntry(entry.key, entry.value);
+    }
+
+    return [...prioritized, ...others];
   }
 
   // ---------------------------------------------------------------------------
@@ -2158,6 +2217,7 @@ class InstallmentsFacadeImpl
     final String? secondaryPhone = noteInfo?['secondaryPhone'] as String?;
     final String? guarantorName = noteInfo?['guarantorName'] as String?;
     final String? guarantorPhone = noteInfo?['guarantorPhone'] as String?;
+    final String? productDescription = noteInfo?['productDescription'] as String?;
 
     return CustomerInstallmentEntity(
       id: row.id,
@@ -2189,6 +2249,7 @@ class InstallmentsFacadeImpl
       secondaryPhone: secondaryPhone,
       guarantorName: guarantorName,
       guarantorPhone: guarantorPhone,
+      productDescription: productDescription,
     );
   }
 

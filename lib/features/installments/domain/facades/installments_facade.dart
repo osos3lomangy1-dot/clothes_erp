@@ -96,6 +96,14 @@ abstract class InstallmentsFacade {
     String? secondaryPhone,
     String? guarantorName,
     String? guarantorPhone,
+    String? productDescription,
+    String? contractNotes,
+  });
+
+  /// Returns distinct saved guarantors from existing contracts, prioritizing
+  /// guarantors previously associated with [customerId] if provided.
+  Future<List<({String name, String phone})>> getSavedGuarantors({
+    String? customerId,
   });
 
   // Payments

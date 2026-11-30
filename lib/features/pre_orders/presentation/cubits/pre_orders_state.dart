@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import '../../../../core/utils/arabic_text_helper.dart';
 import '../../domain/entities/pre_order_batch_entity.dart';
 import '../../domain/entities/pre_order_entity.dart';
 
@@ -61,14 +62,16 @@ class PreOrdersState extends Equatable {
       list = list.where((o) => o.status == selectedTab).toList();
     }
     if (searchQuery.trim().isNotEmpty) {
-      final q = searchQuery.trim().toLowerCase();
+      final q = searchQuery.trim();
       list = list.where((o) {
-        return o.orderNumber.toLowerCase().contains(q) ||
-            o.customerName.toLowerCase().contains(q) ||
+        return o.orderNumber.toLowerCase().contains(q.toLowerCase()) ||
+            ArabicTextHelper.containsNormalized(o.customerName, q) ||
             o.customerPhone.contains(q) ||
-            (o.agentName?.toLowerCase().contains(q) ?? false) ||
-            (o.trackingNumber?.toLowerCase().contains(q) ?? false) ||
-            (o.notes?.toLowerCase().contains(q) ?? false);
+            (o.agentName != null &&
+                ArabicTextHelper.containsNormalized(o.agentName!, q)) ||
+            (o.trackingNumber?.toLowerCase().contains(q.toLowerCase()) ?? false) ||
+            (o.notes != null &&
+                ArabicTextHelper.containsNormalized(o.notes!, q));
       }).toList();
     }
     return list;

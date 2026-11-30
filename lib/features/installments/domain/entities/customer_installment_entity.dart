@@ -218,6 +218,7 @@ class CustomerInstallmentEntity extends Equatable {
   final String? secondaryPhone;
   final String? guarantorName;
   final String? guarantorPhone;
+  final String? productDescription;
 
   const CustomerInstallmentEntity({
     required this.id,
@@ -249,6 +250,7 @@ class CustomerInstallmentEntity extends Equatable {
     this.secondaryPhone,
     this.guarantorName,
     this.guarantorPhone,
+    this.productDescription,
   });
 
   String statusAt(DateTime now) {
@@ -342,6 +344,7 @@ class CustomerInstallmentEntity extends Equatable {
     String? secondaryPhone,
     String? guarantorName,
     String? guarantorPhone,
+    String? productDescription,
   }) {
     return CustomerInstallmentEntity(
       id: id ?? this.id,
@@ -373,6 +376,7 @@ class CustomerInstallmentEntity extends Equatable {
       secondaryPhone: secondaryPhone ?? this.secondaryPhone,
       guarantorName: guarantorName ?? this.guarantorName,
       guarantorPhone: guarantorPhone ?? this.guarantorPhone,
+      productDescription: productDescription ?? this.productDescription,
     );
   }
 
@@ -407,5 +411,6 @@ class CustomerInstallmentEntity extends Equatable {
         secondaryPhone,
         guarantorName,
         guarantorPhone,
+        productDescription,
       ];
 }

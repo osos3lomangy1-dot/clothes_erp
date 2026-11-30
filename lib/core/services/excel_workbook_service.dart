@@ -301,6 +301,14 @@ class ExcelWorkbookService {
             key: 'guarantorPhone',
             arabicLabel: 'هاتف الضامن',
           ),
+          ExcelFieldSpec(
+            key: 'productDescription',
+            arabicLabel: 'اسم المنتج / البيان',
+          ),
+          ExcelFieldSpec(
+            key: 'notes',
+            arabicLabel: 'ملاحظات',
+          ),
         ];
       case ExcelImportEntity.installmentPayments:
         return const [
@@ -2448,6 +2456,20 @@ class ExcelWorkbookService {
                 'guarantor',
               ])) {
             map['guarantorName'] = i;
+          } else if (map['productDescription'] == null &&
+              _matchesAny(h, [
+                'اسم المنتج',
+                'المنتج',
+                'السلعة',
+                'البيان',
+                'الصنف',
+                'product',
+                'item',
+              ])) {
+            map['productDescription'] = i;
+          } else if (map['notes'] == null &&
+              _matchesAny(h, ['ملاحظات', 'ملاحظة', 'notes', 'note'])) {
+            map['notes'] = i;
           } else if (map['customerPhone'] == null &&
               _matchesAny(h, ['هاتف', 'موبايل', 'تليفون', 'phone', 'mobile']) &&
               !_matchesAny(h, ['اضافي', 'بديل', 'ضامن', 'guarantor', 'secondary'])) {
@@ -3202,6 +3224,7 @@ class ExcelWorkbookService {
       final rawPaidStr = cPaid != null ? _valueAt(row, cPaid) : '';
       final double remainingVal;
       final bool remainingWasExplicit;
+      int? explicitPaidPiasters;
       if (rawRemainingStr.isNotEmpty) {
         remainingVal = _parseDouble(rawRemainingStr);
         remainingWasExplicit = true;
@@ -3219,12 +3242,11 @@ class ExcelWorkbookService {
           );
           continue;
         }
-        remainingVal = totalVal - paidVal;
+        explicitPaidPiasters = (paidVal * 100).round();
+        remainingVal = (totalVal - paidVal).clamp(0.0, double.infinity);
         remainingWasExplicit = false;
-      } else if (cRemaining != null) {
-        remainingVal = 0.0;
-        remainingWasExplicit = true;
       } else {
+        // Blank remaining & paidAmount means unpaid so far (never auto-mark completed).
         remainingVal = totalVal - downVal;
         remainingWasExplicit = false;
       }
@@ -3239,6 +3261,8 @@ class ExcelWorkbookService {
       final guarantorPhone = _normalizePhone(
         _valueAt(row, colMap['guarantorPhone']),
       );
+      final productDescription = _valueAt(row, colMap['productDescription']);
+      final contractNotes = _valueAt(row, colMap['notes']);
 
       if (phone.isEmpty && custName.isEmpty) {
         issues.add(
@@ -3343,11 +3367,15 @@ class ExcelWorkbookService {
           intervalDays: intervalDays,
           remainingPiasters: remainingPiasters,
           remainingWasExplicit: remainingWasExplicit,
+          paidPiasters: explicitPaidPiasters,
           startDate: startDate,
           status: status,
           secondaryPhone: secondaryPhone.isEmpty ? null : secondaryPhone,
           guarantorName: guarantorName.isEmpty ? null : guarantorName,
           guarantorPhone: guarantorPhone.isEmpty ? null : guarantorPhone,
+          productDescription:
+              productDescription.isEmpty ? null : productDescription,
+          notes: contractNotes.isEmpty ? null : contractNotes,
         ),
       );
     }
@@ -3995,9 +4023,12 @@ class ExcelWorkbookService {
                 .fold<int>(0, (sum, payment) => sum + payment.amountPiasters);
         var importedRemaining = row.remainingPiasters;
         if (!row.remainingWasExplicit) {
+          final explicitPaid = row.paidPiasters ?? 0;
+          final effectivePaid = explicitPaid > regularPaymentsForContract
+              ? explicitPaid
+              : regularPaymentsForContract;
           importedRemaining =
-              ((financedTotal - regularPaymentsForContract).clamp(0, financedTotal))
-                  .toInt();
+              ((financedTotal - effectivePaid).clamp(0, financedTotal)).toInt();
         }
 
         await _db
@@ -4031,7 +4062,9 @@ class ExcelWorkbookService {
         if (row.intervalDays > 0 ||
             row.secondaryPhone != null ||
             row.guarantorName != null ||
-            row.guarantorPhone != null) {
+            row.guarantorPhone != null ||
+            row.productDescription != null ||
+            row.notes != null) {
           newInstallmentNotesMeta[contractId] = {
             if (row.intervalDays > 0) 'intervalDays': row.intervalDays,
             if (row.secondaryPhone != null)
@@ -4039,15 +4072,19 @@ class ExcelWorkbookService {
             if (row.guarantorName != null) 'guarantorName': row.guarantorName,
             if (row.guarantorPhone != null)
               'guarantorPhone': row.guarantorPhone,
+            if (row.productDescription != null)
+              'productDescription': row.productDescription,
+            if (row.notes != null) 'contractNotes': row.notes,
           };
         }
 
-        // If no separate installment payment rows were imported for this contract
-        // but remaining < financedTotal, split the prior paid amount into
-        // chronological per-installment OPENING_PAID entries so allocatePaymentsToSchedule
-        // marks the earliest installments paid (instead of rolling excess to the tail).
-        if (regularPaymentsForContract == 0 && financedTotal > importedRemaining) {
-          var remainingPrior = financedTotal - importedRemaining;
+        // Split any prior paid amount not already covered by imported payment rows
+        // into chronological per-installment OPENING_PAID entries so
+        // allocatePaymentsToSchedule marks the earliest installments paid.
+        final priorPaidGap =
+            financedTotal - importedRemaining - regularPaymentsForContract;
+        if (priorPaidGap > 0) {
+          var remainingPrior = priorPaidGap;
           final schedRes = InstallmentCalculator.calculateSchedule(
             principalPiasters: row.totalPiasters,
             durationMonths: row.durationMonths,
@@ -4126,8 +4163,10 @@ class ExcelWorkbookService {
         installmentsAdded++;
       }
 
+      final existingContractPaymentDelta = <String, int>{};
       for (final payment in preview.newInstallmentPayments) {
         var newContractId = newContractIdByOldContractId[payment.contractId];
+        var isExistingContract = false;
         if (newContractId == null) {
           final existingContract = await (_db.select(_db.customerInstallments)
                 ..where(
@@ -4135,6 +4174,7 @@ class ExcelWorkbookService {
                 ))
               .getSingleOrNull();
           newContractId = existingContract?.id;
+          isExistingContract = existingContract != null;
         }
         if (newContractId == null) continue;
         await _db.into(_db.installmentPayments).insert(
@@ -4153,6 +4193,35 @@ class ExcelWorkbookService {
               ),
             );
         installmentPaymentsAdded++;
+        if (isExistingContract &&
+            payment.receiptNumber != 'DOWN_PAYMENT' &&
+            payment.receiptNumber != 'INTEREST_WAIVER' &&
+            payment.paymentMethod != 'waiver') {
+          existingContractPaymentDelta[newContractId] =
+              (existingContractPaymentDelta[newContractId] ?? 0) +
+              payment.amountPiasters;
+        }
+      }
+
+      for (final entry in existingContractPaymentDelta.entries) {
+        final contract = await (_db.select(_db.customerInstallments)
+              ..where((t) => t.id.equals(entry.key)))
+            .getSingleOrNull();
+        if (contract == null) continue;
+        final newRemaining = (contract.remainingPiasters - entry.value)
+            .clamp(0, contract.remainingPiasters)
+            .toInt();
+        await (_db.update(_db.customerInstallments)
+              ..where((t) => t.id.equals(entry.key)))
+            .write(
+          CustomerInstallmentsCompanion(
+            remainingPiasters: drift.Value(newRemaining),
+            status: drift.Value(
+              newRemaining == 0 ? 'completed' : contract.status,
+            ),
+            updatedAt: drift.Value(now),
+          ),
+        );
       }
 
       if (newInstallmentNotesMeta.isNotEmpty) {

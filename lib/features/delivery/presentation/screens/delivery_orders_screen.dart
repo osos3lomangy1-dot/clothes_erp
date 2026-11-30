@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
+import '../../../../core/utils/arabic_text_helper.dart';
 import '../../../../core/utils/money.dart';
 import '../../../../core/widgets/standard_date_filter_chips.dart';
 import '../cubits/delivery_cubit.dart';
@@ -624,14 +625,15 @@ class _DeliveryOrdersListTabState extends State<_DeliveryOrdersListTab> {
               o.providerType != state.providerTypeFilter) {
             return false;
           }
-          final q = state.searchQuery.trim().toLowerCase();
+          final q = state.searchQuery.trim();
           if (q.isEmpty) return true;
-          return o.customerName.toLowerCase().contains(q) ||
+          return ArabicTextHelper.containsNormalized(o.customerName, q) ||
               o.customerPhone.contains(q) ||
-              o.orderRef.toLowerCase().contains(q) ||
-              o.deliveryAddress.toLowerCase().contains(q) ||
-              (o.courierName?.toLowerCase().contains(q) ?? false) ||
-              (o.waybillNumber?.toLowerCase().contains(q) ?? false);
+              o.orderRef.toLowerCase().contains(q.toLowerCase()) ||
+              ArabicTextHelper.containsNormalized(o.deliveryAddress, q) ||
+              (o.courierName != null &&
+                  ArabicTextHelper.containsNormalized(o.courierName!, q)) ||
+              (o.waybillNumber?.toLowerCase().contains(q.toLowerCase()) ?? false);
         }).toList();
 
         return ListView(

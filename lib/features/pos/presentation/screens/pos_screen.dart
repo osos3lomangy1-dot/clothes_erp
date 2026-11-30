@@ -10,6 +10,7 @@ import '../../../../core/database/app_database.dart';
 import '../../../../core/database/branch_provider.dart';
 import '../../../../core/database/tx_writer.dart';
 import '../../../../core/di/injection.dart';
+import '../../../../core/utils/arabic_text_helper.dart';
 import '../../../../core/utils/keyboard_focus_helper.dart';
 import '../../../../core/utils/money.dart';
 import '../../../../core/utils/quantity_guard.dart';
@@ -10046,7 +10047,9 @@ class _AssignCustomerDialogState extends State<_AssignCustomerDialog> {
       } else {
         _filteredCustomers = _allCustomers
             .where(
-              (c) => c.name.toLowerCase().contains(q) || c.phone.contains(q),
+              (c) =>
+                  ArabicTextHelper.containsNormalized(c.name, q) ||
+                  c.phone.contains(q),
             )
             .toList();
       }

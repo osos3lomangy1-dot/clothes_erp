@@ -80,6 +80,18 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
   bool _pinChecked = false;
   bool _isPinSet = true;
   bool _isCurrentUserAdmin = false;
+  List<({String name, String phone})> _savedGuarantors = const [];
+
+  Future<void> _loadSavedGuarantors() async {
+    try {
+      if (!getIt.isRegistered<InstallmentsFacade>()) return;
+      final list = await getIt<InstallmentsFacade>().getSavedGuarantors(
+        customerId: widget.customer?.id,
+      );
+      if (!mounted || list.isEmpty) return;
+      setState(() => _savedGuarantors = list);
+    } catch (_) {}
+  }
 
   void _syncIntervalFromPlan(InstallmentPlanEntity? plan) {
     final days = plan?.intervalDays ?? 0;
@@ -225,6 +237,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
   @override
   void initState() {
     super.initState();
+    _loadSavedGuarantors();
     if (widget.plans.isEmpty) {
       _isCustomMode = true;
       _selectedPlan = null;
@@ -1015,6 +1028,47 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                       isDense: true,
                     ),
                   ),
+                  if (_savedGuarantors.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        'اختيار من الضامنين المسجلين سابقاً:',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: _savedGuarantors.take(8).map((g) {
+                          final label = g.phone.isNotEmpty
+                              ? '${g.name} (${g.phone})'
+                              : g.name;
+                          return ActionChip(
+                            avatar: const Icon(Icons.verified_user_outlined, size: 14),
+                            label: Text(
+                              label,
+                              style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                _guarantorNameCtrl.text = g.name;
+                                _guarantorPhoneCtrl.text = g.phone;
+                              });
+                            },
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   TextField(
                     controller: _guarantorNameCtrl,
