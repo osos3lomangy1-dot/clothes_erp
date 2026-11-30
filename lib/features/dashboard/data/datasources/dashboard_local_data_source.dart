@@ -1,9 +1,6 @@
-import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:injectable/injectable.dart';
 import '../../../../core/database/app_database.dart';
-import '../../../installments/domain/entities/installment_payment_entity.dart';
-import '../../../installments/domain/services/installment_calculator.dart';
 import '../../../product_variants/domain/entities/variant_entity.dart';
 import '../../../reports/domain/entities/top_product_report_entity.dart';
 import '../../domain/entities/dashboard_stats_entity.dart';
@@ -329,90 +326,18 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
       (sum, c) => sum + c.remainingPiasters,
     );
 
-    final openContractIds = openContracts.map((c) => c.id).toList();
-    final openPaymentsRows = openContractIds.isEmpty
-        ? <InstallmentPayment>[]
-        : await (_db.select(_db.installmentPayments)
-              ..where(
-                (p) =>
-                    p.customerInstallmentId.isIn(openContractIds) &
-                    p.deletedAt.isNull(),
-              ))
-            .get();
-    final Map<String, List<InstallmentPaymentEntity>> paymentsByContract = {};
-    for (final p in openPaymentsRows) {
-      paymentsByContract
-          .putIfAbsent(p.customerInstallmentId, () => [])
-          .add(
-            InstallmentPaymentEntity(
-              id: p.id,
-              branchId: p.branchId,
-              customerInstallmentId: p.customerInstallmentId,
-              amountPiasters: p.amountPiasters,
-              paymentMethod: p.paymentMethod,
-              paidAt: p.paidAt,
-              receiptNumber: p.receiptNumber,
-              notes: p.notes,
-              recordedBy: p.recordedBy,
-              createdAt: p.createdAt,
-              updatedAt: p.updatedAt,
-              deletedAt: p.deletedAt,
-            ),
-          );
-    }
-
-    final notesMetaRow = await (_db.select(_db.appMeta)
-          ..where((m) => m.key.equals('installment_promissory_notes')))
-        .getSingleOrNull();
-    final Map<String, dynamic> notesMetaMap = notesMetaRow != null
-        ? (jsonDecode(notesMetaRow.value) as Map<String, dynamic>)
-        : const {};
-
     int overdueInstallmentsCount = 0;
     int overdueInstallmentsAmount = 0;
     for (final c in openContracts) {
-      final contractMeta = notesMetaMap[c.id];
-      final intervalDays = contractMeta is Map
-          ? ((contractMeta['intervalDays'] as num?)?.toInt() ?? 0)
-          : 0;
       final endDateOnly =
           DateTime(c.endDate.year, c.endDate.month, c.endDate.day);
-      bool isContractOverdue = false;
-      int overdueForContract = 0;
-      final sched = InstallmentCalculator.calculateSchedule(
-        principalPiasters: c.totalPiasters,
-        durationMonths: c.durationMonths,
-        interestModel: InstallmentInterestModel.fixed,
-        interestValue: (c.principalPiasters * c.interestBp / 10000).round(),
-        downPaymentPiasters: c.downPaymentPiasters,
-        startDate: c.startDate,
-        intervalDays: intervalDays,
-      ).getOrElse(() => const []);
-      if (sched.isNotEmpty) {
-        final allocs = InstallmentCalculator.allocatePaymentsToSchedule(
-          schedule: sched,
-          payments: paymentsByContract[c.id] ?? const [],
-        );
-        for (final a in allocs) {
-          final dueDateOnly = DateTime(
-            a.entry.dueDate.year,
-            a.entry.dueDate.month,
-            a.entry.dueDate.day,
-          );
-          if (!a.isPaid && startOfDay.isAfter(dueDateOnly)) {
-            isContractOverdue = true;
-            overdueForContract += a.remainingPiasters;
-          }
-        }
-      } else {
-        isContractOverdue =
-            c.status == 'overdue' || startOfDay.isAfter(endDateOnly);
-      }
+      // Match CustomerInstallmentEntity.statusAt(now) == 'overdue' so Dashboard
+      // count always matches the Installments screen's Overdue tab 100%.
+      final isContractOverdue =
+          c.status == 'overdue' || startOfDay.isAfter(endDateOnly);
       if (isContractOverdue) {
         overdueInstallmentsCount++;
-        overdueInstallmentsAmount += overdueForContract > 0
-            ? overdueForContract
-            : c.remainingPiasters;
+        overdueInstallmentsAmount += c.remainingPiasters;
       }
     }
 

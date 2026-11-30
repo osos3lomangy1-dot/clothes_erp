@@ -17,6 +17,7 @@ import '../../../inventory/presentation/screens/inventory_screen.dart';
 import '../../../partners/presentation/screens/partners_screen.dart';
 import '../../../purchases/presentation/screens/purchases_screen.dart';
 import '../../../reports/presentation/screens/reports_screen.dart';
+import '../../../reports/presentation/screens/smart_inventory_reports_screen.dart';
 import '../../../reports/presentation/widgets/payment_method_pie_chart.dart';
 import '../../../reports/presentation/widgets/top_selling_products_widget.dart';
 import '../../../returns/presentation/screens/return_screen.dart';
@@ -955,8 +956,8 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
             : AppColors.surfaceContainer,
         onTap: () => _openDashboardTarget(
           context,
-          title: 'المخزون',
-          screen: const InventoryScreen(),
+          title: 'تقارير المخزون الذكية',
+          screen: const SmartInventoryReportsScreen(),
         ),
       ),
     ];
