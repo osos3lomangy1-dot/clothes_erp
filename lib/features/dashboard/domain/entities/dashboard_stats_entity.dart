@@ -37,6 +37,13 @@ class DashboardStatsEntity extends Equatable {
   final int yesterdayNetProfit; // in piasters
   final int inventoryCostCapitalPiasters; // in piasters
 
+  // Owner & Analyst KPIs (default 0 to preserve test compatibility)
+  final int todayInstallmentsCollected; // in piasters
+  final int monthInstallmentsCollected; // in piasters
+  final int totalInstallmentsOutstanding; // in piasters
+  final int deadStockValuePiasters; // in piasters (no sales in 60+ days)
+  final int deadStockCount;
+
   const DashboardStatsEntity({
     this.todaySales = 0,
     this.todayTransactions = 0,
@@ -62,6 +69,11 @@ class DashboardStatsEntity extends Equatable {
     this.yesterdaySales = 0,
     this.yesterdayNetProfit = 0,
     this.inventoryCostCapitalPiasters = 0,
+    this.todayInstallmentsCollected = 0,
+    this.monthInstallmentsCollected = 0,
+    this.totalInstallmentsOutstanding = 0,
+    this.deadStockValuePiasters = 0,
+    this.deadStockCount = 0,
   });
 
   @override
@@ -90,7 +102,19 @@ class DashboardStatsEntity extends Equatable {
         yesterdaySales,
         yesterdayNetProfit,
         inventoryCostCapitalPiasters,
+        todayInstallmentsCollected,
+        monthInstallmentsCollected,
+        totalInstallmentsOutstanding,
+        deadStockValuePiasters,
+        deadStockCount,
       ];
+
+  /// Net financial position: drawer cash + receivables (installments + credit) - supplier debts
+  int get netFinancialPositionPiasters =>
+      liveDrawerCash +
+      totalInstallmentsOutstanding +
+      totalCustomerCreditDebts -
+      totalSupplierDebts;
 
   /// Net today sales after returns (computed, not stored to avoid breaking old tests)
   int get netTodaySalesAfterReturns => (todaySales - todayReturnsTotal).clamp(0, 1 << 60);

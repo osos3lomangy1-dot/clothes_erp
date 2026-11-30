@@ -9,12 +9,17 @@ import '../../../../core/features/feature_gate.dart';
 import '../../../../core/layout/main_layout.dart';
 import '../../../../core/services/app_update_service.dart';
 import '../../../../core/utils/money.dart';
+import '../../../customers/presentation/screens/customer_screen.dart';
 import '../../../employees/presentation/screens/employee_list_screen.dart';
+import '../../../installments/presentation/screens/installments_list_screen.dart';
 import '../../../inventory/presentation/screens/blind_receive_screen.dart';
+import '../../../inventory/presentation/screens/inventory_screen.dart';
 import '../../../partners/presentation/screens/partners_screen.dart';
+import '../../../purchases/presentation/screens/purchases_screen.dart';
 import '../../../reports/presentation/screens/reports_screen.dart';
 import '../../../reports/presentation/widgets/payment_method_pie_chart.dart';
 import '../../../reports/presentation/widgets/top_selling_products_widget.dart';
+import '../../../returns/presentation/screens/return_screen.dart';
 import '../../../settings/presentation/screens/excel_migration_screen.dart';
 import '../cubits/dashboard_cubit.dart';
 import '../cubits/dashboard_state.dart';
@@ -515,6 +520,11 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
                   // 2. Action & Risk Alerts Center (4 Compact Cards)
                   _buildActionCenterRow(context, stats),
 
+                  const SizedBox(height: 12),
+
+                  // 2b. Owner & Data Analyst Row (Cash Position, Installment Collections, Dead Stock)
+                  _buildOwnerInvestorRow(context, stats),
+
                   const SizedBox(height: 24),
 
                   // 3. Middle Section: Weekly Trend & Payment Methods
@@ -705,6 +715,20 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
     );
   }
 
+  void _openDashboardTarget(
+    BuildContext context, {
+    required String title,
+    required Widget screen,
+  }) {
+    if (!MainLayout.navigateToSidebarScreen(
+      context,
+      title: title,
+      screen: screen,
+    )) {
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+    }
+  }
+
   Widget _buildActionCenterRow(
     BuildContext context,
     DashboardStatsEntity stats,
@@ -722,6 +746,11 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
           bgColor: stats.lowStockCount > 0
               ? AppColors.warningContainer
               : AppColors.surfaceContainer,
+          onTap: () => _openDashboardTarget(
+            context,
+            title: 'المخزون',
+            screen: const InventoryScreen(),
+          ),
         );
 
         final showInstallments =
@@ -740,6 +769,11 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
           bgColor: stats.overdueInstallmentsCount > 0
               ? AppColors.errorContainer
               : AppColors.surfaceContainer,
+          onTap: () => _openDashboardTarget(
+            context,
+            title: 'التقسيط',
+            screen: const InstallmentsListScreen(),
+          ),
         );
 
         final showSuppliers = _suppliersEnabled || stats.totalSupplierDebts > 0;
@@ -750,6 +784,11 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
           icon: Icons.local_shipping_rounded,
           color: AppColors.onSurfaceVariant,
           bgColor: AppColors.surfaceContainer,
+          onTap: () => _openDashboardTarget(
+            context,
+            title: 'المشتريات والموردين',
+            screen: const PurchasesScreen(),
+          ),
         );
 
         final showCustomerCredit =
@@ -765,6 +804,11 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
           bgColor: stats.totalCustomerCreditDebts > 0
               ? AppColors.primary.withValues(alpha: 0.08)
               : AppColors.surfaceContainer,
+          onTap: () => _openDashboardTarget(
+            context,
+            title: 'سجل العملاء',
+            screen: const CustomerScreen(),
+          ),
         );
 
         final alertReturns = _MiniAlertCard(
@@ -778,6 +822,11 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
           bgColor: stats.todayReturnsCount > 0
               ? AppColors.secondary.withValues(alpha: 0.08)
               : AppColors.surfaceContainer,
+          onTap: () => _openDashboardTarget(
+            context,
+            title: 'المرتجعات',
+            screen: const ReturnScreen(),
+          ),
         );
 
         final visibleCards = <Widget>[
@@ -842,6 +891,92 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
             for (int i = 0; i < visibleCards.length; i++) ...[
               if (i > 0) const SizedBox(width: 10),
               Expanded(child: visibleCards[i]),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildOwnerInvestorRow(
+    BuildContext context,
+    DashboardStatsEntity stats,
+  ) {
+    final showInstallments =
+        _installmentsEnabled ||
+        stats.monthInstallmentsCollected > 0 ||
+        stats.totalInstallmentsOutstanding > 0;
+
+    final netPos = stats.netFinancialPositionPiasters;
+    final netPosColor = netPos >= 0 ? AppColors.success : AppColors.error;
+    final netPosBg =
+        netPos >= 0 ? AppColors.successContainer : AppColors.errorContainer;
+
+    final cards = <Widget>[
+      _MiniAlertCard(
+        title: 'صافي المركز المالي',
+        countText: '${Money(netPos).toDisplay()} ج.م',
+        subtext: 'السيولة + المستحقات − الموردين',
+        icon: Icons.account_balance_rounded,
+        color: netPosColor,
+        bgColor: netPosBg,
+        onTap: () => _openDashboardTarget(
+          context,
+          title: 'التقارير',
+          screen: const ReportsScreen(),
+        ),
+      ),
+      if (showInstallments)
+        _MiniAlertCard(
+          title: 'تحصيل الأقساط',
+          countText: '${Money(stats.todayInstallmentsCollected).toDisplay()} ج.م اليوم',
+          subtext:
+              'الشهر: ${Money(stats.monthInstallmentsCollected).toDisplay()} ج.م | متبقي: ${Money(stats.totalInstallmentsOutstanding).toDisplay()}',
+          icon: Icons.event_repeat_rounded,
+          color: AppColors.primary,
+          bgColor: AppColors.primary.withValues(alpha: 0.08),
+          onTap: () => _openDashboardTarget(
+            context,
+            title: 'التقسيط',
+            screen: const InstallmentsListScreen(),
+          ),
+        ),
+      _MiniAlertCard(
+        title: 'مخزون راكد (+60 يوم)',
+        countText: '${stats.deadStockCount} صنف',
+        subtext: '${Money(stats.deadStockValuePiasters).toDisplay()} ج.م بالتكلفة',
+        icon: Icons.hourglass_disabled_rounded,
+        color: stats.deadStockCount > 0
+            ? AppColors.warning
+            : AppColors.onSurfaceVariant,
+        bgColor: stats.deadStockCount > 0
+            ? AppColors.warningContainer
+            : AppColors.surfaceContainer,
+        onTap: () => _openDashboardTarget(
+          context,
+          title: 'المخزون',
+          screen: const InventoryScreen(),
+        ),
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 750) {
+          return Column(
+            children: [
+              for (int i = 0; i < cards.length; i++) ...[
+                if (i > 0) const SizedBox(height: 10),
+                cards[i],
+              ],
+            ],
+          );
+        }
+        return Row(
+          children: [
+            for (int i = 0; i < cards.length; i++) ...[
+              if (i > 0) const SizedBox(width: 12),
+              Expanded(child: cards[i]),
             ],
           ],
         );
@@ -1061,6 +1196,7 @@ class _MiniAlertCard extends StatelessWidget {
   final IconData icon;
   final Color color;
   final Color bgColor;
+  final VoidCallback? onTap;
 
   const _MiniAlertCard({
     required this.title,
@@ -1069,53 +1205,67 @@ class _MiniAlertCard extends StatelessWidget {
     required this.icon,
     required this.color,
     required this.bgColor,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.2)),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: color, size: 22),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Colors.grey.shade700,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  countText,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: color,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  subtext,
-                  style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
+    return Material(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: color.withValues(alpha: 0.2)),
           ),
-        ],
+          child: Row(
+            children: [
+              Icon(icon, color: color, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey.shade700,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      countText,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: color,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      subtext,
+                      style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              if (onTap != null)
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: color.withValues(alpha: 0.6),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart';
 import 'package:injectable/injectable.dart';
 import '../../../../core/database/app_database.dart';
+import '../../../installments/domain/entities/installment_payment_entity.dart';
+import '../../../installments/domain/services/installment_calculator.dart';
 import '../../../product_variants/domain/entities/variant_entity.dart';
 import '../../../reports/domain/entities/top_product_report_entity.dart';
 import '../../domain/entities/dashboard_stats_entity.dart';
@@ -26,14 +28,23 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
     final startOfDay = DateTime(now.year, now.month, now.day);
     final endOfDay = DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
 
-    // 1. Today's sales from Drift (excluding cancelled invoices)
-    final todaySalesRows = await (_db.select(_db.sales)
+    // 1. Today's sales from Drift (excluding cancelled & unrealized installment contracts)
+    final allInstallmentRows = await (_db.select(_db.customerInstallments)
+          ..where((ci) => ci.deletedAt.isNull()))
+        .get();
+    final installmentSaleIds = allInstallmentRows.map((ci) => ci.saleId).toSet();
+
+    final todaySalesRowsRaw = await (_db.select(_db.sales)
           ..where((s) =>
               s.date.isBiggerOrEqualValue(startOfDay) &
               s.date.isSmallerOrEqualValue(endOfDay) &
               s.deletedAt.isNull() &
               s.status.isNotValue('cancelled')))
         .get();
+    final todaySalesRows = todaySalesRowsRaw
+        .where((s) =>
+            !installmentSaleIds.contains(s.id) && s.paymentMethod != 'installment')
+        .toList();
 
     final int todaySales = todaySalesRows.fold<int>(0, (sum, s) => sum + s.total);
     final int todayTransactions = todaySalesRows.length;
@@ -47,7 +58,7 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
       todaySaleIds.add(s.id);
     }
 
-    // 2. Today Cost (COGS) & Expenses -> Net Profit
+    // 2. Today Cost (COGS using costSnapshot at time of sale) & Expenses -> Net Profit
     int todayCost = 0;
     if (todaySaleIds.isNotEmpty) {
       final itemsQuery = _db.select(_db.saleItems).join([
@@ -61,7 +72,7 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
       for (final r in itemsRows) {
         final item = r.readTable(_db.saleItems);
         final variant = r.readTable(_db.productVariants);
-        final unitCost = variant.costPrice > 0 ? variant.costPrice : item.costSnapshot;
+        final unitCost = item.costSnapshot > 0 ? item.costSnapshot : variant.costPrice;
         todayCost += unitCost * item.qty;
       }
     }
@@ -97,18 +108,22 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
       (sum, r) => sum + (r.finalCost - r.partsCost),
     );
 
-    final int todayEstimatedNetProfit =
-        todaySales - todayCost - todayExpenses + todayWalletCommissions + todayRepairProfit;
+    // 3. Today Returns (deducted from P&L revenue & cost)
+    final todayReturnsImpact = await _computeReturnsImpact(
+      start: startOfDay,
+      end: endOfDay,
+      installmentSaleIds: installmentSaleIds,
+    );
+    final int todayReturnsTotal = todayReturnsImpact.refundAmount;
+    final int todayReturnsCount = todayReturnsImpact.count;
+    final int effectiveTodayCost = todayCost - todayReturnsImpact.returnedCost;
 
-    // 3. Today Returns
-    final returnRows = await (_db.select(_db.returns)
-          ..where((r) =>
-              r.date.isBiggerOrEqualValue(startOfDay) &
-              r.date.isSmallerOrEqualValue(endOfDay) &
-              r.deletedAt.isNull()))
-        .get();
-    final int todayReturnsTotal = returnRows.fold<int>(0, (sum, r) => sum + r.refundAmount);
-    final int todayReturnsCount = returnRows.length;
+    final int todayEstimatedNetProfit =
+        (todaySales - todayReturnsTotal) -
+        effectiveTodayCost -
+        todayExpenses +
+        todayWalletCommissions +
+        todayRepairProfit;
 
     // 4. Low stock variants (quantity <= minStock)
     final lowStockQuery = _db.select(_db.productVariants).join([
@@ -293,16 +308,114 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
       }
     }
 
-    // 9. Overdue Installments
-    final overdueInstallmentsQuery = _db.select(_db.customerInstallments)
-      ..where((ci) =>
-          ci.status.equals('active') &
-          ci.endDate.isSmallerThanValue(now) &
-          ci.remainingPiasters.isBiggerThanValue(0) &
-          ci.deletedAt.isNull());
-    final overdueContracts = await overdueInstallmentsQuery.get();
-    final int overdueInstallmentsCount = overdueContracts.length;
-    final int overdueInstallmentsAmount = overdueContracts.fold<int>(0, (sum, c) => sum + c.remainingPiasters);
+    // 9. Overdue Installments (contract overdue OR any unpaid installment due < today)
+    //    + Installment Collections (today / this month, excluding OPENING_PAID & waivers)
+    final openContracts = allInstallmentRows
+        .where(
+          (ci) =>
+              ci.status != 'completed' &&
+              ci.status != 'cancelled' &&
+              ci.status != 'written_off' &&
+              ci.remainingPiasters > 0,
+        )
+        .toList();
+    final int totalInstallmentsOutstanding = openContracts.fold<int>(
+      0,
+      (sum, c) => sum + c.remainingPiasters,
+    );
+
+    final openContractIds = openContracts.map((c) => c.id).toList();
+    final openPaymentsRows = openContractIds.isEmpty
+        ? <InstallmentPayment>[]
+        : await (_db.select(_db.installmentPayments)
+              ..where(
+                (p) =>
+                    p.customerInstallmentId.isIn(openContractIds) &
+                    p.deletedAt.isNull(),
+              ))
+            .get();
+    final Map<String, List<InstallmentPaymentEntity>> paymentsByContract = {};
+    for (final p in openPaymentsRows) {
+      paymentsByContract
+          .putIfAbsent(p.customerInstallmentId, () => [])
+          .add(
+            InstallmentPaymentEntity(
+              id: p.id,
+              branchId: p.branchId,
+              customerInstallmentId: p.customerInstallmentId,
+              amountPiasters: p.amountPiasters,
+              paymentMethod: p.paymentMethod,
+              paidAt: p.paidAt,
+              receiptNumber: p.receiptNumber,
+              notes: p.notes,
+              recordedBy: p.recordedBy,
+              createdAt: p.createdAt,
+              updatedAt: p.updatedAt,
+              deletedAt: p.deletedAt,
+            ),
+          );
+    }
+
+    int overdueInstallmentsCount = 0;
+    int overdueInstallmentsAmount = 0;
+    for (final c in openContracts) {
+      bool isContractOverdue = c.status == 'overdue' || c.endDate.isBefore(now);
+      int overdueForContract = 0;
+      final sched = InstallmentCalculator.calculateSchedule(
+        principalPiasters: c.totalPiasters,
+        durationMonths: c.durationMonths,
+        interestModel: InstallmentInterestModel.fixed,
+        interestValue: (c.principalPiasters * c.interestBp / 10000).round(),
+        downPaymentPiasters: c.downPaymentPiasters,
+        startDate: c.startDate,
+      ).getOrElse(() => const []);
+      if (sched.isNotEmpty) {
+        final allocs = InstallmentCalculator.allocatePaymentsToSchedule(
+          schedule: sched,
+          payments: paymentsByContract[c.id] ?? const [],
+        );
+        for (final a in allocs) {
+          final dueDateOnly = DateTime(
+            a.entry.dueDate.year,
+            a.entry.dueDate.month,
+            a.entry.dueDate.day,
+          );
+          if (!a.isPaid && startOfDay.isAfter(dueDateOnly)) {
+            isContractOverdue = true;
+            overdueForContract += a.remainingPiasters;
+          }
+        }
+      }
+      if (isContractOverdue) {
+        overdueInstallmentsCount++;
+        overdueInstallmentsAmount += overdueForContract > 0
+            ? overdueForContract
+            : c.remainingPiasters;
+      }
+    }
+
+    final startOfMonth = DateTime(now.year, now.month, 1);
+    final monthInstallmentPayments = await (_db.select(_db.installmentPayments)
+          ..where(
+            (p) =>
+                p.paidAt.isBiggerOrEqualValue(startOfMonth) &
+                p.paidAt.isSmallerOrEqualValue(endOfDay) &
+                p.deletedAt.isNull(),
+          ))
+        .get();
+    int todayInstallmentsCollected = 0;
+    int monthInstallmentsCollected = 0;
+    for (final p in monthInstallmentPayments) {
+      if (p.receiptNumber == 'OPENING_PAID' ||
+          p.receiptNumber == 'INTEREST_WAIVER' ||
+          p.paymentMethod == 'waiver') {
+        continue;
+      }
+      monthInstallmentsCollected += p.amountPiasters;
+      if (!p.paidAt.isBefore(startOfDay)) {
+        todayInstallmentsCollected += p.amountPiasters;
+      }
+    }
 
     // 10. Supplier Debts
     final suppliers = await (_db.select(_db.suppliers)..where((s) => s.deletedAt.isNull())).get();
@@ -337,16 +450,20 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
     final netCreditDebt = totalCreditSales - totalCustPayments - totalCreditReturns;
     final int totalCustomerCreditDebts = netCreditDebt < 0 ? 0 : netCreditDebt;
 
-    // 12. Yesterday comparison & Inventory cost capital (Tasks 31 & 32)
+    // 12. Yesterday comparison, Inventory cost capital & Dead stock (60+ days)
     final yesterdayStart = startOfDay.subtract(const Duration(days: 1));
     final yesterdayEnd = endOfDay.subtract(const Duration(days: 1));
-    final yesterdaySalesRows = await (_db.select(_db.sales)
+    final yesterdaySalesRowsRaw = await (_db.select(_db.sales)
           ..where((s) =>
               s.date.isBiggerOrEqualValue(yesterdayStart) &
               s.date.isSmallerOrEqualValue(yesterdayEnd) &
               s.deletedAt.isNull() &
               s.status.isNotValue('cancelled')))
         .get();
+    final yesterdaySalesRows = yesterdaySalesRowsRaw
+        .where((s) =>
+            !installmentSaleIds.contains(s.id) && s.paymentMethod != 'installment')
+        .toList();
     final int yesterdaySales =
         yesterdaySalesRows.fold<int>(0, (sum, s) => sum + s.total);
     final yesterdaySaleIds = yesterdaySalesRows.map((s) => s.id).toList();
@@ -361,10 +478,15 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
       for (final r in yItemsRows) {
         final item = r.readTable(_db.saleItems);
         final variant = r.readTable(_db.productVariants);
-        final unitCost = variant.costPrice > 0 ? variant.costPrice : item.costSnapshot;
+        final unitCost = item.costSnapshot > 0 ? item.costSnapshot : variant.costPrice;
         yesterdayCost += unitCost * item.qty;
       }
     }
+    final yesterdayReturnsImpact = await _computeReturnsImpact(
+      start: yesterdayStart,
+      end: yesterdayEnd,
+      installmentSaleIds: installmentSaleIds,
+    );
     final yesterdayExpensesRows = await (_db.select(_db.expenses)
           ..where((e) =>
               e.kind.equals('operating') &
@@ -395,24 +517,50 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
       (sum, r) => sum + (r.finalCost - r.partsCost),
     );
     final int yesterdayNetProfit =
-        yesterdaySales - yesterdayCost - yesterdayExpenses + yesterdayWalletCommissions + yesterdayRepairProfit;
+        (yesterdaySales - yesterdayReturnsImpact.refundAmount) -
+        (yesterdayCost - yesterdayReturnsImpact.returnedCost) -
+        yesterdayExpenses +
+        yesterdayWalletCommissions +
+        yesterdayRepairProfit;
 
     final stockRows = await (_db.select(_db.productVariants).join([
       innerJoin(_db.products, _db.products.id.equalsExp(_db.productVariants.productId)),
     ])..where(_db.productVariants.deletedAt.isNull() & _db.products.deletedAt.isNull()))
         .get();
+    final sixtyDaysAgo = startOfDay.subtract(const Duration(days: 60));
+    final recentSoldVariantRows = await (_db.select(_db.saleItems).join([
+      innerJoin(_db.sales, _db.sales.id.equalsExp(_db.saleItems.saleId)),
+    ])
+          ..where(
+            _db.sales.date.isBiggerOrEqualValue(sixtyDaysAgo) &
+                _db.sales.deletedAt.isNull() &
+                _db.sales.status.isNotValue('cancelled'),
+          ))
+        .get();
+    final recentSoldVariantIds = recentSoldVariantRows
+        .map((r) => r.readTable(_db.saleItems).variantId)
+        .toSet();
+
     int inventoryCostCapitalPiasters = 0;
+    int deadStockValuePiasters = 0;
+    int deadStockCount = 0;
     for (final r in stockRows) {
       final v = r.readTable(_db.productVariants);
       if (v.quantity > 0 && v.costPrice > 0) {
-        inventoryCostCapitalPiasters += v.quantity * v.costPrice;
+        final stockVal = v.quantity * v.costPrice;
+        inventoryCostCapitalPiasters += stockVal;
+        if (!recentSoldVariantIds.contains(v.id) &&
+            v.createdAt.isBefore(sixtyDaysAgo)) {
+          deadStockValuePiasters += stockVal;
+          deadStockCount++;
+        }
       }
     }
 
     return DashboardStatsEntity(
       todaySales: todaySales,
       todayTransactions: todayTransactions,
-      todayCost: todayCost,
+      todayCost: effectiveTodayCost,
       todayExpenses: todayExpenses,
       todayEstimatedNetProfit: todayEstimatedNetProfit,
       todayReturnsTotal: todayReturnsTotal,
@@ -434,6 +582,79 @@ class DashboardLocalDataSourceImpl implements DashboardLocalDataSource {
       yesterdaySales: yesterdaySales,
       yesterdayNetProfit: yesterdayNetProfit,
       inventoryCostCapitalPiasters: inventoryCostCapitalPiasters,
+      todayInstallmentsCollected: todayInstallmentsCollected,
+      monthInstallmentsCollected: monthInstallmentsCollected,
+      totalInstallmentsOutstanding: totalInstallmentsOutstanding,
+      deadStockValuePiasters: deadStockValuePiasters,
+      deadStockCount: deadStockCount,
+    );
+  }
+
+  Future<({int refundAmount, int returnedCost, int count})> _computeReturnsImpact({
+    required DateTime start,
+    required DateTime end,
+    required Set<String> installmentSaleIds,
+  }) async {
+    final returnsRows = await (_db.select(_db.returns)
+          ..where((r) =>
+              r.date.isBiggerOrEqualValue(start) &
+              r.date.isSmallerOrEqualValue(end) &
+              r.deletedAt.isNull()))
+        .get();
+    final nonInstallmentReturns = returnsRows
+        .where((r) => r.saleId == null || !installmentSaleIds.contains(r.saleId))
+        .toList();
+    if (nonInstallmentReturns.isEmpty) {
+      return (refundAmount: 0, returnedCost: 0, count: 0);
+    }
+    final refundAmount =
+        nonInstallmentReturns.fold<int>(0, (sum, r) => sum + r.refundAmount);
+    final returnIds = nonInstallmentReturns.map((r) => r.id).toList();
+    final retItems = await (_db.select(_db.returnItems)
+          ..where((ri) => ri.returnId.isIn(returnIds)))
+        .get();
+    if (retItems.isEmpty) {
+      return (
+        refundAmount: refundAmount,
+        returnedCost: 0,
+        count: nonInstallmentReturns.length,
+      );
+    }
+
+    final saleItemIds =
+        retItems.map((ri) => ri.saleItemId).whereType<String>().toSet().toList();
+    final Map<String, int> saleItemCostMap = {};
+    if (saleItemIds.isNotEmpty) {
+      final sis = await (_db.select(_db.saleItems)
+            ..where((si) => si.id.isIn(saleItemIds)))
+          .get();
+      for (final si in sis) {
+        saleItemCostMap[si.id] = si.costSnapshot;
+      }
+    }
+
+    final variantIds = retItems.map((ri) => ri.variantId).toSet().toList();
+    final Map<String, int> variantCostMap = {};
+    if (variantIds.isNotEmpty) {
+      final vs = await (_db.select(_db.productVariants)
+            ..where((v) => v.id.isIn(variantIds)))
+          .get();
+      for (final v in vs) {
+        variantCostMap[v.id] = v.costPrice;
+      }
+    }
+
+    int returnedCost = 0;
+    for (final ri in retItems) {
+      final snap =
+          ri.saleItemId != null ? (saleItemCostMap[ri.saleItemId!] ?? 0) : 0;
+      final unitCost = snap > 0 ? snap : (variantCostMap[ri.variantId] ?? 0);
+      returnedCost += unitCost * ri.qty;
+    }
+    return (
+      refundAmount: refundAmount,
+      returnedCost: returnedCost,
+      count: nonInstallmentReturns.length,
     );
   }
 
