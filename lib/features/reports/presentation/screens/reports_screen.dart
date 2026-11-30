@@ -17,6 +17,7 @@ import '../widgets/category_breakdown_donut_chart.dart';
 import '../widgets/daily_trend_line_chart.dart';
 import '../widgets/financial_comparison_bar_chart.dart';
 import '../widgets/most_profitable_products_widget.dart';
+import '../widgets/net_financial_position_chart.dart';
 import '../widgets/payment_method_pie_chart.dart';
 import '../widgets/quick_date_range_bar.dart';
 import '../widgets/top_selling_products_widget.dart';
@@ -876,6 +877,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                         ),
                                       ),
                                     ),
+                                    const SizedBox(height: 24),
+                                    const NetFinancialPositionChart(),
                                   ],
                                 );
                               }
