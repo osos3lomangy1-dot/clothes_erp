@@ -474,7 +474,7 @@ void main() {
               id: 'migrated-pay-1',
               branchId: importedContract.branchId,
               customerInstallmentId: importedContract.id,
-              amountPiasters: 1100,
+              amountPiasters: 165000,
               paymentMethod: 'cash',
               paidAt: DateTime(2026, 6, 20),
               receiptNumber: const drift.Value('RCPT-1'),
