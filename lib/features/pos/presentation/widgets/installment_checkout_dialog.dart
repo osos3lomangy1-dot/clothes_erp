@@ -75,8 +75,26 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
   final _secondaryPhoneCtrl = TextEditingController();
   final _guarantorNameCtrl = TextEditingController();
   final _guarantorPhoneCtrl = TextEditingController();
+  final _downPaymentKey = GlobalKey();
+  final _monthsKey = GlobalKey();
+  final _pinKey = GlobalKey();
   String? _error;
   bool _isValidating = false;
+
+  void _showValidationError(String message, {GlobalKey? targetKey}) {
+    setState(() => _error = message);
+    if (targetKey == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = targetKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 250),
+          alignment: 0.3,
+        );
+      }
+    });
+  }
   bool _pinChecked = false;
   bool _isPinSet = true;
   bool _isCurrentUserAdmin = false;
@@ -300,12 +318,17 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
     final downPaymentPiasters = (downDouble * 100).round();
 
     if (downPaymentPiasters < 0) {
-      setState(() => _error = 'الدفعة المقدمة لا يمكن أن تكون سالبة');
+      _showValidationError(
+        'الدفعة المقدمة لا يمكن أن تكون سالبة',
+        targetKey: _downPaymentKey,
+      );
       return;
     }
     if (downPaymentPiasters >= widget.totalPiasters) {
-      setState(() => _error =
-          'الدفعة المقدمة يجب أن تكون أقل من إجمالي الفاتورة (${Money(widget.totalPiasters).toDisplay()} ج.م)');
+      _showValidationError(
+        'الدفعة المقدمة يجب أن تكون أقل من إجمالي الفاتورة (${Money(widget.totalPiasters).toDisplay()} ج.م)',
+        targetKey: _downPaymentKey,
+      );
       return;
     }
 
@@ -315,19 +338,25 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
     if (_isCustomMode) {
       final months = int.tryParse(_customMonthsCtrl.text.trim());
       if (months == null || months < 1 || months > 120) {
-        setState(() => _error = 'عدد الأقساط يجب أن يكون بين 1 و 120 قسطاً');
+        _showValidationError(
+          'عدد الأقساط يجب أن يكون بين 1 و 120 قسطاً',
+          targetKey: _monthsKey,
+        );
         return;
       }
       final interest = double.tryParse(_customInterestPctCtrl.text.trim());
       if (interest == null || interest < 0 || interest > 200) {
-        setState(() => _error = 'نسبة الفائدة يجب أن تكون بين 0% و 200%');
+        _showValidationError(
+          'نسبة الفائدة يجب أن تكون بين 0% و 200%',
+          targetKey: _monthsKey,
+        );
         return;
       }
       durationMonths = months;
       interestBp = (interest * 100).round();
     } else {
       if (_selectedPlan == null) {
-        setState(() => _error = 'يرجى اختيار خطة تقسيط معتمدة أو التبديل لخطة مخصصة');
+        _showValidationError('يرجى اختيار خطة تقسيط معتمدة أو التبديل لخطة مخصصة');
         return;
       }
       durationMonths = _selectedPlan!.durationMonths;
@@ -338,7 +367,9 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
     if (_selectedIntervalPreset == -1) {
       final parsedDays = int.tryParse(_customIntervalDaysCtrl.text.trim());
       if (parsedDays == null || parsedDays < 1 || parsedDays > 365) {
-        setState(() => _error = 'الفاصل الزمني بين الأقساط يجب أن يكون بين يوم و 365 يوماً');
+        _showValidationError(
+          'الفاصل الزمني بين الأقساط يجب أن يكون بين يوم و 365 يوماً',
+        );
         return;
       }
       intervalDays = parsedDays;
@@ -347,7 +378,10 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
     }
 
     if (widget.pinRequired && _pinCtrl.text.trim().isEmpty) {
-      setState(() => _error = 'الرجاء إدخال الرقم السري (PIN) للمدير');
+      _showValidationError(
+        'الرجاء إدخال الرقم السري (PIN) للمدير',
+        targetKey: _pinKey,
+      );
       return;
     }
 
@@ -365,10 +399,11 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
         );
         if (!mounted) return;
         if (!pinResult.ok) {
-          setState(() {
-            _isValidating = false;
-            _error = pinResult.error ?? 'الرقم السري للمدير غير صحيح';
-          });
+          setState(() => _isValidating = false);
+          _showValidationError(
+            pinResult.error ?? 'الرقم السري للمدير غير صحيح',
+            targetKey: _pinKey,
+          );
           return;
         }
       }
@@ -473,11 +508,16 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
       ),
       content: SizedBox(
         width: 480,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
               // Customer Existing Obligations Alert
               if (widget.customer != null) ...[
                 FutureBuilder<Either<Failure, List<CustomerInstallmentsSummary>>>(
@@ -493,22 +533,22 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                       margin: const EdgeInsets.only(bottom: 14),
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFFFBEB),
+                        color: const Color(0xFFEFF6FF),
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFFFDE68A)),
+                        border: Border.all(color: const Color(0xFFBFDBFE)),
                       ),
                       child: Row(
                         children: [
-                          Icon(Icons.info_outline_rounded, color: Colors.amber.shade800, size: 20),
+                          Icon(Icons.info_outline_rounded, color: Colors.blue.shade700, size: 20),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'العميل لديه ${customerSummary.contractsCount} عقد/عقود نشطة\n'
+                              'للعلم: العميل لديه ${customerSummary.contractsCount} عقد/عقود نشطة (يمكنك إنشاء عقد جديد عادي)\n'
                               'متبقي: ${Money(customerSummary.totalRemainingPiasters).toDisplay()} ج.م | '
                               'قسط شهري: ${Money(customerSummary.totalMonthlyAmountPiasters).toDisplay()} ج.م',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: Colors.amber.shade900,
+                                color: Colors.blue.shade900,
                                 fontFamily: 'Cairo',
                               ),
                             ),
@@ -684,6 +724,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                   children: [
                     Expanded(
                       child: TextField(
+                        key: _monthsKey,
                         controller: _customMonthsCtrl,
                         keyboardType: TextInputType.number,
                         decoration: InputDecoration(
@@ -802,6 +843,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
 
               // Down payment
               TextField(
+                key: _downPaymentKey,
                 controller: _downPaymentCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
@@ -999,6 +1041,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
               ] else if (widget.pinRequired) ...[
                 const SizedBox(height: 14),
                 TextField(
+                  key: _pinKey,
                   controller: _pinCtrl,
                   obscureText: true,
                   keyboardType: TextInputType.number,
@@ -1093,30 +1136,33 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                   const SizedBox(height: 6),
                 ],
               ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: AppColors.errorContainer,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.error_outline_rounded, color: AppColors.error, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _error!,
-                          style: const TextStyle(fontFamily: 'Cairo', color: AppColors.error, fontSize: 12, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ],
-                  ),
+                  ],
                 ),
-              ],
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.errorContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline_rounded, color: AppColors.error, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(fontFamily: 'Cairo', color: AppColors.error, fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
-          ),
+          ],
         ),
       ),
       actions: [
