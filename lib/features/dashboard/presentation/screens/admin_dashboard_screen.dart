@@ -922,11 +922,7 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
         icon: Icons.account_balance_rounded,
         color: netPosColor,
         bgColor: netPosBg,
-        onTap: () => _openDashboardTarget(
-          context,
-          title: 'التقارير',
-          screen: const ReportsScreen(),
-        ),
+        onTap: () => _showNetFinancialPositionAnalysisDialog(context, stats),
       ),
       if (showInstallments)
         _MiniAlertCard(
@@ -983,6 +979,221 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
           ],
         );
       },
+    );
+  }
+
+  Future<void> _showNetFinancialPositionAnalysisDialog(
+    BuildContext context,
+    DashboardStatsEntity stats,
+  ) async {
+    final totalReceivablesAndCash = stats.liveDrawerCash +
+        stats.totalInstallmentsOutstanding +
+        stats.totalCustomerCreditDebts;
+    final netCashAndReceivables = stats.netFinancialPositionPiasters;
+    final totalEquityWithStock =
+        netCashAndReceivables + stats.inventoryCostCapitalPiasters;
+    final deadStockPct = stats.inventoryCostCapitalPiasters > 0
+        ? (stats.deadStockValuePiasters / stats.inventoryCostCapitalPiasters) *
+            100
+        : 0.0;
+    final coverageText = stats.totalSupplierDebts > 0
+        ? '${(totalReceivablesAndCash / stats.totalSupplierDebts).toStringAsFixed(2)}x'
+        : 'مغطى بالكامل';
+
+    Widget rowLine(
+      String label,
+      int amountPiasters, {
+      bool isDeduction = false,
+      bool isHighlight = false,
+    }) {
+      final color = isDeduction
+          ? AppColors.error
+          : (isHighlight ? AppColors.secondary : AppColors.onSurface);
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: isHighlight ? 13.5 : 12.5,
+                  fontWeight: isHighlight ? FontWeight.bold : FontWeight.w500,
+                  color: color,
+                ),
+              ),
+            ),
+            Text(
+              '${isDeduction ? "− " : ""}${Money(amountPiasters).toDisplay()} ج.م',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: isHighlight ? 14 : 12.5,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Icon(Icons.account_balance_rounded, color: AppColors.primary),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'تحليل صافي المركز المالي',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'الأصول المتداولة والمستحقات (لينا)',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                rowLine('السيولة الحالية بالدرج', stats.liveDrawerCash),
+                rowLine(
+                  'مستحقات الأقساط القائمة',
+                  stats.totalInstallmentsOutstanding,
+                ),
+                rowLine(
+                  'مديونيات العملاء الآجلة',
+                  stats.totalCustomerCreditDebts,
+                ),
+                const Divider(height: 16),
+                Text(
+                  'الالتزامات (علينا)',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.error,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                rowLine(
+                  'مديونية الموردين',
+                  stats.totalSupplierDebts,
+                  isDeduction: stats.totalSupplierDebts > 0,
+                ),
+                const Divider(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: (netCashAndReceivables >= 0
+                            ? AppColors.secondary
+                            : AppColors.error)
+                        .withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: (netCashAndReceivables >= 0
+                              ? AppColors.secondary
+                              : AppColors.error)
+                          .withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      rowLine(
+                        'صافي المركز المالي (سيولة + ذمم)',
+                        netCashAndReceivables,
+                        isHighlight: true,
+                      ),
+                      rowLine(
+                        '+ رأس مال المخزون بالتكلفة',
+                        stats.inventoryCostCapitalPiasters,
+                      ),
+                      const Divider(height: 12),
+                      rowLine(
+                        'إجمالي قيمة النشاط شاملة المخزون',
+                        totalEquityWithStock,
+                        isHighlight: true,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'مؤشرات سريعة:',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '• نسبة تغطية التزامات الموردين: $coverageText\n'
+                        '• المخزون الراكد (+60 يوم): ${deadStockPct.toStringAsFixed(1)}% من رأس مال المخزون\n'
+                        '• محصل الأقساط الشهر الحالي: ${Money(stats.monthInstallmentsCollected).toDisplay()} ج.م',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 11.5,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(dlgCtx).pop();
+              _openDashboardTarget(
+                context,
+                title: 'التقارير',
+                screen: const ReportsScreen(),
+              );
+            },
+            child: const Text(
+              'فتح التقارير الشاملة',
+              style: TextStyle(fontFamily: 'Cairo'),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(),
+            child: const Text('إغلاق', style: TextStyle(fontFamily: 'Cairo')),
+          ),
+        ],
+      ),
     );
   }
 
