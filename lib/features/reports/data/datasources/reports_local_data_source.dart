@@ -97,11 +97,12 @@ class ReportsLocalDataSourceImpl implements ReportsLocalDataSource {
     final int repairPartsCost =
         deliveredRepairs.fold<int>(0, (sum, r) => sum + r.partsCost);
 
-    final int effectiveTotalRevenue =
-        totalRevenue + repairRevenue - returnsImpact.refundAmount;
+    final int effectiveTotalRevenue = totalRevenue + repairRevenue;
     final int effectiveTotalCost =
         totalCost + repairPartsCost - returnsImpact.returnedCost;
-    final totalProfit = effectiveTotalRevenue - effectiveTotalCost;
+    final totalProfit =
+        (effectiveTotalRevenue - returnsImpact.refundAmount) -
+        effectiveTotalCost;
 
     // 3. Calculate expenses in this period (operating expenses only)
     final expensesQuery = _db.select(_db.expenses)
@@ -316,11 +317,13 @@ class ReportsLocalDataSourceImpl implements ReportsLocalDataSource {
       0,
       (sum, r) => sum + (r.finalCost - r.partsCost),
     );
-    final int effectivePrevRevenue =
-        previousTotalRevenue - prevReturnsImpact.refundAmount;
+    final int effectivePrevRevenue = previousTotalRevenue;
     final int effectivePrevCost = prevCost - prevReturnsImpact.returnedCost;
     final int previousNetProfit =
-        effectivePrevRevenue - effectivePrevCost - prevExpenses + prevRepairProfit;
+        (effectivePrevRevenue - prevReturnsImpact.refundAmount) -
+        effectivePrevCost -
+        prevExpenses +
+        prevRepairProfit;
 
     // 4d. Inventory cost capital (active stock * costPrice)
     final stockRows = await (_db.select(_db.productVariants).join([
