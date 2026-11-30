@@ -908,9 +908,10 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
         stats.totalInstallmentsOutstanding > 0;
 
     final netPos = stats.netFinancialPositionPiasters;
-    final netPosColor = netPos >= 0 ? AppColors.success : AppColors.error;
-    final netPosBg =
-        netPos >= 0 ? AppColors.successContainer : AppColors.errorContainer;
+    final netPosColor = netPos >= 0 ? AppColors.secondary : AppColors.error;
+    final netPosBg = netPos >= 0
+        ? AppColors.secondary.withValues(alpha: 0.08)
+        : AppColors.errorContainer;
 
     final cards = <Widget>[
       _MiniAlertCard(
@@ -947,10 +948,10 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
         subtext: '${Money(stats.deadStockValuePiasters).toDisplay()} ج.م بالتكلفة',
         icon: Icons.hourglass_disabled_rounded,
         color: stats.deadStockCount > 0
-            ? AppColors.warning
+            ? AppColors.primary
             : AppColors.onSurfaceVariant,
         bgColor: stats.deadStockCount > 0
-            ? AppColors.warningContainer
+            ? AppColors.primary.withValues(alpha: 0.08)
             : AppColors.surfaceContainer,
         onTap: () => _openDashboardTarget(
           context,

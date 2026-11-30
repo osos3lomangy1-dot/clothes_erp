@@ -533,13 +533,19 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                       margin: const EdgeInsets.only(bottom: 14),
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEFF6FF),
+                        color: AppColors.primary.withValues(alpha: 0.08),
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFFBFDBFE)),
+                        border: Border.all(
+                          color: AppColors.primary.withValues(alpha: 0.25),
+                        ),
                       ),
                       child: Row(
                         children: [
-                          Icon(Icons.info_outline_rounded, color: Colors.blue.shade700, size: 20),
+                          Icon(
+                            Icons.info_outline_rounded,
+                            color: AppColors.primary,
+                            size: 20,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
@@ -548,7 +554,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                               'قسط شهري: ${Money(customerSummary.totalMonthlyAmountPiasters).toDisplay()} ج.م',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: Colors.blue.shade900,
+                                color: AppColors.onSurface,
                                 fontFamily: 'Cairo',
                               ),
                             ),

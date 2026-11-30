@@ -4750,7 +4750,7 @@ class _VariantModalState extends State<_VariantModal> {
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: maxStock <= 0
-                        ? AppColors.warning
+                        ? AppColors.secondary
                         : AppColors.primary,
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
