@@ -31,8 +31,8 @@ class ManagerPinService {
   static const _lockedUntilKey = 'installments.pin.locked_until';
   static const _requirePinKey = 'installments.pin.require';
   static const _requireCreditPinKey = 'credit_sales.pin.require';
-  static const int maxAttempts = 5;
-  static const Duration lockoutWindow = Duration(minutes: 15);
+  static const int maxAttempts = 8;
+  static const Duration lockoutWindow = Duration(minutes: 2);
 
   final AppDatabase _db;
   final TxWriter _txWriter;
@@ -138,9 +138,14 @@ class ManagerPinService {
     }
 
     final lockedUntilStr = await _getMeta(_lockedUntilKey);
+    bool lockoutExpired = false;
     if (lockedUntilStr != null && lockedUntilStr.isNotEmpty) {
       final lockedUntil = DateTime.tryParse(lockedUntilStr);
       if (lockedUntil != null && current.isBefore(lockedUntil)) {
+        final remainingSec = lockedUntil.difference(current).inSeconds;
+        final waitMsg = remainingSec >= 60
+            ? '${(remainingSec / 60).ceil()} دقيقة'
+            : '$remainingSec ثانية';
         await _txWriter.write(
           writeFn: () async {},
           branchId: branchId,
@@ -153,7 +158,11 @@ class ManagerPinService {
           auditAction: 'pin_verify_locked',
           payload: '{"operation":"$operation","locked":true}',
         );
-        return PinVerificationResult.lockedOut('الرقم السري مقفل مؤقتاً. حاول لاحقاً.');
+        return PinVerificationResult.lockedOut(
+          'الرقم السري مقفل مؤقتاً. حاول بعد $waitMsg (أو أعد تعيينه من إعدادات المدير).',
+        );
+      } else {
+        lockoutExpired = true;
       }
     }
 
@@ -176,7 +185,8 @@ class ManagerPinService {
     }
 
     final ok = _hash(pin, salt) == hash;
-    final failed = int.tryParse(await _getMeta(_failedKey) ?? '0') ?? 0;
+    final rawFailed = int.tryParse(await _getMeta(_failedKey) ?? '0') ?? 0;
+    final failed = lockoutExpired ? 0 : rawFailed;
 
     if (ok) {
       await _txWriter.write(
@@ -215,9 +225,14 @@ class ManagerPinService {
         payload: '{"operation":"$operation","attempts":$newFailed}',
       );
       if (lock) {
-        return PinVerificationResult.lockedOut('تم قفل الرقم السري بعد محاولات فاشلة متعددة');
+        return const PinVerificationResult.lockedOut(
+          'تم قفل الرقم السري مؤقتاً لمدة دقيقتين بعد 8 محاولات خاطئة',
+        );
       }
-      return const PinVerificationResult.failure('الرقم السري غير صحيح');
+      final left = maxAttempts - newFailed;
+      return PinVerificationResult.failure(
+        'الرقم السري غير صحيح (متبقي $left محاولات)',
+      );
     }
   }
 }
