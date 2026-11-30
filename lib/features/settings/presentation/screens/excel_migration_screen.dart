@@ -8,7 +8,6 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/services/excel_workbook_models.dart';
 import '../../../../core/services/excel_workbook_service.dart';
-import '../../../../core/services/safe_excel_reader.dart';
 
 enum _ImportMode { multiSheetAuto, customColumnMapper }
 
@@ -243,10 +242,7 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
 
   void _showError(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: AppColors.error,
-      ),
+      SnackBar(content: Text(msg), backgroundColor: AppColors.error),
     );
   }
 
@@ -342,8 +338,8 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                   color: i == _step
                       ? AppColors.primary
                       : i < _step
-                          ? Colors.teal.shade50
-                          : Colors.grey.shade100,
+                      ? Colors.teal.shade50
+                      : Colors.grey.shade100,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
@@ -355,8 +351,8 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                     color: i == _step
                         ? Colors.white
                         : i < _step
-                            ? Colors.teal.shade800
-                            : Colors.grey.shade600,
+                        ? Colors.teal.shade800
+                        : Colors.grey.shade600,
                   ),
                 ),
               ),
@@ -382,8 +378,11 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.table_view_rounded,
-                        color: AppColors.primary, size: 28),
+                    Icon(
+                      Icons.table_view_rounded,
+                      color: AppColors.primary,
+                      size: 28,
+                    ),
                     const SizedBox(width: 10),
                     const Expanded(
                       child: Text(
@@ -468,8 +467,9 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
 
   Widget _buildStepConfigureMapping() {
     final inspection = _inspection!;
-    final detectedSheets =
-        inspection.sheets.where((s) => s.detectedEntity != null).toList();
+    final detectedSheets = inspection.sheets
+        .where((s) => s.detectedEntity != null)
+        .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -508,13 +508,15 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                   runSpacing: 8,
                   children: [
                     ChoiceChip(
-                      label: const Text('استيراد تلقائي متعدد الشيتات (قالب بيعة)'),
+                      label: const Text(
+                        'استيراد تلقائي متعدد الشيتات (قالب بيعة)',
+                      ),
                       selected: _mode == _ImportMode.multiSheetAuto,
                       onSelected: detectedSheets.isEmpty
                           ? null
                           : (_) => setState(
-                                () => _mode = _ImportMode.multiSheetAuto,
-                              ),
+                              () => _mode = _ImportMode.multiSheetAuto,
+                            ),
                     ),
                     ChoiceChip(
                       label: const Text('ربط الأعمدة التفاعلي (شيت مخصص)'),
@@ -549,7 +551,9 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                         Icons.check_circle_rounded,
                         color: Colors.teal,
                       ),
-                      title: Text('${s.name}  ←  ${s.detectedEntity!.arabicLabel}'),
+                      title: Text(
+                        '${s.name}  ←  ${s.detectedEntity!.arabicLabel}',
+                      ),
                       subtitle: Text('عدد الصفوف المكتشفة: ${s.dataRowCount}'),
                     ),
                 ],
@@ -562,7 +566,9 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
               color: const Color(0xFFFFFBEB),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: AppColors.warning.withValues(alpha: 0.45)),
+                side: BorderSide(
+                  color: AppColors.warning.withValues(alpha: 0.45),
+                ),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -571,23 +577,37 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.warning_amber_rounded, color: AppColors.warning),
+                        const Icon(
+                          Icons.warning_amber_rounded,
+                          color: AppColors.warning,
+                        ),
                         const SizedBox(width: 8),
                         const Expanded(
                           child: Text(
                             'شيتات لم يتم التعرف عليها تلقائياً (سيتم تجاهلها في الوضع التلقائي):',
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
-                    for (final s in inspection.sheets.where((s) => s.detectedEntity == null))
+                    for (final s in inspection.sheets.where(
+                      (s) => s.detectedEntity == null,
+                    ))
                       ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.table_chart_outlined, color: AppColors.warning),
-                        title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        leading: const Icon(
+                          Icons.table_chart_outlined,
+                          color: AppColors.warning,
+                        ),
+                        title: Text(
+                          s.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
                         subtitle: Text('عدد الصفوف: ${s.dataRowCount}'),
                         trailing: OutlinedButton.icon(
                           icon: const Icon(Icons.link_rounded, size: 16),
@@ -609,8 +629,7 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
               ),
             ),
           ],
-        ]
-        else
+        ] else
           _buildCustomMapperCard(inspection),
         const SizedBox(height: 16),
         Row(
@@ -644,8 +663,8 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
   Widget _buildCustomMapperCard(ExcelWorkbookInspection inspection) {
     final sheet = _selectedSheet ?? inspection.sheets.first;
     final specs = ExcelWorkbookService.fieldSpecsFor(_selectedEntity);
-    final mapping = _mapping ??
-        _service!.suggestMapping(sheet, _selectedEntity);
+    final mapping =
+        _mapping ?? _service!.suggestMapping(sheet, _selectedEntity);
 
     return Card(
       child: Padding(
@@ -678,10 +697,10 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                         .toList(),
                     onChanged: (val) {
                       if (val == null) return;
-                      final chosen = inspection.sheets
-                          .firstWhere((s) => s.name == val);
-                      final entity =
-                          chosen.detectedEntity ?? _selectedEntity;
+                      final chosen = inspection.sheets.firstWhere(
+                        (s) => s.name == val,
+                      );
+                      final entity = chosen.detectedEntity ?? _selectedEntity;
                       setState(() {
                         _selectedSheet = chosen;
                         _selectedEntity = entity;
@@ -738,8 +757,10 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                 ),
                 onChanged: (val) {
                   if (val == null || _service == null) return;
-                  final updated =
-                      _service!.rebuildSheetInfoWithHeaderRow(sheet, val);
+                  final updated = _service!.rebuildSheetInfoWithHeaderRow(
+                    sheet,
+                    val,
+                  );
                   setState(() {
                     _selectedSheet = updated;
                     _mapping = _service!.suggestMapping(
@@ -858,16 +879,8 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
           spacing: 10,
           runSpacing: 10,
           children: [
-            _statBadge(
-              'منتجات جديدة',
-              preview.newProducts.length,
-              Colors.teal,
-            ),
-            _statBadge(
-              'عملاء جدد',
-              preview.newCustomers.length,
-              Colors.indigo,
-            ),
+            _statBadge('منتجات جديدة', preview.newProducts.length, Colors.teal),
+            _statBadge('عملاء جدد', preview.newCustomers.length, Colors.indigo),
             _statBadge(
               'موردين جدد',
               preview.newSuppliers.length,
@@ -1171,11 +1184,7 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
         padding: const EdgeInsets.all(24),
         child: Column(
           children: [
-            const Icon(
-              Icons.verified_rounded,
-              size: 64,
-              color: Colors.teal,
-            ),
+            const Icon(Icons.verified_rounded, size: 64, color: Colors.teal),
             const SizedBox(height: 12),
             const Text(
               'تم استيراد ونقل البيانات بنجاح!',
@@ -1190,11 +1199,23 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                 _statBadge('منتجات أُضيفت', r.productsAdded, Colors.teal),
                 _statBadge('منتجات حُدّثت', r.productsUpdated, Colors.blue),
                 _statBadge('عملاء أُضيفوا', r.customersAdded, Colors.indigo),
-                _statBadge('عملاء حُدّثوا', r.customersUpdated, Colors.blueGrey),
+                _statBadge(
+                  'عملاء حُدّثوا',
+                  r.customersUpdated,
+                  Colors.blueGrey,
+                ),
                 _statBadge('موردين أُضيفوا', r.suppliersAdded, Colors.brown),
-                _statBadge('عقود تقسيط', r.installmentsAdded, Colors.deepPurple),
+                _statBadge(
+                  'عقود تقسيط',
+                  r.installmentsAdded,
+                  Colors.deepPurple,
+                ),
                 if (r.installmentPaymentsAdded > 0)
-                  _statBadge('دفعات أقساط', r.installmentPaymentsAdded, Colors.teal),
+                  _statBadge(
+                    'دفعات أقساط',
+                    r.installmentPaymentsAdded,
+                    Colors.teal,
+                  ),
               ],
             ),
             const SizedBox(height: 24),
@@ -1242,13 +1263,9 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
               color: color,
             ),
           ),
-          Text(
-            label,
-            style: TextStyle(fontSize: 12, color: color),
-          ),
+          Text(label, style: TextStyle(fontSize: 12, color: color)),
         ],
       ),
     );
   }
 }
-
