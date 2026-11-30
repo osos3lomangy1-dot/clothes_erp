@@ -436,8 +436,8 @@ void main() {
     expect(stats.todaySales, 70000);
     expect(stats.todayCost, 40000);
     expect(stats.todayExpenses, 10000);
-    // Net profit = 70,000 (Revenue) - 40,000 (Cost) - 10,000 (Expenses) = 20,000 piasters (200 EGP)
-    expect(stats.todayEstimatedNetProfit, 20000);
+    // Net profit = (70,000 - 5,000 returns) - 40,000 (Cost) - 10,000 (Expenses) = 15,000 piasters
+    expect(stats.todayEstimatedNetProfit, 15000);
 
     // Verify Returns
     expect(stats.todayReturnsCount, 1);
