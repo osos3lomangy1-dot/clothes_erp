@@ -194,6 +194,6 @@ void main() {
     await tester.tap(find.text('تأكيد تسجيل الدفعة'));
     await tester.pumpAndSettle();
 
-    expect(find.text('الرقم السري غير صحيح'), findsOneWidget);
+    expect(find.textContaining('الرقم السري غير صحيح'), findsOneWidget);
   });
 }

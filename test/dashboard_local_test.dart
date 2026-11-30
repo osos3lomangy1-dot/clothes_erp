@@ -414,7 +414,7 @@ void main() {
       id: 'ci_exec_1',
       branchId: branchId,
       customerId: 'cust_1',
-      saleId: saleId,
+      saleId: 'sale_inst_exec_1',
       totalPiasters: 60000,
       downPaymentPiasters: const Value(10000),
       principalPiasters: 50000,

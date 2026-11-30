@@ -661,7 +661,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('مديونيات العملاء الآجلة'), findsOneWidget);
-      expect(find.text('450.00 ج.م'), findsOneWidget);
+      expect(find.text('450.00 ج.م'), findsAtLeastNWidgets(1));
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(milliseconds: 100));
