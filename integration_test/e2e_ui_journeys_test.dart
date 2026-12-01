@@ -28,6 +28,7 @@ import 'package:clothes_erp/features/returns/presentation/screens/return_screen.
 import 'package:clothes_erp/features/settings/presentation/screens/system_settings_screen.dart';
 import 'package:clothes_erp/features/shifts/data/datasources/shift_local_data_source.dart';
 import 'package:clothes_erp/features/shifts/presentation/cubits/shift_cubit.dart';
+import 'package:clothes_erp/features/shifts/presentation/screens/shift_screen.dart';
 import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -372,6 +373,73 @@ void main() {
         errors,
         isEmpty,
         reason: 'Expected zero UI errors/overflows across all main screens',
+      );
+    },
+  );
+
+  testWidgets(
+    'UI Journey 4: Interactive dialogs & tabs in InventoryScreen, CustomerScreen, PurchasesScreen, and ShiftScreen',
+    (tester) async {
+      final errors = <FlutterErrorDetails>[];
+      final prev = FlutterError.onError;
+      FlutterError.onError = (d) {
+        errors.add(d);
+        prev?.call(d);
+      };
+      addTearDown(() => FlutterError.onError = prev);
+
+      final authCubit = getIt<AuthCubit>();
+      final shiftCubit = getIt<ShiftCubit>()..loadShiftData();
+
+      // 1. InventoryScreen render + tab switch
+      await tester.pumpWidget(
+        wrapScreen(authCubit: authCubit, child: const InventoryScreen()),
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+      final allTab = find.byKey(const Key('inventory_tab_all'));
+      if (allTab.evaluate().isNotEmpty) {
+        await tester.tap(allTab);
+        await tester.pumpAndSettle();
+      }
+
+      // 2. CustomerScreen render + open Add Customer dialog & close it
+      await tester.pumpWidget(
+        wrapScreen(authCubit: authCubit, child: const CustomerScreen()),
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+      final addCustBtn = find.byKey(const Key('add_customer_btn'));
+      expect(addCustBtn, findsOneWidget);
+      await tester.tap(addCustBtn);
+      await tester.pumpAndSettle();
+      final cancelBtn = find.text('إلغاء');
+      if (cancelBtn.evaluate().isNotEmpty) {
+        await tester.tap(cancelBtn.last);
+        await tester.pumpAndSettle();
+      }
+
+      // 3. PurchasesScreen render + verify new purchase invoice action exists
+      await tester.pumpWidget(
+        wrapScreen(authCubit: authCubit, child: const PurchasesScreen()),
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+      expect(find.text('فاتورة شراء جديدة'), findsWidgets);
+
+      // 4. ShiftScreen render
+      await tester.pumpWidget(
+        wrapScreen(
+          authCubit: authCubit,
+          extraProviders: [
+            BlocProvider<ShiftCubit>.value(value: shiftCubit),
+          ],
+          child: const ShiftScreen(),
+        ),
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+
+      expect(
+        errors,
+        isEmpty,
+        reason: 'Expected zero UI errors/overflows across interactive screens',
       );
     },
   );
