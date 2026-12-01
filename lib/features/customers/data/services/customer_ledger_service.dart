@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/database/app_database.dart';
 import '../../../../core/services/excel_style_helper.dart';
+import '../../../../core/services/excel_workbook_service.dart';
 import '../../domain/entities/customer_entity.dart';
 
 class CustomerFinancialSummary {
@@ -381,7 +382,16 @@ class CustomerLedgerService {
     if (!outputPath.toLowerCase().endsWith('.xlsx')) {
       outputPath = '$outputPath.xlsx';
     }
-    await File(outputPath).writeAsBytes(bytes, flush: true);
+    try {
+      await File(outputPath).writeAsBytes(bytes, flush: true);
+    } on FileSystemException catch (e) {
+      throw Exception(
+        ExcelWorkbookService.friendlyErrorMessage(
+          e,
+          'تعذر حفظ كشف حساب العميل',
+        ),
+      );
+    }
     return outputPath;
   }
 }

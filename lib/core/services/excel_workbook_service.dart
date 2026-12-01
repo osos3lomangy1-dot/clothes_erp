@@ -2941,7 +2941,7 @@ class ExcelWorkbookService {
               rowNumber: inst.rowNumber,
               severity: ExcelIssueSeverity.warning,
               message:
-                  'شيت «$instSheetName» - صف ${inst.rowNumber}: رقم العقد (${inst.contractId}) موجود مسبقاً في قاعدة البيانات؛ سيتم تخطيه لمنع استيراد نفس الشيت مرتين.',
+                  'شيت «$instSheetName» - صف ${inst.rowNumber}: رقم العقد (${inst.contractId}) موجود مسبقاً — لن تتغير شروط العقد القائم وسيتم ربط الدفعات الجديدة فقط؛ لتعديل بيانات العقد استخدم شاشة تفاصيل العقد داخل البرنامج.',
             ),
           );
           continue;

@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/database/app_database.dart';
 import '../../../../core/services/excel_style_helper.dart';
+import '../../../../core/services/excel_workbook_service.dart';
 
 /// Exports a unified, date-range-filtered Excel workbook containing all
 /// Reports hub sections:
@@ -852,7 +853,16 @@ class ReportsExcelService {
       outputFile = '$outputFile.xlsx';
     }
     final file = File(outputFile);
-    await file.writeAsBytes(bytes);
+    try {
+      await file.writeAsBytes(bytes);
+    } on FileSystemException catch (e) {
+      throw Exception(
+        ExcelWorkbookService.friendlyErrorMessage(
+          e,
+          'تعذر حفظ ملف التقرير',
+        ),
+      );
+    }
     return outputFile;
   }
 

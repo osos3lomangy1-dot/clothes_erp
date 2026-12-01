@@ -8,6 +8,7 @@ import '../../../../core/services/safe_excel_reader.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../../core/services/excel_style_helper.dart';
+import '../../../../core/services/excel_workbook_service.dart';
 import '../../domain/entities/pre_order_batch_entity.dart';
 import '../../domain/entities/pre_order_entity.dart';
 import '../../domain/entities/pre_order_item_entity.dart';
@@ -414,7 +415,16 @@ class PreOrderExcelService {
 
     if (!outputFile.endsWith('.xlsx')) outputFile = '$outputFile.xlsx';
     final file = File(outputFile);
-    await file.writeAsBytes(bytes);
+    try {
+      await file.writeAsBytes(bytes);
+    } on FileSystemException catch (e) {
+      throw Exception(
+        ExcelWorkbookService.friendlyErrorMessage(
+          e,
+          'تعذر حفظ ملف الحجز المسبق',
+        ),
+      );
+    }
     return outputFile;
   }
 

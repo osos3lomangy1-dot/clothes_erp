@@ -8,6 +8,7 @@ import 'package:printing/printing.dart';
 import '../../../../core/constants/retail_sector.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
+import '../../../../core/services/excel_workbook_service.dart';
 import '../../../../core/theme/app_branding.dart';
 import '../../../../core/utils/money.dart';
 import '../../../customers/domain/entities/customer_entity.dart';
@@ -1428,7 +1429,16 @@ class ReceiptPdfService {
           ? savePath
           : '$savePath.pdf';
       final file = File(finalPath);
-      await file.writeAsBytes(pdfBytes);
+      try {
+        await file.writeAsBytes(pdfBytes);
+      } on FileSystemException catch (e) {
+        throw Exception(
+          ExcelWorkbookService.friendlyErrorMessage(
+            e,
+            'تعذر حفظ ملف الـ PDF',
+          ),
+        );
+      }
       return file.path;
     }
     return null;
@@ -2085,7 +2095,16 @@ class ReceiptPdfService {
           ? savePath
           : '$savePath.pdf';
       final file = File(finalPath);
-      await file.writeAsBytes(pdfBytes);
+      try {
+        await file.writeAsBytes(pdfBytes);
+      } on FileSystemException catch (e) {
+        throw Exception(
+          ExcelWorkbookService.friendlyErrorMessage(
+            e,
+            'تعذر حفظ ملف الـ PDF',
+          ),
+        );
+      }
       return file.path;
     }
     return null;
