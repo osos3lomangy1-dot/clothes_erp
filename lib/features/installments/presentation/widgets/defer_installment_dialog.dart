@@ -318,6 +318,19 @@ class _DeferInstallmentDialogState extends State<DeferInstallmentDialog> {
                           style: const TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
                         ),
                       ),
+                    if (widget.isPartiallyPaid && widget.paidPiasters > 0)
+                      RadioListTile<InstallmentDeferralMode>(
+                        value: InstallmentDeferralMode.mergeRemainderIntoLast,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'إقفال القسط على المدفوع وإضافة المتبقي على آخر قسط',
+                          style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          'يُقفل القسط الحالي على ${Money(widget.paidPiasters).toDisplay()} ج.م ويُضاف المتبقي (${Money(widget.entry.amountPiasters - widget.paidPiasters).toDisplay()} ج.م) على قيمة آخر قسط بدون زيادة شهر جديد',
+                          style: const TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                        ),
+                      ),
                   ],
                 ),
               ),

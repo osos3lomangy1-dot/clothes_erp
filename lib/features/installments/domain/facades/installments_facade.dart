@@ -43,6 +43,7 @@ abstract class InstallmentsFacade {
     String? secondaryPhone,
     String? guarantorName,
     String? guarantorPhone,
+    DateTime? firstDueDate,
   });
   Future<Either<Failure, CustomerInstallmentEntity>> getContract(String id);
   Future<Either<Failure, List<CustomerInstallmentEntity>>> listContracts({
@@ -104,6 +105,15 @@ abstract class InstallmentsFacade {
   /// guarantors previously associated with [customerId] if provided.
   Future<List<({String name, String phone})>> getSavedGuarantors({
     String? customerId,
+  });
+
+  /// Applies a non-cash waiver/rounding discount onto an active contract's
+  /// remaining balance (recorded as INTEREST_WAIVER without touching cash drawer).
+  Future<Either<Failure, CustomerInstallmentEntity>> applyWaiverDiscount({
+    required String contractId,
+    required int waiverPiasters,
+    required String reason,
+    required String pin,
   });
 
   // Payments

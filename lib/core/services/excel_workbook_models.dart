@@ -272,6 +272,9 @@ class MigrationInstallmentRow {
   final int remainingPiasters;
   final bool remainingWasExplicit;
   final int? paidPiasters;
+  final int? totalAfterInterestPiasters;
+  final DateTime? firstDueDate;
+  final int waivedPiasters;
   final DateTime startDate;
   final String status; // active, completed, overdue, cancelled
   final String? referenceCode;
@@ -294,6 +297,9 @@ class MigrationInstallmentRow {
     required this.remainingPiasters,
     this.remainingWasExplicit = true,
     this.paidPiasters,
+    this.totalAfterInterestPiasters,
+    this.firstDueDate,
+    this.waivedPiasters = 0,
     required this.startDate,
     required this.status,
     this.referenceCode,

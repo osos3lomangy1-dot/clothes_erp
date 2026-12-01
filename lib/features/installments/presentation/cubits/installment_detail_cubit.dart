@@ -238,6 +238,30 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
   }) =>
       _facade.getSavedGuarantors(customerId: customerId);
 
+  Future<bool> applyWaiverDiscount({
+    required int waiverPiasters,
+    required String reason,
+    required String pin,
+  }) async {
+    emit(state.copyWith(isRescheduling: true, errorMessage: null));
+    final res = await _facade.applyWaiverDiscount(
+      contractId: contractId,
+      waiverPiasters: waiverPiasters,
+      reason: reason,
+      pin: pin,
+    );
+    return res.fold(
+      (failure) {
+        emit(state.copyWith(isRescheduling: false, errorMessage: failure.message));
+        return false;
+      },
+      (_) {
+        load();
+        return true;
+      },
+    );
+  }
+
   Future<bool> settleEarly({
     required int waivedInterestPiasters,
     required String paymentMethod,

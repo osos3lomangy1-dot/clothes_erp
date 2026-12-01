@@ -877,6 +877,29 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
           ),
         if (canPay)
           OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.secondary,
+              side: BorderSide(color: AppColors.secondary),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            icon: const Icon(Icons.discount_outlined, size: 20),
+            label: const Text(
+              'خصم سماح / جبر',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+              ),
+            ),
+            onPressed: state.isRescheduling
+                ? null
+                : () => _openWaiverDiscountDialog(context, cubit, contract),
+          ),
+        if (canPay)
+          OutlinedButton.icon(
             key: const Key('installment_whatsapp_reminder_btn'),
             style: OutlinedButton.styleFrom(
               foregroundColor: const Color(0xFF16A34A),
@@ -1413,6 +1436,131 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     secPhoneCtrl.dispose();
     gNameCtrl.dispose();
     gPhoneCtrl.dispose();
+  }
+
+  Future<void> _openWaiverDiscountDialog(
+    BuildContext context,
+    InstallmentDetailCubit cubit,
+    CustomerInstallmentEntity contract,
+  ) async {
+    final amountCtrl = TextEditingController();
+    final reasonCtrl = TextEditingController(text: 'خصم سماح / جبر مبلغ');
+    final pinCtrl = TextEditingController();
+    String? err;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text(
+            'خصم سماح / جبر مبلغ من المتبقي',
+            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'المتبقي الحالي: ${Money(contract.remainingPiasters).toDisplay()} ج.م (لا يدخل الدرج)',
+                  style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade700),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'مبلغ الخصم (ج.م)',
+                    prefixIcon: Icon(Icons.discount_outlined),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: reasonCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'السبب',
+                    prefixIcon: Icon(Icons.notes_rounded),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: pinCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'الرقم السري (PIN) للمدير',
+                    prefixIcon: Icon(Icons.lock_outline_rounded),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    err!,
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      color: AppColors.error,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final val = double.tryParse(amountCtrl.text.trim()) ?? 0;
+                final piasters = (val * 100).round();
+                if (piasters <= 0 || piasters > contract.remainingPiasters) {
+                  setDlgState(
+                    () => err = 'أدخل مبلغاً أكبر من 0 ولا يتجاوز المتبقي',
+                  );
+                  return;
+                }
+                Navigator.of(ctx).pop(true);
+              },
+              child: const Text('تطبيق الخصم', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final val = double.tryParse(amountCtrl.text.trim()) ?? 0;
+    final piasters = (val * 100).round();
+    final reason = reasonCtrl.text.trim();
+    final pin = pinCtrl.text.trim();
+    amountCtrl.dispose();
+    reasonCtrl.dispose();
+    pinCtrl.dispose();
+
+    if (confirmed == true && piasters > 0 && context.mounted) {
+      final ok = await cubit.applyWaiverDiscount(
+        waiverPiasters: piasters,
+        reason: reason,
+        pin: pin,
+      );
+      if (ok && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'تم خصم ${Money(piasters).toDisplay()} ج.م سماح بنجاح',
+              style: const TextStyle(fontFamily: 'Cairo'),
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _openDeferInstallmentDialog(

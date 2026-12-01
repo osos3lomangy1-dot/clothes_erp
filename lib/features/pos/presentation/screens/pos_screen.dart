@@ -6143,7 +6143,18 @@ class _CartPanelState extends State<_CartPanel> {
       secondaryPhone: config.secondaryPhone,
       guarantorName: config.guarantorName,
       guarantorPhone: config.guarantorPhone,
+      firstDueDate: config.firstDueDate,
     );
+
+    if (config.waivedPiasters > 0 && contractResult.isRight()) {
+      final createdContract = contractResult.getOrElse(() => throw Exception());
+      await getIt<InstallmentsFacade>().applyWaiverDiscount(
+        contractId: createdContract.id,
+        waiverPiasters: config.waivedPiasters,
+        reason: 'خصم سماح / جبر مبلغ عند البيع',
+        pin: config.pin,
+      );
+    }
 
     if (!mounted) return;
 

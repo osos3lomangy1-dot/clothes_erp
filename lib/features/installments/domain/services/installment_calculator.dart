@@ -140,6 +140,7 @@ class InstallmentCalculator {
     required int downPaymentPiasters,
     required DateTime startDate,
     int intervalDays = 0,
+    DateTime? firstDueDate,
   }) {
     if (durationMonths < 1) {
       return const Left(ServerFailure('durationMonths must be >= 1'));
@@ -178,11 +179,19 @@ class InstallmentCalculator {
       allocatedPrincipal += principalPart;
       entries.add(InstallmentScheduleEntry(
         installmentNumber: i,
-        dueDate: addInstallmentInterval(
-          startDate,
-          i,
-          intervalDays: intervalDays,
-        ),
+        dueDate: firstDueDate != null
+            ? (i == 1
+                ? firstDueDate
+                : addInstallmentInterval(
+                    firstDueDate,
+                    i - 1,
+                    intervalDays: intervalDays,
+                  ))
+            : addInstallmentInterval(
+                startDate,
+                i,
+                intervalDays: intervalDays,
+              ),
         amountPiasters: amount,
         principalComponentPiasters: principalPart,
         interestComponentPiasters: interestPart,
@@ -477,6 +486,7 @@ class InstallmentCalculator {
         downPaymentPiasters: contract.downPaymentPiasters,
         startDate: contract.startDate,
         intervalDays: contract.intervalDays,
+        firstDueDate: contract.firstDueDate,
       );
       final schedule = applyDeferralsToSchedule(
         scheduleRes.getOrElse(() => []),
@@ -610,6 +620,45 @@ class InstallmentCalculator {
           for (var i = 0; i < current.length; i++)
             current[i].copyWith(installmentNumber: i + 1),
         ];
+      } else if (d.mode == InstallmentDeferralMode.mergeRemainderIntoLast) {
+        final target = current[targetIdx];
+        final paidPart =
+            (d.paidBeforeDeferralPiasters ?? 0).clamp(0, target.amountPiasters);
+        final remainderPart = target.amountPiasters - paidPart;
+        current[targetIdx] = target.copyWith(
+          amountPiasters: paidPart,
+          principalComponentPiasters: paidPart,
+          interestComponentPiasters: 0,
+        );
+        if (remainderPart > 0) {
+          final lastIdx = current.length - 1;
+          if (lastIdx > targetIdx) {
+            final last = current[lastIdx];
+            current[lastIdx] = last.copyWith(
+              amountPiasters: last.amountPiasters + remainderPart,
+              principalComponentPiasters:
+                  last.principalComponentPiasters + remainderPart,
+              isDeferred: true,
+              deferralReason: d.reason,
+            );
+          } else {
+            current.add(
+              InstallmentScheduleEntry(
+                installmentNumber: current.length + 1,
+                dueDate: addInstallmentInterval(
+                  target.dueDate,
+                  1,
+                  intervalDays: intervalDays,
+                ),
+                amountPiasters: remainderPart,
+                principalComponentPiasters: remainderPart,
+                interestComponentPiasters: 0,
+                isDeferred: true,
+                deferralReason: d.reason,
+              ),
+            );
+          }
+        }
       } else {
         // carryRemainderToEnd: lock target at paid amount, add remainder as new installment at end
         final target = current[targetIdx];

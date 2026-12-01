@@ -309,6 +309,18 @@ class ExcelWorkbookService {
             key: 'notes',
             arabicLabel: 'ملاحظات',
           ),
+          ExcelFieldSpec(
+            key: 'totalAfterInterest',
+            arabicLabel: 'المبلغ بعد النسبة (اختياري)',
+          ),
+          ExcelFieldSpec(
+            key: 'firstDueDate',
+            arabicLabel: 'تاريخ أول قسط (اختياري)',
+          ),
+          ExcelFieldSpec(
+            key: 'waivedAmount',
+            arabicLabel: 'خصم / سماح (ج.م - اختياري)',
+          ),
         ];
       case ExcelImportEntity.installmentPayments:
         return const [
@@ -2478,6 +2490,31 @@ class ExcelWorkbookService {
               _matchesAny(h, ['اسم', 'عميل', 'customer', 'name']) &&
               !_matchesAny(h, ['ضامن', 'guarantor'])) {
             map['customerName'] = i;
+          } else if (map['totalAfterInterest'] == null &&
+              _matchesAny(h, [
+                'المبلغ بعد النسبة',
+                'بعد النسبة',
+                'بعد الفائدة',
+                'الاجمالي بعد الزيادة',
+                'بعد الزيادة',
+                'total after interest',
+              ])) {
+            map['totalAfterInterest'] = i;
+          } else if (map['firstDueDate'] == null &&
+              _matchesAny(h, [
+                'تاريخ اول قسط',
+                'اول قسط',
+                'first due',
+              ])) {
+            map['firstDueDate'] = i;
+          } else if (map['waivedAmount'] == null &&
+              _matchesAny(h, [
+                'خصم سماح',
+                'سماح',
+                'تنازل',
+                'waived',
+              ])) {
+            map['waivedAmount'] = i;
           } else if (map['total'] == null &&
               _matchesAny(h, [
                 'اجمالي',
@@ -3263,6 +3300,15 @@ class ExcelWorkbookService {
       );
       final productDescription = _valueAt(row, colMap['productDescription']);
       final contractNotes = _valueAt(row, colMap['notes']);
+      final rawAfterInterest = _valueAt(row, colMap['totalAfterInterest']);
+      final int? totalAfterInterestPiasters = rawAfterInterest.isEmpty
+          ? null
+          : (_parseDouble(rawAfterInterest) * 100).round();
+      final DateTime? firstDueDate =
+          _parseDate(_valueAt(row, colMap['firstDueDate']));
+      final waivedVal = _parseDouble(_valueAt(row, colMap['waivedAmount']));
+      final int waivedPiasters =
+          waivedVal > 0 ? (waivedVal * 100).round() : 0;
 
       if (phone.isEmpty && custName.isEmpty) {
         issues.add(
@@ -3368,6 +3414,9 @@ class ExcelWorkbookService {
           remainingPiasters: remainingPiasters,
           remainingWasExplicit: remainingWasExplicit,
           paidPiasters: explicitPaidPiasters,
+          totalAfterInterestPiasters: totalAfterInterestPiasters,
+          firstDueDate: firstDueDate,
+          waivedPiasters: waivedPiasters,
           startDate: startDate,
           status: status,
           secondaryPhone: secondaryPhone.isEmpty ? null : secondaryPhone,
@@ -3999,14 +4048,31 @@ class ExcelWorkbookService {
         }
 
         final principal = row.principalPiasters;
-        final interestAmount = (principal * row.interestBp / 10000).round();
+        final int interestAmount;
+        final int effectiveInterestBp;
+        if (row.totalAfterInterestPiasters != null &&
+            row.totalAfterInterestPiasters! >= row.totalPiasters) {
+          interestAmount = row.totalAfterInterestPiasters! - row.totalPiasters;
+          effectiveInterestBp = principal > 0
+              ? ((interestAmount / principal) * 10000).round()
+              : 0;
+        } else {
+          interestAmount = (principal * row.interestBp / 10000).round();
+          effectiveInterestBp = row.interestBp;
+        }
         final financedTotal = principal + interestAmount;
         final monthlyAmount = (financedTotal / row.durationMonths).round();
-        final endDate = InstallmentCalculator.addInstallmentInterval(
-          row.startDate,
-          row.durationMonths,
-          intervalDays: row.intervalDays,
-        );
+        final endDate = row.firstDueDate != null
+            ? InstallmentCalculator.addInstallmentInterval(
+                row.firstDueDate!,
+                row.durationMonths - 1,
+                intervalDays: row.intervalDays,
+              )
+            : InstallmentCalculator.addInstallmentInterval(
+                row.startDate,
+                row.durationMonths,
+                intervalDays: row.intervalDays,
+              );
         final contractId = _uuid.v4();
         if (row.contractId != null && row.contractId!.isNotEmpty) {
           newContractIdByOldContractId[row.contractId!] = contractId;
@@ -4044,7 +4110,7 @@ class ExcelWorkbookService {
                 totalPiasters: row.totalPiasters,
                 downPaymentPiasters: drift.Value(row.downPaymentPiasters),
                 principalPiasters: principal,
-                interestBp: row.interestBp,
+                interestBp: effectiveInterestBp,
                 monthlyAmountPiasters: monthlyAmount,
                 remainingPiasters: importedRemaining,
                 durationMonths: row.durationMonths,
@@ -4064,7 +4130,8 @@ class ExcelWorkbookService {
             row.guarantorName != null ||
             row.guarantorPhone != null ||
             row.productDescription != null ||
-            row.notes != null) {
+            row.notes != null ||
+            row.firstDueDate != null) {
           newInstallmentNotesMeta[contractId] = {
             if (row.intervalDays > 0) 'intervalDays': row.intervalDays,
             if (row.secondaryPhone != null)
@@ -4075,14 +4142,37 @@ class ExcelWorkbookService {
             if (row.productDescription != null)
               'productDescription': row.productDescription,
             if (row.notes != null) 'contractNotes': row.notes,
+            if (row.firstDueDate != null)
+              'firstDueDate': row.firstDueDate!.toIso8601String(),
           };
+        }
+
+        if (row.waivedPiasters > 0) {
+          await _db.into(_db.installmentPayments).insert(
+                InstallmentPaymentsCompanion.insert(
+                  id: _uuid.v4(),
+                  branchId: branchId,
+                  customerInstallmentId: contractId,
+                  amountPiasters: row.waivedPiasters,
+                  paymentMethod: 'waiver',
+                  paidAt: row.startDate,
+                  receiptNumber: const drift.Value('INTEREST_WAIVER'),
+                  notes: const drift.Value('خصم سماح / جبر مبلغ عند الترحيل'),
+                  recordedBy: userId,
+                  createdAt: now,
+                  updatedAt: now,
+                ),
+              );
+          installmentPaymentsAdded++;
         }
 
         // Split any prior paid amount not already covered by imported payment rows
         // into chronological per-installment OPENING_PAID entries so
         // allocatePaymentsToSchedule marks the earliest installments paid.
-        final priorPaidGap =
-            financedTotal - importedRemaining - regularPaymentsForContract;
+        final priorPaidGap = financedTotal -
+            importedRemaining -
+            regularPaymentsForContract -
+            row.waivedPiasters;
         if (priorPaidGap > 0) {
           var remainingPrior = priorPaidGap;
           final schedRes = InstallmentCalculator.calculateSchedule(
@@ -4093,6 +4183,7 @@ class ExcelWorkbookService {
             downPaymentPiasters: row.downPaymentPiasters,
             startDate: row.startDate,
             intervalDays: row.intervalDays,
+            firstDueDate: row.firstDueDate,
           );
           final schedule = schedRes.getOrElse(() => const []);
           if (schedule.isEmpty) {

@@ -309,6 +309,7 @@ class InstallmentsFacadeImpl
     String? secondaryPhone,
     String? guarantorName,
     String? guarantorPhone,
+    DateTime? firstDueDate,
   }) async {
     if (!await _featureGate.isEnabled(FeatureKeys.installments)) {
       return Left(FeatureDisabledFailure(FeatureKeys.installments));
@@ -380,6 +381,7 @@ class InstallmentsFacadeImpl
       downPaymentPiasters: downPaymentPiasters,
       startDate: startDate,
       intervalDays: intervalDays,
+      firstDueDate: firstDueDate,
     );
     if (scheduleResult.isLeft()) {
       return Left(scheduleResult.fold((f) => f, (_) => const ServerFailure('خطأ في حساب جدول الأقساط')));
@@ -390,11 +392,13 @@ class InstallmentsFacadeImpl
     final totalInterest = entries.fold<int>(0, (s, e) => s + e.interestComponentPiasters);
     final monthlyAmount = entries.isNotEmpty ? entries.first.amountPiasters : (financedPrincipal ~/ durationMonths);
     final initialRemaining = financedPrincipal + totalInterest;
-    final endDate = InstallmentCalculator.addInstallmentInterval(
-      startDate,
-      durationMonths,
-      intervalDays: intervalDays,
-    );
+    final endDate = entries.isNotEmpty
+        ? entries.last.dueDate
+        : InstallmentCalculator.addInstallmentInterval(
+            startDate,
+            durationMonths,
+            intervalDays: intervalDays,
+          );
 
     final contractId = const Uuid().v4();
     final branchId = await _branchProvider.getBranchId();
@@ -537,6 +541,7 @@ class InstallmentsFacadeImpl
         }),
       );
       final hasExtraMeta = intervalDays > 0 ||
+          firstDueDate != null ||
           (secondaryPhone != null && secondaryPhone.trim().isNotEmpty) ||
           (guarantorName != null && guarantorName.trim().isNotEmpty) ||
           (guarantorPhone != null && guarantorPhone.trim().isNotEmpty);
@@ -547,6 +552,8 @@ class InstallmentsFacadeImpl
           'deliveredAt': null,
           'hasNote': true,
           if (intervalDays > 0) 'intervalDays': intervalDays,
+          if (firstDueDate != null)
+            'firstDueDate': firstDueDate.toIso8601String(),
           if (secondaryPhone != null && secondaryPhone.trim().isNotEmpty)
             'secondaryPhone': secondaryPhone.trim(),
           if (guarantorName != null && guarantorName.trim().isNotEmpty)
@@ -637,6 +644,7 @@ class InstallmentsFacadeImpl
     final existingGuarantorName = existing?['guarantorName'];
     final existingGuarantorPhone = existing?['guarantorPhone'];
     final existingProductDescription = existing?['productDescription'];
+    final existingFirstDueDate = existing?['firstDueDate'];
     notes[contractId] = {
       'delivered': delivered,
       'deliveredAt': deliveredAt?.toIso8601String(),
@@ -649,6 +657,7 @@ class InstallmentsFacadeImpl
       'guarantorName': ?existingGuarantorName,
       'guarantorPhone': ?existingGuarantorPhone,
       'productDescription': ?existingProductDescription,
+      'firstDueDate': ?existingFirstDueDate,
     };
     final payload = <String, dynamic>{
       'v': _promissoryNotesSchemaVersion,
@@ -1298,6 +1307,9 @@ class InstallmentsFacadeImpl
         1,
         intervalDays: effectiveInterval,
       );
+    } else if (mode == InstallmentDeferralMode.mergeRemainderIntoLast &&
+        currentBuilt.schedule.length > targetAlloc.entry.installmentNumber) {
+      computedNewDue = currentBuilt.schedule.last.dueDate;
     } else {
       var maxDue = currentBuilt.schedule.first.dueDate;
       for (final e in currentBuilt.schedule) {
@@ -1318,7 +1330,8 @@ class InstallmentsFacadeImpl
       originalDueDate: targetAlloc.entry.dueDate,
       newDueDate: computedNewDue,
       paidBeforeDeferralPiasters:
-          mode == InstallmentDeferralMode.carryRemainderToEnd
+          (mode == InstallmentDeferralMode.carryRemainderToEnd ||
+                  mode == InstallmentDeferralMode.mergeRemainderIntoLast)
               ? targetAlloc.totalPaidPiasters
               : null,
     );
@@ -1514,6 +1527,104 @@ class InstallmentsFacadeImpl
     }
 
     return [...prioritized, ...others];
+  }
+
+  @override
+  Future<Either<Failure, CustomerInstallmentEntity>> applyWaiverDiscount({
+    required String contractId,
+    required int waiverPiasters,
+    required String reason,
+    required String pin,
+  }) async {
+    if (!await _featureGate.isEnabled(FeatureKeys.installments)) {
+      return Left(FeatureDisabledFailure(FeatureKeys.installments));
+    }
+    if (waiverPiasters <= 0) {
+      return const Left(ServerFailure('مبلغ الخصم يجب أن يكون أكبر من صفر'));
+    }
+    final cleanReason = reason.trim().isEmpty
+        ? 'خصم سماح / جبر مبلغ'
+        : reason.trim();
+
+    final pinResult = await _pinService.verifyPin(
+      pin: pin,
+      operation: 'waiver_discount',
+    );
+    if (!pinResult.ok) {
+      return Left(AuthFailure(pinResult.error ?? 'الرقم السري للمدير غير صحيح'));
+    }
+
+    final existingRes = await getContract(contractId);
+    if (existingRes.isLeft()) {
+      return Left(
+        existingRes.fold((f) => f, (_) => const ServerFailure('العقد غير موجود')),
+      );
+    }
+    final contract = existingRes.getOrElse(() => throw Exception());
+    if (contract.status == 'completed' ||
+        contract.status == 'cancelled' ||
+        contract.status == 'written_off') {
+      return const Left(
+        ServerFailure('لا يمكن تطبيق خصم سماح على عقد منتهي أو ملغي'),
+      );
+    }
+    if (waiverPiasters > contract.remainingPiasters) {
+      return const Left(
+        ServerFailure('مبلغ الخصم أكبر من المتبقي الحالي في العقد'),
+      );
+    }
+
+    final branchId = await _branchProvider.getBranchId();
+    final user = await _auth.getCachedUser();
+    final userId = user?.id ?? 'unknown';
+    final now = DateTime.now();
+    final newRemaining =
+        (contract.remainingPiasters - waiverPiasters).clamp(0, contract.remainingPiasters);
+    final newStatus = newRemaining == 0 ? 'completed' : contract.status;
+    final paymentId = const Uuid().v4();
+
+    await _txWriter.write(
+      writeFn: () async {
+        await _db.into(_db.installmentPayments).insert(
+          InstallmentPaymentsCompanion.insert(
+            id: paymentId,
+            branchId: branchId,
+            customerInstallmentId: contractId,
+            amountPiasters: waiverPiasters,
+            paymentMethod: 'waiver',
+            paidAt: now,
+            receiptNumber: const Value('INTEREST_WAIVER'),
+            notes: Value('خصم سماح: $cleanReason'),
+            recordedBy: userId,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        await (_db.update(_db.customerInstallments)
+              ..where((t) => t.id.equals(contractId)))
+            .write(
+          CustomerInstallmentsCompanion(
+            remainingPiasters: Value(newRemaining),
+            status: Value(newStatus),
+            updatedAt: Value(now),
+          ),
+        );
+      },
+      branchId: branchId,
+      entity: 'customer_installments',
+      entityId: contractId,
+      operation: 'waiver_discount',
+      userId: userId,
+      oldValue: '${contract.remainingPiasters}',
+      newValue: '$newRemaining',
+      auditAction: 'installment_waiver_discount',
+      payload: jsonEncode({
+        'waiverPiasters': waiverPiasters,
+        'reason': cleanReason,
+      }),
+    );
+
+    return getContract(contractId);
   }
 
   // ---------------------------------------------------------------------------
@@ -2218,6 +2329,9 @@ class InstallmentsFacadeImpl
     final String? guarantorName = noteInfo?['guarantorName'] as String?;
     final String? guarantorPhone = noteInfo?['guarantorPhone'] as String?;
     final String? productDescription = noteInfo?['productDescription'] as String?;
+    final rawFirstDue = noteInfo?['firstDueDate'] as String?;
+    final DateTime? firstDueDate =
+        rawFirstDue != null ? DateTime.tryParse(rawFirstDue) : null;
 
     return CustomerInstallmentEntity(
       id: row.id,
@@ -2250,6 +2364,7 @@ class InstallmentsFacadeImpl
       guarantorName: guarantorName,
       guarantorPhone: guarantorPhone,
       productDescription: productDescription,
+      firstDueDate: firstDueDate,
     );
   }
 

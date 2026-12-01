@@ -121,6 +121,10 @@ enum InstallmentDeferralMode {
   /// Lock a partially-paid installment at what was paid and add the unpaid
   /// remainder as a new installment after the last installment of the contract.
   carryRemainderToEnd,
+
+  /// Lock a partially-paid installment at what was paid and merge the unpaid
+  /// remainder onto the existing last installment of the contract.
+  mergeRemainderIntoLast,
 }
 
 class InstallmentDeferralRecord extends Equatable {
@@ -219,6 +223,7 @@ class CustomerInstallmentEntity extends Equatable {
   final String? guarantorName;
   final String? guarantorPhone;
   final String? productDescription;
+  final DateTime? firstDueDate;
 
   const CustomerInstallmentEntity({
     required this.id,
@@ -251,6 +256,7 @@ class CustomerInstallmentEntity extends Equatable {
     this.guarantorName,
     this.guarantorPhone,
     this.productDescription,
+    this.firstDueDate,
   });
 
   String statusAt(DateTime now) {
@@ -345,6 +351,7 @@ class CustomerInstallmentEntity extends Equatable {
     String? guarantorName,
     String? guarantorPhone,
     String? productDescription,
+    DateTime? firstDueDate,
   }) {
     return CustomerInstallmentEntity(
       id: id ?? this.id,
@@ -377,6 +384,7 @@ class CustomerInstallmentEntity extends Equatable {
       guarantorName: guarantorName ?? this.guarantorName,
       guarantorPhone: guarantorPhone ?? this.guarantorPhone,
       productDescription: productDescription ?? this.productDescription,
+      firstDueDate: firstDueDate ?? this.firstDueDate,
     );
   }
 
@@ -412,5 +420,6 @@ class CustomerInstallmentEntity extends Equatable {
         guarantorName,
         guarantorPhone,
         productDescription,
+        firstDueDate,
       ];
 }

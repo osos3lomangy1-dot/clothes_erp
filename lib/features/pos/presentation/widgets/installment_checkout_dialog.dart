@@ -26,6 +26,8 @@ class InstallmentCheckoutConfig {
   final String? secondaryPhone;
   final String? guarantorName;
   final String? guarantorPhone;
+  final DateTime? firstDueDate;
+  final int waivedPiasters;
 
   const InstallmentCheckoutConfig({
     this.planId,
@@ -39,6 +41,8 @@ class InstallmentCheckoutConfig {
     this.secondaryPhone,
     this.guarantorName,
     this.guarantorPhone,
+    this.firstDueDate,
+    this.waivedPiasters = 0,
   });
 }
 
@@ -75,6 +79,8 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
   final _secondaryPhoneCtrl = TextEditingController();
   final _guarantorNameCtrl = TextEditingController();
   final _guarantorPhoneCtrl = TextEditingController();
+  final _waiverCtrl = TextEditingController(text: '0');
+  DateTime? _customFirstDueDate;
   final _downPaymentKey = GlobalKey();
   final _monthsKey = GlobalKey();
   final _pinKey = GlobalKey();
@@ -316,6 +322,8 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
   Future<void> _submit() async {
     final downDouble = double.tryParse(_downPaymentCtrl.text.trim()) ?? 0;
     final downPaymentPiasters = (downDouble * 100).round();
+    final waiverDouble = double.tryParse(_waiverCtrl.text.trim()) ?? 0;
+    final waivedPiasters = waiverDouble > 0 ? (waiverDouble * 100).round() : 0;
 
     if (downPaymentPiasters < 0) {
       _showValidationError(
@@ -431,6 +439,8 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
         guarantorPhone: _guarantorPhoneCtrl.text.trim().isNotEmpty
             ? _guarantorPhoneCtrl.text.trim()
             : null,
+        firstDueDate: _customFirstDueDate,
+        waivedPiasters: waivedPiasters,
       ),
     );
   }
@@ -970,13 +980,50 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Expanded(
-                          child: Text('تاريخ أول قسط:', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade600)),
+                          child: Text('تاريخ أول قسط (اضغط للتعديل):', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade600)),
                         ),
-                        Text(
-                          DateFormat('yyyy/MM/dd').format(firstDueDate),
-                          style: TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold, color: Colors.teal.shade700),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () async {
+                            final now = DateTime.now();
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _customFirstDueDate ?? firstDueDate,
+                              firstDate: DateTime(now.year, now.month, now.day),
+                              lastDate: DateTime(now.year + 5),
+                            );
+                            if (picked != null) {
+                              setState(() => _customFirstDueDate = picked);
+                            }
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.edit_calendar_rounded, size: 14, color: AppColors.secondary),
+                                const SizedBox(width: 4),
+                                Text(
+                                  DateFormat('yyyy/MM/dd').format(_customFirstDueDate ?? firstDueDate),
+                                  style: TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.secondary),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _waiverCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'خصم سماح / جبر مبلغ من الإجمالي (ج.م - اختياري)',
+                        prefixIcon: const Icon(Icons.discount_outlined, size: 18),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        isDense: true,
+                      ),
                     ),
                     const Divider(height: 12),
                     Row(
