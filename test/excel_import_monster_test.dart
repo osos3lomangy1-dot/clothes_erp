@@ -1,0 +1,591 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:clothes_erp/core/database/app_database.dart';
+import 'package:clothes_erp/core/database/branch_provider.dart';
+import 'package:clothes_erp/core/database/tx_writer.dart';
+import 'package:clothes_erp/core/services/excel_workbook_models.dart';
+import 'package:clothes_erp/core/services/excel_workbook_service.dart';
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/native.dart';
+import 'package:excel/excel.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Uint8List _encodeExcel(Excel excel) {
+  final bytes = excel.encode();
+  expect(bytes, isNotNull);
+  return Uint8List.fromList(bytes!);
+}
+
+void main() {
+  late AppDatabase db;
+  late TxWriter tx;
+  late BranchProvider bp;
+  late ExcelWorkbookService service;
+
+  setUp(() async {
+    db = AppDatabase(NativeDatabase.memory());
+    tx = TxWriter(db);
+    bp = BranchProvider(db);
+    service = ExcelWorkbookService(db, bp, tx);
+  });
+
+  tearDown(() async {
+    await db.close();
+  });
+
+  group('Excel Import Monster Suite', () {
+    test(
+      'A) Full Multi-Sheet Round-Trip: Arabic numerals, phone normalization, 4 contract modes, multi-payments, waiver & expenses',
+      () async {
+        final excel = Excel.createExcel();
+        excel.delete('Sheet1');
+
+        // 1. المنتجات_والمخزون (Arabic-Indic numerals ١٢٠٫٥٠)
+        final prodSheet = excel[ExcelWorkbookService.sheetProducts];
+        prodSheet.appendRow([
+          TextCellValue('اسم الصنف'),
+          TextCellValue('التصنيف'),
+          TextCellValue('كود الصنف (SKU)'),
+          TextCellValue('المقاس'),
+          TextCellValue('اللون'),
+          TextCellValue('سعر التكلفة (ج.م)'),
+          TextCellValue('سعر البيع (ج.م)'),
+          TextCellValue('الكمية'),
+          TextCellValue('حد الطلب'),
+        ]);
+        prodSheet.appendRow([
+          TextCellValue('جاكيت شتوي مستورد'),
+          TextCellValue('جواكت'),
+          TextCellValue('JKT-AR-01'),
+          TextCellValue('XL'),
+          TextCellValue('زيتي'),
+          TextCellValue('١٢٠٫٥٠'),
+          TextCellValue('٢٥٠٫٠٠'),
+          TextCellValue('١٥'),
+          TextCellValue('٣'),
+        ]);
+
+        // 2. العملاء (missing leading zero + scientific notation)
+        final custSheet = excel[ExcelWorkbookService.sheetCustomers];
+        custSheet.appendRow([
+          TextCellValue('هاتف العميل'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('النوع'),
+        ]);
+        custSheet.appendRow([
+          TextCellValue('1012345678'),
+          TextCellValue('محمد علي'),
+          TextCellValue('قطاعي'),
+        ]);
+        custSheet.appendRow([
+          TextCellValue('1.098765432E+9'),
+          TextCellValue('سارة حسن'),
+          TextCellValue('جملة'),
+        ]);
+
+        // 3. الموردين
+        final supSheet = excel[ExcelWorkbookService.sheetSuppliers];
+        supSheet.appendRow([
+          TextCellValue('اسم المورد'),
+          TextCellValue('الهاتف'),
+          TextCellValue('الشركة'),
+          TextCellValue('الرصيد المستحق (ج.م)'),
+        ]);
+        supSheet.appendRow([
+          TextCellValue('مورد النيل'),
+          TextCellValue('01122334455'),
+          TextCellValue('شركة النيل للملابس'),
+          DoubleCellValue(1500.0),
+        ]);
+
+        // 4. عقود_التقسيط (Types 1, 2, 3)
+        final instSheet = excel[ExcelWorkbookService.sheetInstallments];
+        instSheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('هاتف العميل'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('أصل المبلغ قبل التقسيط / الكاش (ج.م)'),
+          TextCellValue('المقدم (ج.م)'),
+          TextCellValue('نسبة الفائدة (%)'),
+          TextCellValue('عدد الأقساط'),
+          TextCellValue('دورية السداد (أيام)'),
+          TextCellValue('المتبقي الحالي (ج.م)'),
+          TextCellValue('تاريخ البداية'),
+          TextCellValue('الحالة'),
+          TextCellValue('الإجمالي بعد الفائدة (ج.م - اختياري يغني عن النسبة)'),
+          TextCellValue('تاريخ أول قسط (اختياري)'),
+          TextCellValue('خصم / سماح (ج.م - اختياري)'),
+        ]);
+        // Type 1: standard % interest
+        instSheet.appendRow([
+          TextCellValue('C-M1'),
+          TextCellValue('1012345678'),
+          TextCellValue('محمد علي'),
+          DoubleCellValue(2400),
+          DoubleCellValue(400),
+          DoubleCellValue(10),
+          IntCellValue(4),
+          IntCellValue(30),
+          TextCellValue(''),
+          TextCellValue('2026-06-01'),
+          TextCellValue('نشط'),
+          TextCellValue(''),
+          TextCellValue(''),
+          TextCellValue(''),
+        ]);
+        // Type 2: principal + totalAfterInterest, interest % left blank
+        instSheet.appendRow([
+          TextCellValue('C-M2'),
+          TextCellValue('1.098765432E+9'),
+          TextCellValue('سارة حسن'),
+          DoubleCellValue(2000),
+          DoubleCellValue(0),
+          TextCellValue(''),
+          IntCellValue(4),
+          IntCellValue(30),
+          TextCellValue(''),
+          TextCellValue('2026-06-01'),
+          TextCellValue('نشط'),
+          DoubleCellValue(2400),
+          TextCellValue(''),
+          TextCellValue(''),
+        ]);
+        // Type 3: principal + totalAfterInterest + waiver + custom firstDueDate
+        instSheet.appendRow([
+          TextCellValue('C-M3'),
+          TextCellValue('01012345678'),
+          TextCellValue('محمد علي'),
+          DoubleCellValue(3000),
+          DoubleCellValue(500),
+          TextCellValue(''),
+          IntCellValue(5),
+          IntCellValue(30),
+          TextCellValue(''),
+          TextCellValue('2026-06-01'),
+          TextCellValue('نشط'),
+          DoubleCellValue(3000),
+          TextCellValue('2026-07-15'),
+          DoubleCellValue(100),
+        ]);
+
+        // 5. دفعات_التقسيط (multiple payments for C-M1)
+        final paySheet = excel[ExcelWorkbookService.sheetInstallmentPayments];
+        paySheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('تاريخ الدفع'),
+          TextCellValue('المبلغ (ج.م)'),
+          TextCellValue('طريقة الدفع'),
+          TextCellValue('رقم الإيصال'),
+        ]);
+        paySheet.appendRow([
+          TextCellValue('C-M1'),
+          TextCellValue('محمد علي'),
+          TextCellValue('2026-06-15'),
+          DoubleCellValue(300),
+          TextCellValue('نقدي'),
+          TextCellValue('R-101'),
+        ]);
+        paySheet.appendRow([
+          TextCellValue('C-M1'),
+          TextCellValue('محمد علي'),
+          TextCellValue('2026-06-25'),
+          DoubleCellValue(250),
+          TextCellValue('نقدي'),
+          TextCellValue('R-102'),
+        ]);
+
+        // 6. المصروفات
+        final expSheet = excel[ExcelWorkbookService.sheetExpenses];
+        expSheet.appendRow([
+          TextCellValue('التاريخ'),
+          TextCellValue('البند'),
+          TextCellValue('التصنيف'),
+          TextCellValue('المبلغ (ج.م)'),
+          TextCellValue('الملاحظات'),
+        ]);
+        expSheet.appendRow([
+          TextCellValue('2026-06-10'),
+          TextCellValue('كهرباء'),
+          TextCellValue('مصروف تشغيلي'),
+          DoubleCellValue(350),
+          TextCellValue('فاتورة شهر 6'),
+        ]);
+
+        final bytes = _encodeExcel(excel);
+        final preview = await service.analyzeMultiSheetWorkbook(bytes);
+        final errors = preview.issues
+            .where((i) => i.severity == ExcelIssueSeverity.error)
+            .toList();
+        expect(errors, isEmpty, reason: 'Unexpected errors: $errors');
+
+        final result = await service.executeWorkbookImport(
+          preview: preview,
+          userId: 'admin-monster',
+        );
+        expect(result.productsAdded, 1);
+        expect(result.customersAdded, 2);
+        expect(result.suppliersAdded, 1);
+        expect(result.installmentsAdded, 3);
+        expect(result.expensesAdded, 1);
+
+        // Verify Arabic numerals product
+        final variants = await db.select(db.productVariants).get();
+        expect(variants.single.costPrice, 12050);
+        expect(variants.single.sellPrice, 25000);
+        expect(variants.single.quantity, 15);
+
+        // Verify phone normalization (01012345678 and 01098765432)
+        final customers = await db.select(db.customers).get();
+        final phones = customers.map((c) => c.phone).toSet();
+        expect(phones, contains('01012345678'));
+        expect(phones, contains('01098765432'));
+
+        // Verify supplier balance
+        final suppliers = await db.select(db.suppliers).get();
+        expect(suppliers.single.balance, 150000);
+
+        // Verify contracts & waiver & custom firstDueDate
+        final contracts = await db.select(db.customerInstallments).get();
+        expect(contracts.length, 3);
+
+        // C-M1: financed 2000 + 10% (200) = 2200 EGP (220000 piasters) - 550 paid = 165000 remaining
+        // C-M2: totalAfterInterest 2400 (240000 piasters)
+        // C-M3: totalAfterInterest 3000 - down 500 = 250000 financed, 100 EGP (10000 piasters) waiver
+        final allPayments = await db.select(db.installmentPayments).get();
+        final waivers = allPayments
+            .where((p) => p.receiptNumber == 'INTEREST_WAIVER')
+            .toList();
+        expect(waivers.length, 1);
+        expect(waivers.single.amountPiasters, 10000);
+        expect(waivers.single.paymentMethod, 'cash');
+
+        // Waiver must NOT create any cash_movements row
+        final cashMovements = await db.select(db.cashMovements).get();
+        expect(
+          cashMovements.where((m) => m.amountPiasters == 10000),
+          isEmpty,
+        );
+
+        // Verify custom firstDueDate stored in app_meta ('installment_promissory_notes') for C-M3
+        final metaRow = await (db.select(
+          db.appMeta,
+        )..where((m) => m.key.equals('installment_promissory_notes')))
+            .getSingleOrNull();
+        expect(metaRow, isNotNull);
+        final notesMap = jsonDecode(metaRow!.value) as Map<String, dynamic>;
+        final hasCustomFirstDue = notesMap.values.any((v) {
+          if (v is! Map<String, dynamic>) return false;
+          final fdd = v['firstDueDate'] as String?;
+          return fdd != null && fdd.startsWith('2026-07-15');
+        });
+        expect(hasCustomFirstDue, isTrue);
+
+        // Type 4: Legacy column headers ('إجمالي العقد / الفاتورة (ج.م)' + 'المبلغ بعد النسبة (اختياري)')
+        final legacyExcel = Excel.createExcel();
+        legacyExcel.delete('Sheet1');
+        final legacySheet = legacyExcel[ExcelWorkbookService.sheetInstallments];
+        legacySheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('هاتف العميل'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('إجمالي العقد / الفاتورة (ج.م)'),
+          TextCellValue('المقدم (ج.م)'),
+          TextCellValue('نسبة الفائدة (%)'),
+          TextCellValue('عدد الأقساط'),
+          TextCellValue('المتبقي الحالي (ج.م)'),
+          TextCellValue('تاريخ البداية'),
+          TextCellValue('المبلغ بعد النسبة (اختياري)'),
+        ]);
+        legacySheet.appendRow([
+          TextCellValue('C-LEGACY-1'),
+          TextCellValue('01012345678'),
+          TextCellValue('محمد علي'),
+          DoubleCellValue(1500),
+          DoubleCellValue(300),
+          TextCellValue(''),
+          IntCellValue(3),
+          TextCellValue(''),
+          TextCellValue('2026-06-05'),
+          DoubleCellValue(1680),
+        ]);
+        final legacyPreview = await service.analyzeMultiSheetWorkbook(
+          _encodeExcel(legacyExcel),
+        );
+        expect(
+          legacyPreview.issues.where(
+            (i) => i.severity == ExcelIssueSeverity.error,
+          ),
+          isEmpty,
+        );
+        final legacyRes = await service.executeWorkbookImport(
+          preview: legacyPreview,
+          userId: 'admin-monster',
+        );
+        expect(legacyRes.installmentsAdded, 1);
+
+        final integrity = await db.customSelect('PRAGMA integrity_check').get();
+        expect(integrity.first.read<String>('integrity_check'), 'ok');
+      },
+    );
+
+    test(
+      'B) Poison Row Protection: >100% interest and downPayment > total emit errors with zero partial DB inserts',
+      () async {
+        final excel = Excel.createExcel();
+        excel.delete('Sheet1');
+        final instSheet = excel[ExcelWorkbookService.sheetInstallments];
+        instSheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('هاتف العميل'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('أصل المبلغ قبل التقسيط / الكاش (ج.م)'),
+          TextCellValue('المقدم (ج.م)'),
+          TextCellValue('نسبة الفائدة (%)'),
+          TextCellValue('عدد الأقساط'),
+          TextCellValue('المتبقي الحالي (ج.م)'),
+          TextCellValue('تاريخ البداية'),
+          TextCellValue('الإجمالي بعد الفائدة (ج.م - اختياري يغني عن النسبة)'),
+        ]);
+        // Poison 1: implied interest > 100% (cash=1000, down=0, afterInterest=5000 -> 400%!)
+        instSheet.appendRow([
+          TextCellValue('POISON-1'),
+          TextCellValue('01055556666'),
+          TextCellValue('عميل فاسد 1'),
+          DoubleCellValue(1000),
+          DoubleCellValue(0),
+          TextCellValue(''),
+          IntCellValue(6),
+          TextCellValue(''),
+          TextCellValue('2026-06-01'),
+          DoubleCellValue(5000),
+        ]);
+        // Poison 2: down payment > total (cash=1000, down=1500)
+        instSheet.appendRow([
+          TextCellValue('POISON-2'),
+          TextCellValue('01077778888'),
+          TextCellValue('عميل فاسد 2'),
+          DoubleCellValue(1000),
+          DoubleCellValue(1500),
+          DoubleCellValue(10),
+          IntCellValue(6),
+          TextCellValue(''),
+          TextCellValue('2026-06-01'),
+          TextCellValue(''),
+        ]);
+
+        final preview = await service.analyzeMultiSheetWorkbook(
+          _encodeExcel(excel),
+        );
+        final errorIssues = preview.issues
+            .where((i) => i.severity == ExcelIssueSeverity.error)
+            .toList();
+        expect(
+          errorIssues.length,
+          greaterThanOrEqualTo(2),
+          reason: 'Issues: ${preview.issues.map((e) => "${e.severity}:${e.message}").join(" | ")}',
+        );
+        expect(preview.newInstallments, isEmpty);
+
+        // Even if executed, zero poison contracts enter SQLite
+        await service.executeWorkbookImport(
+          preview: preview,
+          userId: 'admin-monster',
+        );
+        final contracts = await db.select(db.customerInstallments).get();
+        expect(contracts, isEmpty);
+      },
+    );
+
+    test(
+      'C) Duplicate Stress: 100 contracts + 300 payments re-imported stays at 100 contracts with duplicate warnings',
+      () async {
+        final excel = Excel.createExcel();
+        excel.delete('Sheet1');
+        final instSheet = excel[ExcelWorkbookService.sheetInstallments];
+        final paySheet = excel[ExcelWorkbookService.sheetInstallmentPayments];
+
+        instSheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('هاتف العميل'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('أصل المبلغ قبل التقسيط / الكاش (ج.م)'),
+          TextCellValue('المقدم (ج.م)'),
+          TextCellValue('نسبة الفائدة (%)'),
+          TextCellValue('عدد الأقساط'),
+          TextCellValue('المتبقي الحالي (ج.م)'),
+          TextCellValue('تاريخ البداية'),
+        ]);
+        paySheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('تاريخ الدفع'),
+          TextCellValue('المبلغ (ج.م)'),
+          TextCellValue('طريقة الدفع'),
+          TextCellValue('رقم الإيصال'),
+        ]);
+
+        for (var i = 0; i < 100; i++) {
+          final cRef = 'STRESS-C-$i';
+          final phone = '010${(30000000 + i)}';
+          final name = 'عميل ضغط $i';
+          instSheet.appendRow([
+            TextCellValue(cRef),
+            TextCellValue(phone),
+            TextCellValue(name),
+            DoubleCellValue(1200),
+            DoubleCellValue(200),
+            DoubleCellValue(10),
+            IntCellValue(5),
+            TextCellValue(''),
+            TextCellValue('2026-05-01'),
+          ]);
+          for (var p = 1; p <= 3; p++) {
+            paySheet.appendRow([
+              TextCellValue(cRef),
+              TextCellValue(name),
+              TextCellValue('2026-05-0${p + 1}'),
+              DoubleCellValue(100),
+              TextCellValue('نقدي'),
+              TextCellValue('RCPT-$i-$p'),
+            ]);
+          }
+        }
+
+        final bytes = _encodeExcel(excel);
+
+        // First import
+        final preview1 = await service.analyzeMultiSheetWorkbook(bytes);
+        final err1 = preview1.issues
+            .where((i) => i.severity == ExcelIssueSeverity.error)
+            .toList();
+        expect(
+          err1,
+          isEmpty,
+          reason: 'Errors: ${err1.map((e) => e.message).join(" | ")}',
+        );
+        final res1 = await service.executeWorkbookImport(
+          preview: preview1,
+          userId: 'admin-monster',
+        );
+        expect(res1.installmentsAdded, 100);
+        expect(res1.installmentPaymentsAdded, 300);
+
+        // Second import of exact same file
+        final preview2 = await service.analyzeMultiSheetWorkbook(bytes);
+        final dupWarnings = preview2.issues
+            .where((i) => i.severity == ExcelIssueSeverity.warning)
+            .toList();
+        expect(dupWarnings, isNotEmpty);
+
+        final res2 = await service.executeWorkbookImport(
+          preview: preview2,
+          userId: 'admin-monster',
+        );
+        expect(res2.installmentsAdded, 0);
+
+        final totalContracts = await db.select(db.customerInstallments).get();
+        expect(totalContracts.length, 100);
+      },
+    );
+
+    test(
+      'D) Export -> Analyze Round-Trip: buildFullWorkbookBytes re-analyzes with 0 errors and detects existing contracts',
+      () async {
+        // Seed minimal contract + customer via import first
+        final seedExcel = Excel.createExcel();
+        seedExcel.delete('Sheet1');
+        final instSheet = seedExcel[ExcelWorkbookService.sheetInstallments];
+        instSheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('هاتف العميل'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('أصل المبلغ قبل التقسيط / الكاش (ج.م)'),
+          TextCellValue('المقدم (ج.م)'),
+          TextCellValue('نسبة الفائدة (%)'),
+          TextCellValue('عدد الأقساط'),
+          TextCellValue('المتبقي الحالي (ج.م)'),
+          TextCellValue('تاريخ البداية'),
+        ]);
+        instSheet.appendRow([
+          TextCellValue('RT-100'),
+          TextCellValue('01234567890'),
+          TextCellValue('عميل تصدير'),
+          DoubleCellValue(2000),
+          DoubleCellValue(500),
+          DoubleCellValue(10),
+          IntCellValue(5),
+          TextCellValue(''),
+          TextCellValue('2026-04-01'),
+        ]);
+        final seedPreview = await service.analyzeMultiSheetWorkbook(
+          _encodeExcel(seedExcel),
+        );
+        await service.executeWorkbookImport(
+          preview: seedPreview,
+          userId: 'admin-monster',
+        );
+
+        final exported = await service.buildFullWorkbookBytes();
+        expect(exported.bytes, isNotEmpty);
+
+        final rePreview = await service.analyzeMultiSheetWorkbook(
+          exported.bytes,
+        );
+        final errorIssues = rePreview.issues
+            .where((i) => i.severity == ExcelIssueSeverity.error)
+            .toList();
+        expect(errorIssues, isEmpty, reason: 'Export round-trip errors: $errorIssues');
+        expect(
+          rePreview.issues.any(
+            (i) => i.severity == ExcelIssueSeverity.warning,
+          ) ||
+              rePreview.customerConflicts.isNotEmpty ||
+              rePreview.productConflicts.isNotEmpty,
+          isTrue,
+          reason:
+              'Expected duplicate/conflict detection on re-analyze. '
+              'issues=${rePreview.issues.map((e) => e.message).toList()}, '
+              'newInst=${rePreview.newInstallments.length}',
+        );
+      },
+    );
+
+    test(
+      'E) Corrupt/Empty File Protection: returns friendly Arabic error via friendlyErrorMessage without crashing',
+      () async {
+        final emptyBytes = Uint8List(0);
+        Object? caughtEmpty;
+        try {
+          await service.analyzeMultiSheetWorkbook(emptyBytes);
+        } catch (e) {
+          caughtEmpty = e;
+        }
+        expect(caughtEmpty, isNotNull);
+        final emptyMsg = ExcelWorkbookService.friendlyErrorMessage(
+          caughtEmpty!,
+          'تعذر قراءة الملف',
+        );
+        expect(emptyMsg.trim(), isNotEmpty);
+
+        final rng = Random(42);
+        final garbageBytes = Uint8List.fromList(
+          List.generate(512, (_) => rng.nextInt(256)),
+        );
+        Object? caughtGarbage;
+        try {
+          await service.analyzeMultiSheetWorkbook(garbageBytes);
+        } catch (e) {
+          caughtGarbage = e;
+        }
+        expect(caughtGarbage, isNotNull);
+        final garbageMsg = ExcelWorkbookService.friendlyErrorMessage(
+          caughtGarbage!,
+          'ملف الإكسيل تالف أو غير صالح',
+        );
+        expect(garbageMsg.trim(), isNotEmpty);
+      },
+    );
+  });
+}
