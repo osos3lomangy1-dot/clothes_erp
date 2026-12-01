@@ -2571,14 +2571,14 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     : payment.paymentMethod;
 
                 final Color iconBg = isWaiver
-                    ? Colors.purple.shade50
+                    ? AppColors.secondary.withValues(alpha: 0.12)
                     : isEarlySettlement
                     ? Colors.teal.shade50
                     : isDownPayment
                     ? const Color(0xFFE0F2FE)
                     : const Color(0xFFDCFCE7);
                 final Color iconColor = isWaiver
-                    ? Colors.purple.shade700
+                    ? AppColors.secondary
                     : isEarlySettlement
                     ? Colors.teal.shade700
                     : isDownPayment

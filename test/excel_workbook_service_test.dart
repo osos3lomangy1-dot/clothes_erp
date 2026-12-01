@@ -1009,5 +1009,58 @@ void main() {
       expect(contract.status, 'active');
       expect(contract.remainingPiasters, 800000);
     });
+
+    test('imports totalAfterInterest, firstDueDate, and waivedAmount cleanly without violating payment_method CHECK', () async {
+      final workbook = Excel.createExcel();
+      workbook.delete('Sheet1');
+      final sheet = workbook['عقود التقسيط'];
+      sheet.appendRow([
+        TextCellValue('هاتف العميل'),
+        TextCellValue('اسم العميل'),
+        TextCellValue('إجمالي الفاتورة'),
+        TextCellValue('المقدم'),
+        TextCellValue('عدد الأقساط'),
+        TextCellValue('المبلغ بعد النسبة (ج.م - اختياري)'),
+        TextCellValue('تاريخ أول قسط (اختياري)'),
+        TextCellValue('خصم / سماح (ج.م - اختياري)'),
+        TextCellValue('المتبقي الحالي'),
+      ]);
+      sheet.appendRow([
+        TextCellValue('01055566677'),
+        TextCellValue('سعيد محمود'),
+        IntCellValue(10000), // cash total = 1,000,000 piasters
+        IntCellValue(2000),  // down = 200,000 -> principal = 800,000
+        IntCellValue(4),
+        IntCellValue(11600), // after interest = 1,160,000 -> interest = 160,000 (20% of 800k = 2000 bp)
+        TextCellValue('2026-12-10'),
+        IntCellValue(100),   // waiver = 10,000 piasters
+        TextCellValue(''),   // blank remaining -> financedTotal (960,000) - waiver (10,000) = 950,000
+      ]);
+
+      final bytes = Uint8List.fromList(workbook.encode()!);
+      final preview = await service.analyzeMultiSheetWorkbook(bytes);
+      expect(preview.errorCount, 0);
+      expect(preview.newInstallments.length, 1);
+
+      final result = await service.executeWorkbookImport(
+        preview: preview,
+        userId: 'admin-1',
+      );
+      expect(result.installmentsAdded, 1);
+
+      final contract = await db.select(db.customerInstallments).getSingle();
+      expect(contract.interestBp, 2000);
+      expect(contract.remainingPiasters, 950000);
+      expect(contract.endDate, DateTime(2027, 3, 10));
+
+      final payments = await db.select(db.installmentPayments).get();
+      expect(
+        payments.any((p) =>
+            p.receiptNumber == 'INTEREST_WAIVER' &&
+            p.paymentMethod == 'cash' &&
+            p.amountPiasters == 10000),
+        isTrue,
+      );
+    });
   });
 }

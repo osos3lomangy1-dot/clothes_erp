@@ -1591,7 +1591,7 @@ class InstallmentsFacadeImpl
             branchId: branchId,
             customerInstallmentId: contractId,
             amountPiasters: waiverPiasters,
-            paymentMethod: 'waiver',
+            paymentMethod: 'cash',
             paidAt: now,
             receiptNumber: const Value('INTEREST_WAIVER'),
             notes: Value('خصم سماح: $cleanReason'),

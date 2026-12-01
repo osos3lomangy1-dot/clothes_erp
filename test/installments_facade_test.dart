@@ -1314,5 +1314,44 @@ void main() {
       expect(built.allocations[3].isPaid, isFalse);
       expect(built.allocations[4].isPaid, isFalse);
     });
+
+    test('applyWaiverDiscount reduces remaining balance on SQLite without cash movement', () async {
+      await seedSaleAndCustomer(saleId: 's-waiver', customerId: 'c-waiver');
+      final cRes = await facade.createContract(
+        saleId: 's-waiver',
+        customerId: 'c-waiver',
+        totalPiasters: 100000,
+        downPaymentPiasters: 20000,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 4,
+        startDate: DateTime.now(),
+        pin: managerPin,
+      );
+      final contract = cRes.getOrElse(() => throw Exception());
+      expect(contract.remainingPiasters, 80000);
+
+      final cashMovesBefore = (await db.select(db.cashMovements).get()).length;
+
+      final waiverRes = await facade.applyWaiverDiscount(
+        contractId: contract.id,
+        waiverPiasters: 5000,
+        reason: 'جبر كسر',
+        pin: managerPin,
+      );
+      expect(waiverRes.isRight(), isTrue);
+      final updated = waiverRes.getOrElse(() => throw Exception());
+      expect(updated.remainingPiasters, 75000);
+
+      final payments = (await facade.listPayments(contract.id)).getOrElse(() => []);
+      final waiverPayments =
+          payments.where((p) => p.receiptNumber == 'INTEREST_WAIVER').toList();
+      expect(waiverPayments.length, 1);
+      expect(waiverPayments.first.paymentMethod, 'cash');
+      expect(waiverPayments.first.amountPiasters, 5000);
+
+      final cashMovesAfter = (await db.select(db.cashMovements).get()).length;
+      expect(cashMovesAfter, cashMovesBefore);
+    });
   });
 }

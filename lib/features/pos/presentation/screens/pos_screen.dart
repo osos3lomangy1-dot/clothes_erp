@@ -6146,13 +6146,19 @@ class _CartPanelState extends State<_CartPanel> {
       firstDueDate: config.firstDueDate,
     );
 
+    CustomerInstallmentEntity? updatedContractFromWaiver;
+    String? waiverWarning;
     if (config.waivedPiasters > 0 && contractResult.isRight()) {
       final createdContract = contractResult.getOrElse(() => throw Exception());
-      await getIt<InstallmentsFacade>().applyWaiverDiscount(
+      final waiverRes = await getIt<InstallmentsFacade>().applyWaiverDiscount(
         contractId: createdContract.id,
         waiverPiasters: config.waivedPiasters,
         reason: 'خصم سماح / جبر مبلغ عند البيع',
         pin: config.pin,
+      );
+      waiverRes.fold(
+        (f) => waiverWarning = f.message,
+        (updated) => updatedContractFromWaiver = updated,
       );
     }
 
@@ -6192,7 +6198,8 @@ class _CartPanelState extends State<_CartPanel> {
           duration: const Duration(seconds: 4),
         );
       },
-      (contract) async {
+      (rawContract) async {
+        final contract = updatedContractFromWaiver ?? rawContract;
         // Fetch created invoice & schedule for professional receipt printing
         final invoicesRepo = getIt<InvoicesRepository>();
         final invRes = await invoicesRepo.getInvoiceById(createdSale!.id);
@@ -6206,10 +6213,20 @@ class _CartPanelState extends State<_CartPanel> {
           downPaymentPiasters: contract.downPaymentPiasters,
           startDate: contract.startDate,
           intervalDays: contract.intervalDays,
+          firstDueDate: contract.firstDueDate,
         );
         final schedule = scheduleRes.fold((_) => <InstallmentScheduleEntry>[], (s) => s);
 
         if (!mounted) return;
+
+        if (waiverWarning != null) {
+          AppFloatingToast.show(
+            context,
+            message: 'تم إنشاء العقد ولكن تعذر تطبيق خصم السماح: $waiverWarning',
+            type: ToastType.warning,
+            duration: const Duration(seconds: 4),
+          );
+        }
 
         if (invoice != null) {
           widget.onInvoiceCompleted?.call(invoice);

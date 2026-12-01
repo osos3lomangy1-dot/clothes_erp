@@ -3359,6 +3359,28 @@ class ExcelWorkbookService {
         );
         continue;
       }
+      final calcTotalPiasters = (totalVal * 100).round();
+      final calcDownPiasters = (downVal * 100).round();
+      if (totalAfterInterestPiasters != null &&
+          totalAfterInterestPiasters >= calcTotalPiasters) {
+        final calcPrincipal = calcTotalPiasters - calcDownPiasters;
+        final calcInterest = totalAfterInterestPiasters - calcTotalPiasters;
+        final calcBp = calcPrincipal > 0
+            ? ((calcInterest / calcPrincipal) * 10000).round()
+            : 0;
+        if (calcBp > 10000) {
+          issues.add(
+            ExcelRowIssue(
+              entity: ExcelImportEntity.installments,
+              sheetName: sheetName,
+              rowNumber: rowNum,
+              message:
+                  'شيت «$sheetName» - صف $rowNum - عمود «المبلغ بعد النسبة»: نسبة الفائدة المحسوبة تتجاوز الحد الأقصى المسموح (100% من أصل التمويل). التوجيه: راجع أصل الفاتورة والمقدم والمبلغ بعد النسبة.',
+            ),
+          );
+          continue;
+        }
+      }
       if (duration < 1 || duration > 120) {
         issues.add(
           ExcelRowIssue(
@@ -4118,8 +4140,9 @@ class ExcelWorkbookService {
           final effectivePaid = explicitPaid > regularPaymentsForContract
               ? explicitPaid
               : regularPaymentsForContract;
-          importedRemaining =
-              ((financedTotal - effectivePaid).clamp(0, financedTotal)).toInt();
+          importedRemaining = ((financedTotal - effectivePaid - row.waivedPiasters)
+                  .clamp(0, financedTotal))
+              .toInt();
         }
 
         await _db
@@ -4179,7 +4202,7 @@ class ExcelWorkbookService {
                   branchId: branchId,
                   customerInstallmentId: contractId,
                   amountPiasters: row.waivedPiasters,
-                  paymentMethod: 'waiver',
+                  paymentMethod: 'cash',
                   paidAt: row.startDate,
                   receiptNumber: const drift.Value('INTEREST_WAIVER'),
                   notes: const drift.Value('خصم سماح / جبر مبلغ عند الترحيل'),
