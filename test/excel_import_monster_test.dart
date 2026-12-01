@@ -6,6 +6,9 @@ import 'package:clothes_erp/core/database/branch_provider.dart';
 import 'package:clothes_erp/core/database/tx_writer.dart';
 import 'package:clothes_erp/core/services/excel_workbook_models.dart';
 import 'package:clothes_erp/core/services/excel_workbook_service.dart';
+import 'package:clothes_erp/features/installments/domain/entities/customer_installment_entity.dart';
+import 'package:clothes_erp/features/installments/domain/entities/installment_payment_entity.dart';
+import 'package:clothes_erp/features/installments/domain/services/installment_calculator.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:excel/excel.dart';
@@ -585,6 +588,324 @@ void main() {
           'ملف الإكسيل تالف أو غير صالح',
         );
         expect(garbageMsg.trim(), isNotEmpty);
+      },
+    );
+
+    test(
+      'F) Property-Based Fuzz Oracle: 100 random contracts (Random(2026)) with mixed Arabic/English/comma/serial formats match DB & schedule within <=1 piaster',
+      () async {
+        const arabicDigits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+        String toArabicNum(String input) {
+          final sb = StringBuffer();
+          for (var i = 0; i < input.length; i++) {
+            final ch = input[i];
+            final code = ch.codeUnitAt(0);
+            if (code >= 48 && code <= 57) {
+              sb.write(arabicDigits[code - 48]);
+            } else if (ch == '.') {
+              sb.write('٫');
+            } else {
+              sb.write(ch);
+            }
+          }
+          return sb.toString();
+        }
+
+        String withThousandsComma(String numStr) {
+          final parts = numStr.split('.');
+          final intPart = parts[0];
+          if (intPart.length <= 3) return numStr;
+          final prefix = intPart.substring(0, intPart.length - 3);
+          final suffix = intPart.substring(intPart.length - 3);
+          return parts.length > 1
+              ? '$prefix,$suffix.${parts[1]}'
+              : '$prefix,$suffix';
+        }
+
+        CellValue formatAmountCell(int piasters, int styleIdx) {
+          final egpStr = (piasters / 100.0).toStringAsFixed(2);
+          switch (styleIdx % 4) {
+            case 0:
+              return DoubleCellValue(piasters / 100.0);
+            case 1:
+              return TextCellValue(toArabicNum(egpStr));
+            case 2:
+              return TextCellValue(withThousandsComma(egpStr));
+            default:
+              return TextCellValue(egpStr);
+          }
+        }
+
+        CellValue formatDateCell(DateTime dt, int styleIdx) {
+          switch (styleIdx % 3) {
+            case 0:
+              final y = dt.year.toString().padLeft(4, '0');
+              final m = dt.month.toString().padLeft(2, '0');
+              final d = dt.day.toString().padLeft(2, '0');
+              return TextCellValue('$y-$m-$d');
+            case 1:
+              final y = dt.year.toString().padLeft(4, '0');
+              final m = dt.month.toString().padLeft(2, '0');
+              final d = dt.day.toString().padLeft(2, '0');
+              return TextCellValue('$d/$m/$y');
+            default:
+              // Excel serial date (days since 1899-12-30)
+              final serial = dt.difference(DateTime(1899, 12, 30)).inDays;
+              return IntCellValue(serial);
+          }
+        }
+
+        final rng = Random(2026);
+        final excel = Excel.createExcel();
+        excel.delete('Sheet1');
+        final instSheet = excel[ExcelWorkbookService.sheetInstallments];
+        final paySheet = excel[ExcelWorkbookService.sheetInstallmentPayments];
+
+        instSheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('هاتف العميل'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('أصل المبلغ قبل التقسيط / الكاش (ج.م)'),
+          TextCellValue('المقدم (ج.م)'),
+          TextCellValue('نسبة الفائدة (%)'),
+          TextCellValue('عدد الأقساط'),
+          TextCellValue('المتبقي الحالي (ج.م)'),
+          TextCellValue('تاريخ البداية'),
+          TextCellValue('الإجمالي بعد الفائدة (ج.م - اختياري يغني عن النسبة)'),
+          TextCellValue('خصم / سماح (ج.م - اختياري)'),
+        ]);
+        paySheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('تاريخ الدفع'),
+          TextCellValue('المبلغ (ج.م)'),
+          TextCellValue('طريقة الدفع'),
+          TextCellValue('رقم الإيصال'),
+        ]);
+
+        final expectedByRef = <String, ({
+          int totalPiasters,
+          int downPiasters,
+          int remainingPiasters,
+        })>{};
+
+        for (var i = 0; i < 100; i++) {
+          final cRef = 'FUZZ-C-$i';
+          final phone = '010${(50000000 + i)}';
+          final name = 'عميل عشوائي $i';
+
+          // 100.00 .. 5000.00 EGP in piasters (10000 .. 500000)
+          final totalCashPiasters = 10000 + rng.nextInt(490001);
+          // 0 .. 40% down payment
+          final downPct = rng.nextInt(41);
+          final downPiasters = (totalCashPiasters * downPct) ~/ 100;
+          final principal = totalCashPiasters - downPiasters;
+          final duration = 1 + rng.nextInt(48);
+          final startDate = DateTime(2026, 1, 1).add(Duration(days: rng.nextInt(150)));
+
+          final useAfterInterest = rng.nextBool();
+          int? afterInterestPiasters;
+          int interestPct = 0;
+          int interestAmount;
+          if (useAfterInterest) {
+            // Implied interest 0..80% of principal
+            final impliedPct = rng.nextInt(81);
+            interestAmount = (principal * impliedPct) ~/ 100;
+            afterInterestPiasters = totalCashPiasters + interestAmount;
+          } else {
+            // Interest 1..80% (or 0%)
+            interestPct = rng.nextBool() ? 0 : (1 + rng.nextInt(80));
+            interestAmount = (principal * interestPct * 100 / 10000).round();
+          }
+
+          final financedTotal = principal + interestAmount;
+          final expectedTotalPiasters = totalCashPiasters;
+
+          // Random waiver 0..15% of financedTotal
+          final waiverPct = rng.nextInt(16);
+          final waiverPiasters = (financedTotal * waiverPct) ~/ 100;
+          final afterWaiver = (financedTotal - waiverPiasters).clamp(0, financedTotal);
+
+          // Either put payments in دفعات_التقسيط or provide explicit المتبقي الحالي
+          final usePaymentsSheet = rng.nextBool();
+          int sheetPaySum = 0;
+          int expectedRemaining;
+          CellValue remainingCell = TextCellValue('');
+
+          if (usePaymentsSheet && afterWaiver > 200) {
+            final payCount = 1 + rng.nextInt(2);
+            for (var p = 0; p < payCount; p++) {
+              final avail = afterWaiver - sheetPaySum;
+              if (avail <= 100) break;
+              final payAmt = 100 + rng.nextInt((avail ~/ 2).clamp(1, avail));
+              sheetPaySum += payAmt;
+              paySheet.appendRow([
+                TextCellValue(cRef),
+                TextCellValue(name),
+                formatDateCell(startDate.add(Duration(days: (p + 1) * 10)), i + p),
+                formatAmountCell(payAmt, i + p),
+                TextCellValue('نقدي'),
+                TextCellValue('FZ-$i-$p'),
+              ]);
+            }
+            expectedRemaining = (afterWaiver - sheetPaySum).clamp(0, financedTotal);
+          } else {
+            final paidPct = rng.nextInt(51);
+            final paidAmt = (afterWaiver * paidPct) ~/ 100;
+            expectedRemaining = (afterWaiver - paidAmt).clamp(0, financedTotal);
+            remainingCell = formatAmountCell(expectedRemaining, i + 2);
+          }
+
+          expectedByRef[cRef] = (
+            totalPiasters: expectedTotalPiasters,
+            downPiasters: downPiasters,
+            remainingPiasters: expectedRemaining,
+          );
+
+          instSheet.appendRow([
+            TextCellValue(cRef),
+            TextCellValue(phone),
+            TextCellValue(name),
+            formatAmountCell(totalCashPiasters, i),
+            formatAmountCell(downPiasters, i + 1),
+            useAfterInterest
+                ? TextCellValue('')
+                : (i % 3 == 0
+                      ? TextCellValue(toArabicNum('$interestPct'))
+                      : IntCellValue(interestPct)),
+            IntCellValue(duration),
+            remainingCell,
+            formatDateCell(startDate, i),
+            useAfterInterest
+                ? formatAmountCell(afterInterestPiasters!, i + 3)
+                : TextCellValue(''),
+            waiverPiasters > 0
+                ? formatAmountCell(waiverPiasters, i + 1)
+                : TextCellValue(''),
+          ]);
+        }
+
+        final bytes = _encodeExcel(excel);
+        final preview = await service.analyzeMultiSheetWorkbook(bytes);
+        final errorIssues = preview.issues
+            .where((iss) => iss.severity == ExcelIssueSeverity.error)
+            .toList();
+        expect(
+          errorIssues,
+          isEmpty,
+          reason: 'Fuzz Oracle errors: ${errorIssues.map((e) => e.message).join(" | ")}',
+        );
+        expect(preview.newInstallments.length, 100);
+
+        final importResult = await service.executeWorkbookImport(
+          preview: preview,
+          userId: 'admin-fuzz-oracle',
+        );
+        expect(importResult.installmentsAdded, 100);
+
+        // Map migratedContractId -> DB contract
+        final metaRow = await (db.select(
+          db.appMeta,
+        )..where((m) => m.key.equals('installment_promissory_notes')))
+            .getSingle();
+        final notesMap = jsonDecode(metaRow.value) as Map<String, dynamic>;
+        final dbIdByRef = <String, String>{};
+        for (final entry in notesMap.entries) {
+          if (entry.value is Map) {
+            final ref = (entry.value as Map)['migratedContractId'] as String?;
+            if (ref != null) dbIdByRef[ref] = entry.key;
+          }
+        }
+        expect(dbIdByRef.length, 100);
+
+        final allContracts = await db.select(db.customerInstallments).get();
+        final contractById = {for (final c in allContracts) c.id: c};
+        final allPayments = await db.select(db.installmentPayments).get();
+
+        for (final entry in expectedByRef.entries) {
+          final dbId = dbIdByRef[entry.key]!;
+          final row = contractById[dbId]!;
+          final exp = entry.value;
+
+          expect(row.remainingPiasters, greaterThanOrEqualTo(0));
+          expect(
+            (row.totalPiasters - exp.totalPiasters).abs(),
+            lessThanOrEqualTo(1),
+            reason:
+                'totalPiasters mismatch for ${entry.key}: '
+                'dbTotal=${row.totalPiasters}, expTotal=${exp.totalPiasters}, '
+                'dbDown=${row.downPaymentPiasters}, expDown=${exp.downPiasters}, '
+                'dbRem=${row.remainingPiasters}, expRem=${exp.remainingPiasters}',
+          );
+          expect(
+            (row.downPaymentPiasters - exp.downPiasters).abs(),
+            lessThanOrEqualTo(1),
+            reason: 'downPaymentPiasters mismatch for ${entry.key}',
+          );
+          expect(
+            (row.remainingPiasters - exp.remainingPiasters).abs(),
+            lessThanOrEqualTo(1),
+            reason: 'remainingPiasters mismatch for ${entry.key}',
+          );
+
+          // Verify buildScheduleWithReschedule matches contract commitment
+          final entity = CustomerInstallmentEntity(
+            id: row.id,
+            branchId: row.branchId,
+            saleId: row.saleId,
+            customerId: row.customerId,
+            planId: row.planId,
+            totalPiasters: row.totalPiasters,
+            downPaymentPiasters: row.downPaymentPiasters,
+            principalPiasters: row.principalPiasters,
+            interestBp: row.interestBp,
+            monthlyAmountPiasters: row.monthlyAmountPiasters,
+            remainingPiasters: row.remainingPiasters,
+            durationMonths: row.durationMonths,
+            startDate: row.startDate,
+            endDate: row.endDate,
+            status: row.status,
+            createdBy: row.createdBy,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+          );
+          final contractPayments = allPayments
+              .where((p) => p.customerInstallmentId == row.id)
+              .map(
+                (p) => InstallmentPaymentEntity(
+                  id: p.id,
+                  branchId: p.branchId,
+                  customerInstallmentId: p.customerInstallmentId,
+                  amountPiasters: p.amountPiasters,
+                  paymentMethod: p.paymentMethod,
+                  paidAt: p.paidAt,
+                  receiptNumber: p.receiptNumber,
+                  notes: p.notes,
+                  recordedBy: p.recordedBy,
+                  createdAt: p.createdAt,
+                  updatedAt: p.updatedAt,
+                ),
+              )
+              .toList();
+
+          final built = InstallmentCalculator.buildScheduleWithReschedule(
+            contract: entity,
+            payments: contractPayments,
+          );
+          final scheduleSum = built.schedule.fold<int>(
+            0,
+            (s, e) => s + e.amountPiasters,
+          );
+          final interestFromBp =
+              (row.principalPiasters * row.interestBp) ~/ 10000;
+          expect(
+            (scheduleSum - (row.principalPiasters + interestFromBp)).abs(),
+            lessThanOrEqualTo(1),
+          );
+        }
+
+        final integrity = await db.customSelect('PRAGMA integrity_check').get();
+        expect(integrity.first.read<String>('integrity_check'), 'ok');
       },
     );
   });
