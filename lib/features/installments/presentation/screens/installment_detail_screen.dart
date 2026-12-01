@@ -495,7 +495,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     ),
                     Text(
                       totalWaivedPiasters > 0
-                          ? '${Money(totalPaidPiasters).toDisplay()} ج.م مسدد + ${Money(totalWaivedPiasters).toDisplay()} ج.م إعفاء سداد مبكر'
+                          ? '${Money(totalPaidPiasters).toDisplay()} ج.م مسدد + ${Money(totalWaivedPiasters).toDisplay()} ج.م ${payments.any((p) => p.receiptNumber == 'EARLY_SETTLEMENT') ? 'إعفاء سداد مبكر' : 'خصم سماح / جبر'}'
                           : '${Money(totalPaidPiasters).toDisplay()} ج.م مسدد من إجمالي ${Money(totalContractObligation).toDisplay()} ج.م',
                       style: TextStyle(
                         fontFamily: 'Cairo',
@@ -2562,8 +2562,12 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     payment.paymentMethod == 'waiver';
                 final isEarlySettlement =
                     payment.receiptNumber == 'EARLY_SETTLEMENT';
+                final hasEarlySettlement =
+                    payments.any((p) => p.receiptNumber == 'EARLY_SETTLEMENT');
                 final payMethodAr = isWaiver
-                    ? 'إعفاء فائدة (لا يدخل الدرج)'
+                    ? (hasEarlySettlement
+                        ? 'إعفاء فائدة (لا يدخل الدرج)'
+                        : 'خصم سماح / جبر (لا يدخل الدرج)')
                     : payment.paymentMethod == 'cash'
                     ? 'نقدي'
                     : payment.paymentMethod == 'card'
@@ -2592,7 +2596,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     ? Icons.account_balance_wallet_rounded
                     : Icons.check_circle_rounded;
                 final String titleText = isWaiver
-                    ? 'إعفاء فائدة سداد مبكر'
+                    ? (hasEarlySettlement
+                        ? 'إعفاء فائدة سداد مبكر'
+                        : 'خصم سماح / جبر: ${Money(payment.amountPiasters).toDisplay()} ج.م')
                     : isEarlySettlement
                     ? 'سداد مبكر / تسوية نهائية: ${Money(payment.amountPiasters).toDisplay()} ج.م'
                     : isDownPayment
