@@ -1353,5 +1353,66 @@ void main() {
       final cashMovesAfter = (await db.select(db.cashMovements).get()).length;
       expect(cashMovesAfter, cashMovesBefore);
     });
+
+    test('applyWaiverDiscount after rescheduleContract allocates waiver onto rescheduled schedule without changing paidTowardsScheduleCashPiasters', () async {
+      await seedSaleAndCustomer(saleId: 's-resched-waive', customerId: 'c-resched-waive');
+      final now = DateTime.now();
+      final cRes = await facade.createContract(
+        saleId: 's-resched-waive',
+        customerId: 'c-resched-waive',
+        totalPiasters: 100000,
+        downPaymentPiasters: 20000,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 4,
+        startDate: now.subtract(const Duration(days: 60)),
+        pin: managerPin,
+      );
+      final contract = cRes.getOrElse(() => throw Exception());
+
+      // Pay 1 installment (20,000) before reschedule -> remaining = 60,000
+      await facade.recordPayment(
+        contractId: contract.id,
+        amountPiasters: 20000,
+        paymentMethod: 'cash',
+        pin: managerPin,
+        paidAt: now.subtract(const Duration(days: 10)),
+      );
+
+      // Reschedule remaining 60,000 over 3 installments of 20,000 each
+      final reschedRes = await facade.rescheduleContract(
+        contractId: contract.id,
+        newInstallmentsCount: 3,
+        newIntervalDays: 30,
+        newFirstDueDate: now.add(const Duration(days: 30)),
+        pin: managerPin,
+      );
+      expect(reschedRes.isRight(), isTrue);
+
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+
+      // Apply 20,000 waiver discount after reschedule -> covers first rescheduled installment
+      final waiverRes = await facade.applyWaiverDiscount(
+        contractId: contract.id,
+        waiverPiasters: 20000,
+        reason: 'سماح بعد إعادة الجدولة',
+        pin: managerPin,
+      );
+      expect(waiverRes.isRight(), isTrue);
+
+      final afterWaive = (await facade.getContract(contract.id)).getOrElse(() => throw Exception());
+      final payments = (await facade.listPayments(contract.id)).getOrElse(() => []);
+      final built = InstallmentCalculator.buildScheduleWithReschedule(
+        contract: afterWaive,
+        payments: payments,
+      );
+
+      expect(built.paidTowardsScheduleCashPiasters, 20000);
+      expect(built.schedule.length, 4); // 1 preserved + 3 rescheduled
+      expect(built.allocations[0].isPaid, isTrue); // pre-reschedule cash
+      expect(built.allocations[1].isPaid, isTrue); // covered by post-reschedule waiver
+      expect(built.allocations[2].isPaid, isFalse);
+      expect(built.allocations[3].isPaid, isFalse);
+    });
   });
 }

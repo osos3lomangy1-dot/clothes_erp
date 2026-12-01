@@ -550,9 +550,7 @@ class InstallmentCalculator {
         .where(
           (p) =>
               !p.paidAt.isBefore(resched.rescheduledAt) &&
-              p.receiptNumber != 'DOWN_PAYMENT' &&
-              p.receiptNumber != 'INTEREST_WAIVER' &&
-              p.paymentMethod != 'waiver',
+              p.receiptNumber != 'DOWN_PAYMENT',
         )
         .toList();
     final newAllocations = allocatePaymentsToSchedule(
