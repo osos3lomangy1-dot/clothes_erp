@@ -110,9 +110,12 @@ void main() {
         items: [
           {
             'variantId': 'var-e2e',
+            'name': 'تيشيرت قطن',
+            'color': 'أسود',
+            'size': 'L',
             'qty': 2,
             'price': 50000,
-            'costPrice': 20000,
+            'cost': 20000,
           },
         ],
         total: 100000,
@@ -127,9 +130,12 @@ void main() {
         items: [
           {
             'variantId': 'var-e2e',
+            'name': 'تيشيرت قطن',
+            'color': 'أسود',
+            'size': 'L',
             'qty': 2,
             'price': 50000,
-            'costPrice': 20000,
+            'cost': 20000,
           },
         ],
         total: 100000,
