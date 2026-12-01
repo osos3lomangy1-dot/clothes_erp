@@ -1062,5 +1062,51 @@ void main() {
         isTrue,
       );
     });
+
+    test('warns and skips duplicate contractId on re-import of the same installments sheet', () async {
+      final workbook = Excel.createExcel();
+      workbook.delete('Sheet1');
+      final sheet = workbook['عقود التقسيط'];
+      sheet.appendRow([
+        TextCellValue('رقم العقد'),
+        TextCellValue('هاتف العميل'),
+        TextCellValue('اسم العميل'),
+        TextCellValue('إجمالي الفاتورة'),
+        TextCellValue('المقدم'),
+        TextCellValue('نسبة الفائدة'),
+        TextCellValue('عدد الأقساط'),
+        TextCellValue('المتبقي الحالي'),
+      ]);
+      sheet.appendRow([
+        TextCellValue('DUP-C-01'),
+        TextCellValue('01077788899'),
+        TextCellValue('طارق حسن'),
+        IntCellValue(5000),
+        IntCellValue(1000),
+        IntCellValue(0),
+        IntCellValue(4),
+        TextCellValue(''),
+      ]);
+
+      final bytes = Uint8List.fromList(workbook.encode()!);
+      final firstPreview = await service.analyzeMultiSheetWorkbook(bytes);
+      expect(firstPreview.warningCount, 0);
+      final firstRes = await service.executeWorkbookImport(
+        preview: firstPreview,
+        userId: 'admin-1',
+      );
+      expect(firstRes.installmentsAdded, 1);
+
+      // Re-import the exact same workbook -> warning issued and duplicate skipped
+      final secondPreview = await service.analyzeMultiSheetWorkbook(bytes);
+      expect(secondPreview.warningCount, greaterThan(0));
+      final secondRes = await service.executeWorkbookImport(
+        preview: secondPreview,
+        userId: 'admin-1',
+      );
+      expect(secondRes.installmentsAdded, 0);
+      final allContracts = await db.select(db.customerInstallments).get();
+      expect(allContracts.length, 1);
+    });
   });
 }

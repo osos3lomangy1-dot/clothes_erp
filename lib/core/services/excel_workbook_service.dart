@@ -2858,6 +2858,91 @@ class ExcelWorkbookService {
       }
     }
 
+    if (newInstallments.isNotEmpty) {
+      final instSheetName = mappings
+              .where((m) => m.entity == ExcelImportEntity.installments)
+              .map((m) => m.sheetName)
+              .firstOrNull ??
+          'عقود_التقسيط';
+      final existingInsts = await (_db.select(_db.customerInstallments)
+            ..where((t) => t.deletedAt.isNull()))
+          .get();
+      final existingCusts = await (_db.select(_db.customers)
+            ..where((t) => t.deletedAt.isNull()))
+          .get();
+      final metaRow = await (_db.select(_db.appMeta)
+            ..where((t) => t.key.equals('installment_promissory_notes')))
+          .getSingleOrNull();
+      final existingMigratedIds = <String>{};
+      if (metaRow != null && metaRow.value.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(metaRow.value);
+          if (decoded is Map) {
+            for (final v in decoded.values) {
+              if (v is Map && v['migratedContractId'] != null) {
+                existingMigratedIds.add(v['migratedContractId'].toString());
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      final existingByContractRef = <String>{
+        for (final c in existingInsts) ...[c.id, c.saleId],
+        ...existingMigratedIds,
+      };
+      final custIdByPhone = <String, String>{
+        for (final c in existingCusts)
+          if (c.phone.isNotEmpty) _normalizePhone(c.phone): c.id,
+      };
+      final custIdByName = <String, String>{
+        for (final c in existingCusts) _normalizeHeader(c.name): c.id,
+      };
+
+      for (final inst in newInstallments) {
+        if (inst.contractId != null &&
+            inst.contractId!.isNotEmpty &&
+            existingByContractRef.contains(inst.contractId!)) {
+          issues.add(
+            ExcelRowIssue(
+              entity: ExcelImportEntity.installments,
+              sheetName: instSheetName,
+              rowNumber: inst.rowNumber,
+              severity: ExcelIssueSeverity.warning,
+              message:
+                  'شيت «$instSheetName» - صف ${inst.rowNumber}: رقم العقد (${inst.contractId}) موجود مسبقاً في قاعدة البيانات؛ سيتم تخطيه لمنع استيراد نفس الشيت مرتين.',
+            ),
+          );
+          continue;
+        }
+        final matchedCustId = inst.customerPhone.isNotEmpty
+            ? custIdByPhone[inst.customerPhone]
+            : custIdByName[_normalizeHeader(inst.customerName)];
+        if (matchedCustId != null) {
+          final hasDuplicate = existingInsts.any(
+            (c) =>
+                c.customerId == matchedCustId &&
+                c.totalPiasters == inst.totalPiasters &&
+                c.startDate.year == inst.startDate.year &&
+                c.startDate.month == inst.startDate.month &&
+                c.startDate.day == inst.startDate.day,
+          );
+          if (hasDuplicate) {
+            issues.add(
+              ExcelRowIssue(
+                entity: ExcelImportEntity.installments,
+                sheetName: instSheetName,
+                rowNumber: inst.rowNumber,
+                severity: ExcelIssueSeverity.warning,
+                message:
+                    'شيت «$instSheetName» - صف ${inst.rowNumber}: تم اكتشاف عقد مكرر لنفس العميل (${inst.customerName}) بنفس المبلغ والتاريخ؛ تأكد من عدم استيراد الشيت مرتين بالخطأ.',
+              ),
+            );
+          }
+        }
+      }
+    }
+
     return WorkbookImportPreview(
       newProducts: newProducts,
       productConflicts: productConflicts,
@@ -4094,6 +4179,40 @@ class ExcelWorkbookService {
           }
         }
 
+        if (row.contractId != null && row.contractId!.isNotEmpty) {
+          final existingByRef = await (_db.select(_db.customerInstallments)
+                ..where((t) =>
+                    t.deletedAt.isNull() &
+                    (t.id.equals(row.contractId!) |
+                        t.saleId.equals(row.contractId!))))
+              .getSingleOrNull();
+          String? existingId = existingByRef?.id;
+          if (existingId == null) {
+            final metaRow = await (_db.select(_db.appMeta)
+                  ..where((t) => t.key.equals('installment_promissory_notes')))
+                .getSingleOrNull();
+            if (metaRow != null && metaRow.value.isNotEmpty) {
+              try {
+                final decoded = jsonDecode(metaRow.value);
+                if (decoded is Map) {
+                  for (final entry in decoded.entries) {
+                    if (entry.value is Map &&
+                        (entry.value as Map)['migratedContractId'] ==
+                            row.contractId) {
+                      existingId = entry.key.toString();
+                      break;
+                    }
+                  }
+                }
+              } catch (_) {}
+            }
+          }
+          if (existingId != null) {
+            newContractIdByOldContractId[row.contractId!] = existingId;
+            continue;
+          }
+        }
+
         final principal = row.principalPiasters;
         final int interestAmount;
         final int effectiveInterestBp;
@@ -4179,8 +4298,11 @@ class ExcelWorkbookService {
             row.guarantorPhone != null ||
             row.productDescription != null ||
             row.notes != null ||
-            row.firstDueDate != null) {
+            row.firstDueDate != null ||
+            (row.contractId != null && row.contractId!.isNotEmpty)) {
           newInstallmentNotesMeta[contractId] = {
+            if (row.contractId != null && row.contractId!.isNotEmpty)
+              'migratedContractId': row.contractId,
             if (row.intervalDays > 0) 'intervalDays': row.intervalDays,
             if (row.secondaryPhone != null)
               'secondaryPhone': row.secondaryPhone,
