@@ -159,11 +159,10 @@ class InstallmentDeferralRecord extends Equatable {
 
   factory InstallmentDeferralRecord.fromMap(Map<String, dynamic> map) {
     final modeStr = map['mode'] as String? ?? 'shiftRemaining';
-    final mode = modeStr == InstallmentDeferralMode.moveToEnd.name
-        ? InstallmentDeferralMode.moveToEnd
-        : (modeStr == InstallmentDeferralMode.carryRemainderToEnd.name
-            ? InstallmentDeferralMode.carryRemainderToEnd
-            : InstallmentDeferralMode.shiftRemaining);
+    final mode = InstallmentDeferralMode.values.firstWhere(
+      (m) => m.name == modeStr,
+      orElse: () => InstallmentDeferralMode.shiftRemaining,
+    );
     return InstallmentDeferralRecord(
       installmentNumber: (map['installmentNumber'] as num?)?.toInt() ?? 1,
       mode: mode,

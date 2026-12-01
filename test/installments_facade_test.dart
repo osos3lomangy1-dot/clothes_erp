@@ -7,6 +7,7 @@ import 'package:clothes_erp/features/auth/data/datasources/auth_local_data_sourc
 import 'package:clothes_erp/features/auth/data/models/user_model.dart';
 import 'package:clothes_erp/features/installments/data/repositories/installments_facade_impl.dart';
 import 'package:clothes_erp/features/installments/data/services/manager_pin_service.dart';
+import 'package:clothes_erp/features/installments/domain/entities/customer_installment_entity.dart';
 import 'package:clothes_erp/features/installments/domain/entities/installment_plan_entity.dart';
 import 'package:clothes_erp/features/installments/domain/entities/installment_summary.dart';
 import 'package:clothes_erp/features/installments/domain/services/installment_calculator.dart';
@@ -1413,6 +1414,60 @@ void main() {
       expect(built.allocations[1].isPaid, isTrue); // covered by post-reschedule waiver
       expect(built.allocations[2].isPaid, isFalse);
       expect(built.allocations[3].isPaid, isFalse);
+    });
+
+    test('deferInstallment mergeRemainderIntoLast persists through SQLite getContract and merges remainder into last installment', () async {
+      await seedSaleAndCustomer(saleId: 's-merge-def', customerId: 'c-merge-def');
+      final now = DateTime.now();
+      final cRes = await facade.createContract(
+        saleId: 's-merge-def',
+        customerId: 'c-merge-def',
+        totalPiasters: 30000,
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 3,
+        startDate: now,
+        pin: managerPin,
+      );
+      expect(cRes.isRight(), isTrue);
+      final contract = cRes.getOrElse(() => throw Exception());
+
+      // Pay 4,000 piasters partially on installment #1 (of 10,000)
+      final payRes = await facade.recordPayment(
+        contractId: contract.id,
+        amountPiasters: 4000,
+        paymentMethod: 'cash',
+        pin: managerPin,
+        paidAt: now.add(const Duration(seconds: 1)),
+      );
+      expect(payRes.isRight(), isTrue);
+
+      final defRes = await facade.deferInstallment(
+        contractId: contract.id,
+        installmentNumber: 1,
+        mode: InstallmentDeferralMode.mergeRemainderIntoLast,
+        reason: 'ترحيل المتبقي لآخر قسط',
+        pin: managerPin,
+      );
+      expect(defRes.isRight(), isTrue);
+
+      // Re-read from SQLite via getContract + listPayments
+      final reloaded = (await facade.getContract(contract.id)).getOrElse(() => throw Exception());
+      final payments = (await facade.listPayments(contract.id)).getOrElse(() => []);
+      expect(reloaded.deferrals.length, 1);
+      expect(reloaded.deferrals.single.mode, InstallmentDeferralMode.mergeRemainderIntoLast);
+      expect(reloaded.contractNotes, contains('إقفال على المدفوع وإضافة المتبقي على آخر قسط'));
+
+      final built = InstallmentCalculator.buildScheduleWithReschedule(
+        contract: reloaded,
+        payments: payments,
+      );
+      expect(built.schedule.length, 3);
+      expect(built.schedule[0].amountPiasters, 4000);
+      expect(built.allocations[0].isPaid, isTrue);
+      expect(built.schedule[1].amountPiasters, 10000);
+      expect(built.schedule[2].amountPiasters, 16000);
     });
   });
 }

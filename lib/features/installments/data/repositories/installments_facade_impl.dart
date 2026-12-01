@@ -1368,11 +1368,14 @@ class InstallmentsFacadeImpl
         '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')}';
     final newDueStr =
         '${computedNewDue.year}/${computedNewDue.month.toString().padLeft(2, '0')}/${computedNewDue.day.toString().padLeft(2, '0')}';
-    final modeLabel = mode == InstallmentDeferralMode.shiftRemaining
-        ? 'ترحيل دورية للأمام'
-        : (mode == InstallmentDeferralMode.carryRemainderToEnd
-            ? 'إقفال على المدفوع وترحيل المتبقي لنهاية العقد'
-            : 'نقل لنهاية العقد');
+    final modeLabel = switch (mode) {
+      InstallmentDeferralMode.shiftRemaining => 'ترحيل دورية للأمام',
+      InstallmentDeferralMode.carryRemainderToEnd =>
+        'إقفال على المدفوع وترحيل المتبقي لنهاية العقد',
+      InstallmentDeferralMode.mergeRemainderIntoLast =>
+        'إقفال على المدفوع وإضافة المتبقي على آخر قسط',
+      InstallmentDeferralMode.moveToEnd => 'نقل لنهاية العقد',
+    };
     final noteLine =
         'ترحيل قسط #$installmentNumber ($dateStr): $modeLabel إلى $newDueStr — السبب: $cleanReason';
     final updatedContractNotes =
