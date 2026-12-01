@@ -97,39 +97,9 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
       throw Exception('At least one item is required for a return');
     }
 
-    // 0. Block returns on invoices linked to active or overdue installment contracts
-    final activeInstallments = await (_db.select(_db.customerInstallments)
-          ..where(
-            (c) =>
-                c.saleId.equals(saleId) &
-                c.deletedAt.isNull() &
-                c.status.isIn(const ['active', 'overdue']),
-          ))
-        .get();
-    if (activeInstallments.isNotEmpty) {
-      throw Exception(
-        'هذه الفاتورة مرتبطة بعقد تقسيط نشط؛ يرجى تسوية أو إلغاء عقد التقسيط أولاً من شاشة الأقساط قبل تنفيذ المرتجع.',
-      );
-    }
-
-    // 1. Verify returned quantities against remaining returnable
-    final alreadyReturnedMap = await getAlreadyReturnedQuantities(saleId);
-    final saleItems = await getSaleItems(saleId);
-    final saleItemsMap = {for (final si in saleItems) si.id: si};
-
     for (final item in items) {
       if (item.qty <= 0) {
         throw Exception('الكمية المرتجعة يجب أن تكون أكبر من الصفر');
-      }
-      final si = saleItemsMap[item.saleItemId];
-      if (si != null) {
-        final alreadyReturned = alreadyReturnedMap[si.id] ?? alreadyReturnedMap[item.variantId] ?? 0;
-        final maxAvailable = si.qty - alreadyReturned;
-        if (item.qty > maxAvailable) {
-          throw Exception(
-            'لا يمكن إرجاع كمية (${item.qty}) تتجاوز الكمية المتبقية القابلة للإرجاع ($maxAvailable) للصنف: ${item.productName}',
-          );
-        }
       }
     }
 
@@ -137,16 +107,51 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
     final branchId = await _branchId();
     final returnId = _uuid.v4();
     final totalRefund = items.fold<int>(0, (sum, item) => sum + (item.refundUnitPrice * item.qty));
-    final totalCostReversed = items.fold<int>(0, (sum, item) {
-      final si = saleItemsMap[item.saleItemId];
-      final unitCost = si?.costSnapshot ?? 0;
-      return sum + (unitCost * item.qty);
-    });
+    var totalCostReversed = 0;
     final refundDistribution = <Map<String, dynamic>>[];
 
     await _tx.write(
       writeFn: () async {
-        // 1. Insert return record
+        // 0. Block returns on invoices linked to active or overdue installment contracts (inside tx)
+        final activeInstallments = await (_db.select(_db.customerInstallments)
+              ..where(
+                (c) =>
+                    c.saleId.equals(saleId) &
+                    c.deletedAt.isNull() &
+                    c.status.isIn(const ['active', 'overdue']),
+              ))
+            .get();
+        if (activeInstallments.isNotEmpty) {
+          throw Exception(
+            'هذه الفاتورة مرتبطة بعقد تقسيط نشط؛ يرجى تسوية أو إلغاء عقد التقسيط أولاً من شاشة الأقساط قبل تنفيذ المرتجع.',
+          );
+        }
+
+        // 1. Verify returned quantities against remaining returnable atomically inside tx
+        final alreadyReturnedMap = await getAlreadyReturnedQuantities(saleId);
+        final saleItems = await getSaleItems(saleId);
+        final saleItemsMap = {for (final si in saleItems) si.id: si};
+
+        for (final item in items) {
+          final si = saleItemsMap[item.saleItemId];
+          if (si != null) {
+            final alreadyReturned = alreadyReturnedMap[si.id] ?? alreadyReturnedMap[item.variantId] ?? 0;
+            final maxAvailable = si.qty - alreadyReturned;
+            if (maxAvailable <= 0 || item.qty > maxAvailable) {
+              throw Exception(
+                'لا يمكن إرجاع كمية (${item.qty}) تتجاوز الكمية المتبقية القابلة للإرجاع ($maxAvailable) للصنف: ${item.productName}',
+              );
+            }
+          }
+        }
+
+        totalCostReversed = items.fold<int>(0, (sum, item) {
+          final si = saleItemsMap[item.saleItemId];
+          final unitCost = si?.costSnapshot ?? 0;
+          return sum + (unitCost * item.qty);
+        });
+
+        // 2. Insert return record
         await _db.into(_db.returns).insert(ReturnsCompanion.insert(
           id: returnId,
           branchId: branchId,

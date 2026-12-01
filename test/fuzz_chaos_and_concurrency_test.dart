@@ -1008,7 +1008,10 @@ void main() {
 
       final refundMovements = await (db.select(db.cashMovements)
             ..where(
-              (m) => m.shiftId.equals(shift.id) & m.type.equals('cash_out'),
+              (m) =>
+                  m.shiftId.equals(shift.id) &
+                  m.type.equals('refund') &
+                  m.direction.equals('out'),
             ))
           .get();
       expect(refundMovements.length, 1);

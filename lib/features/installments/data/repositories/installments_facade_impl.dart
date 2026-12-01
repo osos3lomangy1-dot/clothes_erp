@@ -1719,22 +1719,6 @@ class InstallmentsFacadeImpl
       return const Left(ServerFailure('طريقة الدفع غير صالحة'));
     }
 
-    final contract = await (_db.select(_db.customerInstallments)
-      ..where((t) => t.id.equals(contractId) & t.deletedAt.isNull()))
-      .getSingleOrNull();
-    if (contract == null) {
-      return const Left(ServerFailure('العقد غير موجود'));
-    }
-    if (contract.status == 'cancelled') {
-      return const Left(ServerFailure('لا يمكن تسجيل دفعة على عقد ملغى'));
-    }
-    if (contract.status == 'completed' || contract.remainingPiasters <= 0) {
-      return const Left(ServerFailure('العقد مكتمل بالكامل بالفعل'));
-    }
-    if (amountPiasters > contract.remainingPiasters) {
-      return Left(ServerFailure('مبلغ الدفعة ($amountPiasters) يتجاوز المبلغ المتبقي ($contract.remainingPiasters)'));
-    }
-
     final paymentId = const Uuid().v4();
     final branchId = await _branchProvider.getBranchId();
     final user = await _auth.getCachedUser();
@@ -1743,9 +1727,6 @@ class InstallmentsFacadeImpl
     final effectivePaidAt = paidAt ?? now;
     final nowSec = now.millisecondsSinceEpoch ~/ 1000;
     final activeShift = await _getActiveShift();
-
-    final newRemaining = contract.remainingPiasters - amountPiasters;
-    final newStatus = newRemaining == 0 ? 'completed' : contract.status;
 
     final payment = InstallmentPaymentEntity(
       id: paymentId,
@@ -1762,111 +1743,164 @@ class InstallmentsFacadeImpl
     );
 
     InstallmentPaymentEntity? idempotentExisting;
-    await _txWriter.write(
-      writeFn: () async {
-        if (idempotencyKey != null) {
-          try {
-            await _db.into(_db.appMeta).insert(
-                  AppMetaCompanion.insert(
-                    key: idempotencyKey,
-                    value: jsonEncode({
-                      'type': 'installment_payment',
-                      'paymentId': paymentId,
-                      'requestHash': requestHash,
-                      'contractId': contractId,
-                      'amountPiasters': amountPiasters,
-                      'createdAt': now.toIso8601String(),
-                    }),
-                    updatedAt: now,
-                  ),
-                  mode: InsertMode.insert,
-                );
-          } catch (e) {
-            if (!_isDuplicateKeyError(e)) rethrow;
-            final existingMeta = await (_db.select(_db.appMeta)
-                  ..where((m) => m.key.equals(idempotencyKey)))
-                .getSingleOrNull();
-            if (existingMeta != null && existingMeta.value.trim().isNotEmpty) {
-              final decoded =
-                  jsonDecode(existingMeta.value) as Map<String, dynamic>;
-              final storedHash = decoded['requestHash'] as String?;
-              if (storedHash != null && storedHash != requestHash) {
-                throw Exception(
-                  'مفتاح العملية (operationId) مستخدم مسبقاً لبيانات دفع مختلفة.',
-                );
-              }
-              final prevPaymentId = decoded['paymentId'] as String?;
-              if (prevPaymentId != null && prevPaymentId.isNotEmpty) {
-                final prevRow = await (_db.select(_db.installmentPayments)
-                      ..where((p) => p.id.equals(prevPaymentId)))
-                    .getSingleOrNull();
-                if (prevRow != null) {
-                  idempotentExisting = _mapPayment(prevRow);
-                  return;
+    var txOldRemaining = 0;
+    var txNewRemaining = 0;
+
+    try {
+      await _txWriter.write(
+        writeFn: () async {
+          if (idempotencyKey != null) {
+            try {
+              await _db.into(_db.appMeta).insert(
+                    AppMetaCompanion.insert(
+                      key: idempotencyKey,
+                      value: jsonEncode({
+                        'type': 'installment_payment',
+                        'paymentId': paymentId,
+                        'requestHash': requestHash,
+                        'contractId': contractId,
+                        'amountPiasters': amountPiasters,
+                        'createdAt': now.toIso8601String(),
+                      }),
+                      updatedAt: now,
+                    ),
+                    mode: InsertMode.insert,
+                  );
+            } catch (e) {
+              if (!_isDuplicateKeyError(e)) rethrow;
+              final existingMeta = await (_db.select(_db.appMeta)
+                    ..where((m) => m.key.equals(idempotencyKey)))
+                  .getSingleOrNull();
+              if (existingMeta != null &&
+                  existingMeta.value.trim().isNotEmpty) {
+                final decoded =
+                    jsonDecode(existingMeta.value) as Map<String, dynamic>;
+                final storedHash = decoded['requestHash'] as String?;
+                if (storedHash != null && storedHash != requestHash) {
+                  throw Exception(
+                    'مفتاح العملية (operationId) مستخدم مسبقاً لبيانات دفع مختلفة.',
+                  );
+                }
+                final prevPaymentId = decoded['paymentId'] as String?;
+                if (prevPaymentId != null && prevPaymentId.isNotEmpty) {
+                  final prevRow = await (_db.select(_db.installmentPayments)
+                        ..where((p) => p.id.equals(prevPaymentId)))
+                      .getSingleOrNull();
+                  if (prevRow != null) {
+                    idempotentExisting = _mapPayment(prevRow);
+                    return;
+                  }
                 }
               }
+              rethrow;
             }
-            rethrow;
           }
-        }
 
-        await _db.into(_db.installmentPayments).insert(
-          InstallmentPaymentsCompanion.insert(
-            id: paymentId,
-            branchId: branchId,
-            customerInstallmentId: contractId,
-            amountPiasters: amountPiasters,
-            paymentMethod: paymentMethod,
-            paidAt: effectivePaidAt,
-            receiptNumber: Value(receiptNumber),
-            notes: Value(notes),
-            recordedBy: userId,
-            createdAt: now,
-            updatedAt: now,
-          ),
-        );
+          final contract = await (_db.select(_db.customerInstallments)
+                ..where(
+                  (t) => t.id.equals(contractId) & t.deletedAt.isNull(),
+                ))
+              .getSingleOrNull();
+          if (contract == null) {
+            throw const _WaiverConflictException('العقد غير موجود');
+          }
+          if (contract.status == 'cancelled' ||
+              contract.status == 'written_off') {
+            throw const _WaiverConflictException(
+              'لا يمكن تسجيل دفعة على عقد ملغى',
+            );
+          }
+          if (contract.status == 'completed' ||
+              contract.remainingPiasters <= 0) {
+            throw const _WaiverConflictException(
+              'العقد مكتمل بالكامل بالفعل',
+            );
+          }
+          if (amountPiasters > contract.remainingPiasters) {
+            throw _WaiverConflictException(
+              'مبلغ الدفعة ($amountPiasters) يتجاوز المبلغ المتبقي (${contract.remainingPiasters})',
+            );
+          }
 
-        await (_db.update(_db.customerInstallments)..where((t) => t.id.equals(contractId))).write(
-          CustomerInstallmentsCompanion(
-            remainingPiasters: Value(newRemaining),
-            status: Value(newStatus),
-            updatedAt: Value(now),
-          ),
-        );
+          txOldRemaining = contract.remainingPiasters;
+          txNewRemaining = txOldRemaining - amountPiasters;
+          final txNewStatus =
+              txNewRemaining == 0 ? 'completed' : contract.status;
 
-        await _db.into(_db.cashMovements).insert(
-          CashMovementsCompanion.insert(
-            id: const Uuid().v4(),
-            branchId: branchId,
-            shiftId: Value(activeShift?.id),
-            type: 'installment_payment',
-            method: paymentMethod,
-            direction: 'in',
-            amountPiasters: amountPiasters,
-            referenceId: Value(contractId),
-            notes: Value(notes ?? 'سداد قسط ($paymentMethod)'),
-            createdAt: nowSec,
-            updatedAt: nowSec,
-          ),
-        );
-      },
-      branchId: branchId,
-      entity: 'installment_payments',
-      entityId: paymentId,
-      operation: 'create',
-      userId: userId,
-      oldValue: null,
-      newValue: '$amountPiasters',
-      auditAction: 'installment_payment_recorded',
-      payload: jsonEncode({
-        'contractId': contractId,
-        'amountPiasters': amountPiasters,
-        'newRemaining': newRemaining,
-        'newStatus': newStatus,
-        'paymentMethod': paymentMethod,
-        'shiftId': activeShift?.id,
-      }),
-    );
+          final updatedRows = await (_db.update(_db.customerInstallments)
+                ..where(
+                  (t) =>
+                      t.id.equals(contractId) &
+                      t.deletedAt.isNull() &
+                      t.remainingPiasters
+                          .isBiggerOrEqualValue(amountPiasters) &
+                      t.status.isNotIn(
+                        const ['completed', 'cancelled', 'written_off'],
+                      ),
+                ))
+              .write(
+            CustomerInstallmentsCompanion(
+              remainingPiasters: Value(txNewRemaining),
+              status: Value(txNewStatus),
+              updatedAt: Value(now),
+            ),
+          );
+          if (updatedRows == 0) {
+            throw const _WaiverConflictException(
+              'تغير الرصيد المتبقي للعقد أثناء العملية، يرجى المحاولة مرة أخرى',
+            );
+          }
+
+          await _db.into(_db.installmentPayments).insert(
+            InstallmentPaymentsCompanion.insert(
+              id: paymentId,
+              branchId: branchId,
+              customerInstallmentId: contractId,
+              amountPiasters: amountPiasters,
+              paymentMethod: paymentMethod,
+              paidAt: effectivePaidAt,
+              receiptNumber: Value(receiptNumber),
+              notes: Value(notes),
+              recordedBy: userId,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+
+          await _db.into(_db.cashMovements).insert(
+            CashMovementsCompanion.insert(
+              id: const Uuid().v4(),
+              branchId: branchId,
+              shiftId: Value(activeShift?.id),
+              type: 'installment_payment',
+              method: paymentMethod,
+              direction: 'in',
+              amountPiasters: amountPiasters,
+              referenceId: Value(contractId),
+              notes: Value(notes ?? 'سداد قسط ($paymentMethod)'),
+              createdAt: nowSec,
+              updatedAt: nowSec,
+            ),
+          );
+        },
+        branchId: branchId,
+        entity: 'installment_payments',
+        entityId: paymentId,
+        operation: 'create',
+        userId: userId,
+        resolveOldValue: () => '$txOldRemaining',
+        resolveNewValue: () => '$txNewRemaining',
+        auditAction: 'installment_payment_recorded',
+        payload: jsonEncode({
+          'contractId': contractId,
+          'amountPiasters': amountPiasters,
+          'paymentMethod': paymentMethod,
+          'shiftId': activeShift?.id,
+        }),
+      );
+    } on _WaiverConflictException catch (e) {
+      return Left(ServerFailure(e.message));
+    }
 
     if (idempotentExisting != null) {
       return Right(idempotentExisting!);
@@ -2058,45 +2092,6 @@ class InstallmentsFacadeImpl
       return const Left(ServerFailure('مبلغ إعفاء الفائدة لا يمكن أن يكون سالباً'));
     }
 
-    final contract = await (_db.select(_db.customerInstallments)
-          ..where((t) => t.id.equals(contractId) & t.deletedAt.isNull()))
-        .getSingleOrNull();
-    if (contract == null) {
-      return const Left(ServerFailure('العقد غير موجود'));
-    }
-    if (contract.status == 'cancelled') {
-      return const Left(ServerFailure('لا يمكن تسوية عقد ملغي'));
-    }
-    if (contract.status == 'completed' || contract.remainingPiasters <= 0) {
-      return const Left(ServerFailure('العقد مكتمل بالكامل بالفعل'));
-    }
-
-    // Calculate max waivable interest so total cash collected never drops below financed principal
-    final existingPayments = await (_db.select(_db.installmentPayments)
-          ..where((t) =>
-              t.customerInstallmentId.equals(contractId) & t.deletedAt.isNull()))
-        .get();
-    final paidTowardsScheduleCash = existingPayments
-        .where((p) =>
-            p.receiptNumber != 'DOWN_PAYMENT' &&
-            p.receiptNumber != 'INTEREST_WAIVER' &&
-            p.paymentMethod != 'waiver')
-        .fold<int>(0, (sum, p) => sum + p.amountPiasters);
-    final minCashForPrincipal =
-        (contract.principalPiasters - paidTowardsScheduleCash)
-            .clamp(0, contract.remainingPiasters);
-    final maxWaivableInterest =
-        (contract.remainingPiasters - minCashForPrincipal)
-            .clamp(0, contract.remainingPiasters);
-
-    if (waivedInterestPiasters > maxWaivableInterest) {
-      return Left(ServerFailure(
-        'مبلغ الإعفاء يتجاوز الفائدة المتبقية المسموح بإعفائها (${(maxWaivableInterest / 100).toStringAsFixed(2)} ج.م)',
-      ));
-    }
-
-    final settlementAmountPiasters =
-        contract.remainingPiasters - waivedInterestPiasters;
     final branchId = await _branchProvider.getBranchId();
     final user = await _auth.getCachedUser();
     final userId = user?.id ?? 'unknown';
@@ -2115,111 +2110,178 @@ class InstallmentsFacadeImpl
         ? 'سداد مبكر / تسوية نهائية — ${notes.trim()}'
         : 'سداد مبكر / تسوية نهائية للعقد';
 
-    if (settlementAmountPiasters > 0) {
-      cashPayment = InstallmentPaymentEntity(
-        id: cashPaymentId,
-        branchId: branchId,
-        customerInstallmentId: contractId,
-        amountPiasters: settlementAmountPiasters,
-        paymentMethod: paymentMethod,
-        paidAt: effectiveSettledAt,
-        receiptNumber: 'EARLY_SETTLEMENT',
-        notes: cashNote,
-        recordedBy: userId,
-        createdAt: now,
-        updatedAt: now,
-      );
-    }
+    var txPreviousRemaining = 0;
+    var txSettlementAmount = 0;
 
-    await _txWriter.write(
-      writeFn: () async {
-        // 1. Record actual cash/card collected (and ONLY this amount enters cash_movements!)
-        if (settlementAmountPiasters > 0) {
-          await _db.into(_db.installmentPayments).insert(
-            InstallmentPaymentsCompanion.insert(
+    try {
+      await _txWriter.write(
+        writeFn: () async {
+          final contract = await (_db.select(_db.customerInstallments)
+                ..where(
+                  (t) => t.id.equals(contractId) & t.deletedAt.isNull(),
+                ))
+              .getSingleOrNull();
+          if (contract == null) {
+            throw const _WaiverConflictException('العقد غير موجود');
+          }
+          if (contract.status == 'cancelled' ||
+              contract.status == 'written_off') {
+            throw const _WaiverConflictException('لا يمكن تسوية عقد ملغي');
+          }
+          if (contract.status == 'completed' ||
+              contract.remainingPiasters <= 0) {
+            throw const _WaiverConflictException(
+              'العقد مكتمل بالكامل بالفعل',
+            );
+          }
+
+          // Calculate max waivable interest inside transaction
+          final existingPayments = await (_db.select(_db.installmentPayments)
+                ..where(
+                  (t) =>
+                      t.customerInstallmentId.equals(contractId) &
+                      t.deletedAt.isNull(),
+                ))
+              .get();
+          final paidTowardsScheduleCash = existingPayments
+              .where(
+                (p) =>
+                    p.receiptNumber != 'DOWN_PAYMENT' &&
+                    p.receiptNumber != 'INTEREST_WAIVER' &&
+                    p.paymentMethod != 'waiver',
+              )
+              .fold<int>(0, (sum, p) => sum + p.amountPiasters);
+          final minCashForPrincipal =
+              (contract.principalPiasters - paidTowardsScheduleCash)
+                  .clamp(0, contract.remainingPiasters);
+          final maxWaivableInterest =
+              (contract.remainingPiasters - minCashForPrincipal)
+                  .clamp(0, contract.remainingPiasters);
+
+          if (waivedInterestPiasters > maxWaivableInterest) {
+            throw _WaiverConflictException(
+              'مبلغ الإعفاء يتجاوز الفائدة المتبقية المسموح بإعفائها (${(maxWaivableInterest / 100).toStringAsFixed(2)} ج.م)',
+            );
+          }
+
+          txPreviousRemaining = contract.remainingPiasters;
+          txSettlementAmount = txPreviousRemaining - waivedInterestPiasters;
+
+          // 1. Close contract atomically BEFORE inserting payments/movements
+          final updatedRows = await (_db.update(_db.customerInstallments)
+                ..where(
+                  (t) =>
+                      t.id.equals(contractId) &
+                      t.deletedAt.isNull() &
+                      t.remainingPiasters.isBiggerThanValue(0) &
+                      t.status.isNotIn(
+                        const ['completed', 'cancelled', 'written_off'],
+                      ),
+                ))
+              .write(
+            CustomerInstallmentsCompanion(
+              remainingPiasters: const Value(0),
+              status: const Value('completed'),
+              updatedAt: Value(now),
+            ),
+          );
+          if (updatedRows == 0) {
+            throw const _WaiverConflictException(
+              'العقد مكتمل بالكامل بالفعل',
+            );
+          }
+
+          // 2. Record actual cash/card collected (and ONLY this amount enters cash_movements!)
+          if (txSettlementAmount > 0) {
+            cashPayment = InstallmentPaymentEntity(
               id: cashPaymentId,
               branchId: branchId,
               customerInstallmentId: contractId,
-              amountPiasters: settlementAmountPiasters,
+              amountPiasters: txSettlementAmount,
               paymentMethod: paymentMethod,
               paidAt: effectiveSettledAt,
-              receiptNumber: const Value('EARLY_SETTLEMENT'),
-              notes: Value(cashNote),
+              receiptNumber: 'EARLY_SETTLEMENT',
+              notes: cashNote,
               recordedBy: userId,
               createdAt: now,
               updatedAt: now,
-            ),
-          );
+            );
 
-          await _db.into(_db.cashMovements).insert(
-            CashMovementsCompanion.insert(
-              id: const Uuid().v4(),
-              branchId: branchId,
-              shiftId: Value(activeShift?.id),
-              type: 'installment_payment',
-              method: paymentMethod,
-              direction: 'in',
-              amountPiasters: settlementAmountPiasters,
-              referenceId: Value(contractId),
-              notes: Value(cashNote),
-              createdAt: nowSec,
-              updatedAt: nowSec,
-            ),
-          );
-        }
+            await _db.into(_db.installmentPayments).insert(
+              InstallmentPaymentsCompanion.insert(
+                id: cashPaymentId,
+                branchId: branchId,
+                customerInstallmentId: contractId,
+                amountPiasters: txSettlementAmount,
+                paymentMethod: paymentMethod,
+                paidAt: effectiveSettledAt,
+                receiptNumber: const Value('EARLY_SETTLEMENT'),
+                notes: Value(cashNote),
+                recordedBy: userId,
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
 
-        // 2. Document waived interest in installment_payments (NO cash_movements row!)
-        if (waivedInterestPiasters > 0) {
-          await _db.into(_db.installmentPayments).insert(
-            InstallmentPaymentsCompanion.insert(
-              id: waiverPaymentId,
-              branchId: branchId,
-              customerInstallmentId: contractId,
-              amountPiasters: waivedInterestPiasters,
-              paymentMethod: paymentMethod,
-              paidAt: effectiveSettledAt,
-              receiptNumber: const Value('INTEREST_WAIVER'),
-              notes: Value(waiverNote),
-              recordedBy: userId,
-              createdAt: now,
-              updatedAt: now,
-            ),
-          );
-        }
+            await _db.into(_db.cashMovements).insert(
+              CashMovementsCompanion.insert(
+                id: const Uuid().v4(),
+                branchId: branchId,
+                shiftId: Value(activeShift?.id),
+                type: 'installment_payment',
+                method: paymentMethod,
+                direction: 'in',
+                amountPiasters: txSettlementAmount,
+                referenceId: Value(contractId),
+                notes: Value(cashNote),
+                createdAt: nowSec,
+                updatedAt: nowSec,
+              ),
+            );
+          }
 
-        // 3. Close contract atomically
-        await (_db.update(_db.customerInstallments)
-              ..where((t) => t.id.equals(contractId)))
-            .write(
-          CustomerInstallmentsCompanion(
-            remainingPiasters: const Value(0),
-            status: const Value('completed'),
-            updatedAt: Value(now),
-          ),
-        );
-      },
-      branchId: branchId,
-      entity: 'customer_installments',
-      entityId: contractId,
-      operation: 'early_settlement',
-      userId: userId,
-      oldValue: '${contract.remainingPiasters}',
-      newValue: '0',
-      auditAction: 'installment_early_settlement',
-      payload: jsonEncode({
-        'contractId': contractId,
-        'previousRemaining': contract.remainingPiasters,
-        'settlementAmountPiasters': settlementAmountPiasters,
-        'waivedInterestPiasters': waivedInterestPiasters,
-        'paymentMethod': paymentMethod,
-        'settledAt': effectiveSettledAt.toIso8601String(),
-        'shiftId': activeShift?.id,
-      }),
-    );
+          // 3. Document waived interest in installment_payments (NO cash_movements row!)
+          if (waivedInterestPiasters > 0) {
+            await _db.into(_db.installmentPayments).insert(
+              InstallmentPaymentsCompanion.insert(
+                id: waiverPaymentId,
+                branchId: branchId,
+                customerInstallmentId: contractId,
+                amountPiasters: waivedInterestPiasters,
+                paymentMethod: paymentMethod,
+                paidAt: effectiveSettledAt,
+                receiptNumber: const Value('INTEREST_WAIVER'),
+                notes: Value(waiverNote),
+                recordedBy: userId,
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
+          }
+        },
+        branchId: branchId,
+        entity: 'customer_installments',
+        entityId: contractId,
+        operation: 'early_settlement',
+        userId: userId,
+        resolveOldValue: () => '$txPreviousRemaining',
+        resolveNewValue: () => '0',
+        auditAction: 'installment_early_settlement',
+        payload: jsonEncode({
+          'contractId': contractId,
+          'waivedInterestPiasters': waivedInterestPiasters,
+          'paymentMethod': paymentMethod,
+          'settledAt': effectiveSettledAt.toIso8601String(),
+          'shiftId': activeShift?.id,
+        }),
+      );
+    } on _WaiverConflictException catch (e) {
+      return Left(ServerFailure(e.message));
+    }
 
     return Right(EarlySettlementOutcome(
       contractId: contractId,
-      settlementAmountPiasters: settlementAmountPiasters,
+      settlementAmountPiasters: txSettlementAmount,
       waivedInterestPiasters: waivedInterestPiasters,
       paymentMethod: paymentMethod,
       settledAt: effectiveSettledAt,
