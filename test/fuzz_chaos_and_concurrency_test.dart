@@ -16,6 +16,8 @@ import 'package:clothes_erp/features/installments/domain/entities/installment_pa
 import 'package:clothes_erp/features/installments/domain/services/installment_calculator.dart';
 import 'package:clothes_erp/features/inventory/data/datasources/inventory_local_data_source.dart';
 import 'package:clothes_erp/features/pos/data/datasources/pos_local_data_source.dart';
+import 'package:clothes_erp/features/returns/data/datasources/returns_local_data_source.dart';
+import 'package:clothes_erp/features/returns/domain/entities/return_item_entity.dart';
 import 'package:clothes_erp/features/shifts/data/datasources/shift_local_data_source.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
@@ -522,6 +524,494 @@ void main() {
       )..where((c) => c.id.equals(contract.id))).getSingle();
       expect(updatedContract.remainingPiasters, 400);
       expect(updatedContract.remainingPiasters, greaterThanOrEqualTo(0));
+    });
+
+    test('Concurrent recordPayment (600 + 600 on 1000 remaining) succeeds once without negative balance or duplicate movements', () async {
+      final tempDir = await Directory.systemTemp.createTemp('bay3ah_rec_pay_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final dbFile = File('${tempDir.path}${Platform.pathSeparator}rec_pay.sqlite');
+      final db = AppDatabase(
+        NativeDatabase(
+          dbFile,
+          setup: (rawDb) {
+            rawDb.execute('PRAGMA journal_mode = WAL;');
+            rawDb.execute('PRAGMA busy_timeout = 5000;');
+          },
+        ),
+      );
+      addTearDown(db.close);
+
+      final tx = TxWriter(db);
+      final bp = BranchProvider(db);
+      final auth = _StubAuth();
+      final gate = FeatureGate(db, auth, tx, bp);
+      await gate.setFeatureEnabled(
+        FeatureKeys.installments,
+        true,
+        userId: 'admin-fuzz',
+      );
+      final pinService = ManagerPinService(db, tx, bp, auth, gate);
+      await pinService.setPin(pin: '1234', userId: 'admin-fuzz');
+      final shiftDs = ShiftLocalDataSourceImpl(db, bp, tx, gate);
+      final invDs = InventoryLocalDataSource(db, bp, tx);
+      final posDs = PosLocalDataSource(db, bp, tx, invDs);
+      final installmentsFacade = InstallmentsFacadeImpl(
+        db,
+        tx,
+        bp,
+        auth,
+        gate,
+        pinService,
+      );
+
+      final now = DateTime.now();
+      final branchId = await bp.getBranchId();
+      await shiftDs.setShiftsEnabled(true);
+      final shift = await shiftDs.openShift(
+        openingBalance: 10000,
+        cashierId: 'admin-fuzz',
+        cashierName: 'مدير الاختبار',
+      );
+      await db.into(db.customers).insert(
+            CustomersCompanion.insert(
+              id: 'cust_rp_1',
+              branchId: branchId,
+              name: 'عميل سداد متزامن',
+              phone: '01000000002',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.categories).insert(
+            CategoriesCompanion.insert(
+              id: 'cat_rp_1',
+              branchId: branchId,
+              name: 'رجالي',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.products).insert(
+            ProductsCompanion.insert(
+              id: 'prod_rp_1',
+              branchId: branchId,
+              name: 'جاكيت',
+              categoryId: 'cat_rp_1',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.productVariants).insert(
+            ProductVariantsCompanion.insert(
+              id: 'var_rp_1',
+              branchId: branchId,
+              productId: 'prod_rp_1',
+              sku: 'SKU-RP-1',
+              size: 'M',
+              color: 'أسود',
+              costPrice: 500,
+              sellPrice: 1000,
+              quantity: const Value(5),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+
+      final saleId = await posDs.checkout(
+        items: const [
+          {
+            'variantId': 'var_rp_1',
+            'name': 'جاكيت',
+            'color': 'أسود',
+            'size': 'M',
+            'qty': 1,
+            'price': 1000,
+            'cost': 500,
+          },
+        ],
+        total: 1000,
+        cashierId: 'admin-fuzz',
+        customerId: 'cust_rp_1',
+        shiftId: shift.id,
+        paymentMethod: 'installment',
+        operationId: 'sale-rp-001',
+      );
+
+      final contractRes = await installmentsFacade.createContract(
+        saleId: saleId,
+        customerId: 'cust_rp_1',
+        totalPiasters: 1000,
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 2,
+        startDate: now,
+        pin: '1234',
+      );
+      final contract = contractRes.getOrElse(
+        () => throw StateError('createContract failed'),
+      );
+
+      final payResults = await Future.wait([
+        installmentsFacade.recordPayment(
+          contractId: contract.id,
+          amountPiasters: 600,
+          paymentMethod: 'cash',
+          pin: '1234',
+          operationId: 'pay-op-1',
+        ),
+        installmentsFacade.recordPayment(
+          contractId: contract.id,
+          amountPiasters: 600,
+          paymentMethod: 'cash',
+          pin: '1234',
+          operationId: 'pay-op-2',
+        ),
+      ]);
+
+      final successes = payResults.where((r) => r.isRight()).length;
+      final failures = payResults.where((r) => r.isLeft()).length;
+      expect(successes, 1);
+      expect(failures, 1);
+
+      final updated = await (db.select(
+        db.customerInstallments,
+      )..where((c) => c.id.equals(contract.id))).getSingle();
+      expect(updated.remainingPiasters, 400);
+      expect(updated.remainingPiasters, greaterThanOrEqualTo(0));
+
+      final payments = await (db.select(
+        db.installmentPayments,
+      )..where((p) => p.customerInstallmentId.equals(contract.id))).get();
+      expect(payments.length, 1);
+
+      final movements = await (db.select(
+        db.cashMovements,
+      )..where((m) => m.shiftId.equals(shift.id))).get();
+      expect(movements.length, 1);
+    });
+
+    test('Concurrent settleContractEarly succeeds once without duplicate EARLY_SETTLEMENT or cash_movements', () async {
+      final tempDir = await Directory.systemTemp.createTemp('bay3ah_settle_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final dbFile = File('${tempDir.path}${Platform.pathSeparator}settle.sqlite');
+      final db = AppDatabase(
+        NativeDatabase(
+          dbFile,
+          setup: (rawDb) {
+            rawDb.execute('PRAGMA journal_mode = WAL;');
+            rawDb.execute('PRAGMA busy_timeout = 5000;');
+          },
+        ),
+      );
+      addTearDown(db.close);
+
+      final tx = TxWriter(db);
+      final bp = BranchProvider(db);
+      final auth = _StubAuth();
+      final gate = FeatureGate(db, auth, tx, bp);
+      await gate.setFeatureEnabled(
+        FeatureKeys.installments,
+        true,
+        userId: 'admin-fuzz',
+      );
+      final pinService = ManagerPinService(db, tx, bp, auth, gate);
+      await pinService.setPin(pin: '1234', userId: 'admin-fuzz');
+      final shiftDs = ShiftLocalDataSourceImpl(db, bp, tx, gate);
+      final invDs = InventoryLocalDataSource(db, bp, tx);
+      final posDs = PosLocalDataSource(db, bp, tx, invDs);
+      final installmentsFacade = InstallmentsFacadeImpl(
+        db,
+        tx,
+        bp,
+        auth,
+        gate,
+        pinService,
+      );
+
+      final now = DateTime.now();
+      final branchId = await bp.getBranchId();
+      await shiftDs.setShiftsEnabled(true);
+      final shift = await shiftDs.openShift(
+        openingBalance: 10000,
+        cashierId: 'admin-fuzz',
+        cashierName: 'مدير الاختبار',
+      );
+      await db.into(db.customers).insert(
+            CustomersCompanion.insert(
+              id: 'cust_se_1',
+              branchId: branchId,
+              name: 'عميل تسوية متزامنة',
+              phone: '01000000003',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.categories).insert(
+            CategoriesCompanion.insert(
+              id: 'cat_se_1',
+              branchId: branchId,
+              name: 'رجالي',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.products).insert(
+            ProductsCompanion.insert(
+              id: 'prod_se_1',
+              branchId: branchId,
+              name: 'معطف',
+              categoryId: 'cat_se_1',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.productVariants).insert(
+            ProductVariantsCompanion.insert(
+              id: 'var_se_1',
+              branchId: branchId,
+              productId: 'prod_se_1',
+              sku: 'SKU-SE-1',
+              size: 'XL',
+              color: 'رمادي',
+              costPrice: 5000,
+              sellPrice: 10000,
+              quantity: const Value(5),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+
+      final saleId = await posDs.checkout(
+        items: const [
+          {
+            'variantId': 'var_se_1',
+            'name': 'معطف',
+            'color': 'رمادي',
+            'size': 'XL',
+            'qty': 1,
+            'price': 10000,
+            'cost': 5000,
+          },
+        ],
+        total: 10000,
+        cashierId: 'admin-fuzz',
+        customerId: 'cust_se_1',
+        shiftId: shift.id,
+        paymentMethod: 'installment',
+        operationId: 'sale-se-001',
+      );
+
+      final contractRes = await installmentsFacade.createContract(
+        saleId: saleId,
+        customerId: 'cust_se_1',
+        totalPiasters: 10000,
+        downPaymentPiasters: 0,
+        interestBp: 1000,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 4,
+        startDate: now,
+        pin: '1234',
+      );
+      final contract = contractRes.getOrElse(
+        () => throw StateError('createContract failed'),
+      );
+
+      final settleResults = await Future.wait([
+        installmentsFacade.settleContractEarly(
+          contractId: contract.id,
+          waivedInterestPiasters: 0,
+          paymentMethod: 'cash',
+          pin: '1234',
+        ),
+        installmentsFacade.settleContractEarly(
+          contractId: contract.id,
+          waivedInterestPiasters: 0,
+          paymentMethod: 'cash',
+          pin: '1234',
+        ),
+      ]);
+
+      final successes = settleResults.where((r) => r.isRight()).length;
+      final failures = settleResults.where((r) => r.isLeft()).length;
+      expect(successes, 1);
+      expect(failures, 1);
+
+      final updated = await (db.select(
+        db.customerInstallments,
+      )..where((c) => c.id.equals(contract.id))).getSingle();
+      expect(updated.status, 'completed');
+      expect(updated.remainingPiasters, 0);
+
+      final earlyRows = await (db.select(db.installmentPayments)
+            ..where(
+              (p) =>
+                  p.customerInstallmentId.equals(contract.id) &
+                  p.receiptNumber.equals('EARLY_SETTLEMENT'),
+            ))
+          .get();
+      expect(earlyRows.length, 1);
+
+      final movements = await (db.select(
+        db.cashMovements,
+      )..where((m) => m.shiftId.equals(shift.id))).get();
+      expect(movements.length, 1);
+    });
+
+    test('Concurrent processReturn for full sale qty succeeds once without double stock/cash refund', () async {
+      final tempDir = await Directory.systemTemp.createTemp('bay3ah_ret_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final dbFile = File('${tempDir.path}${Platform.pathSeparator}ret.sqlite');
+      final db = AppDatabase(
+        NativeDatabase(
+          dbFile,
+          setup: (rawDb) {
+            rawDb.execute('PRAGMA journal_mode = WAL;');
+            rawDb.execute('PRAGMA busy_timeout = 5000;');
+          },
+        ),
+      );
+      addTearDown(db.close);
+
+      final tx = TxWriter(db);
+      final bp = BranchProvider(db);
+      final auth = _StubAuth();
+      final gate = FeatureGate(db, auth, tx, bp);
+      final shiftDs = ShiftLocalDataSourceImpl(db, bp, tx, gate);
+      final invDs = InventoryLocalDataSource(db, bp, tx);
+      final posDs = PosLocalDataSource(db, bp, tx, invDs);
+      final returnsDs = ReturnsLocalDataSourceImpl(db, bp, tx, invDs);
+
+      final now = DateTime.now();
+      final branchId = await bp.getBranchId();
+      await shiftDs.setShiftsEnabled(true);
+      final shift = await shiftDs.openShift(
+        openingBalance: 100000,
+        cashierId: 'admin-fuzz',
+        cashierName: 'مدير الاختبار',
+      );
+      await db.into(db.categories).insert(
+            CategoriesCompanion.insert(
+              id: 'cat_ret_1',
+              branchId: branchId,
+              name: 'رجالي',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.products).insert(
+            ProductsCompanion.insert(
+              id: 'prod_ret_1',
+              branchId: branchId,
+              name: 'بنطلون',
+              categoryId: 'cat_ret_1',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.productVariants).insert(
+            ProductVariantsCompanion.insert(
+              id: 'var_ret_1',
+              branchId: branchId,
+              productId: 'prod_ret_1',
+              sku: 'SKU-RET-1',
+              size: '34',
+              color: 'كحلي',
+              costPrice: 10000,
+              sellPrice: 20000,
+              quantity: const Value(10),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+
+      final saleId = await posDs.checkout(
+        items: const [
+          {
+            'variantId': 'var_ret_1',
+            'name': 'بنطلون',
+            'color': 'كحلي',
+            'size': '34',
+            'qty': 2,
+            'price': 20000,
+            'cost': 10000,
+          },
+        ],
+        total: 40000,
+        cashierId: 'admin-fuzz',
+        shiftId: shift.id,
+        paymentMethod: 'cash',
+        operationId: 'sale-ret-001',
+      );
+
+      final saleItems = await (db.select(
+        db.saleItems,
+      )..where((s) => s.saleId.equals(saleId))).get();
+      final saleItem = saleItems.single;
+
+      final returnItem = ReturnItemEntity(
+        saleItemId: saleItem.id,
+        variantId: 'var_ret_1',
+        productName: 'بنطلون',
+        color: 'كحلي',
+        size: '34',
+        maxQty: 2,
+        qty: 2,
+        refundUnitPrice: 20000,
+      );
+
+      Future<bool> tryReturn() async {
+        try {
+          await returnsDs.processReturn(
+            saleId: saleId,
+            items: [returnItem],
+            reason: 'مرتجع متزامن',
+            userId: 'admin-fuzz',
+            paymentMethod: 'cash',
+          );
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      final retResults = await Future.wait([tryReturn(), tryReturn()]);
+      final successes = retResults.where((ok) => ok).length;
+      final failures = retResults.where((ok) => !ok).length;
+      expect(successes, 1);
+      expect(failures, 1);
+
+      final variantAfter = await (db.select(
+        db.productVariants,
+      )..where((v) => v.id.equals('var_ret_1'))).getSingle();
+      expect(variantAfter.quantity, 10); // 10 - 2 + 2 = 10 (not 12!)
+
+      final returnRows = await (db.select(
+        db.returns,
+      )..where((r) => r.saleId.equals(saleId))).get();
+      expect(returnRows.length, 1);
+
+      final refundMovements = await (db.select(db.cashMovements)
+            ..where(
+              (m) => m.shiftId.equals(shift.id) & m.type.equals('cash_out'),
+            ))
+          .get();
+      expect(refundMovements.length, 1);
     });
   });
 
