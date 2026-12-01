@@ -83,14 +83,19 @@ class InstallmentScheduleAllocation {
 
   bool get isPartiallyPaid => !isPaid && totalPaidPiasters > 0;
 
-  bool get isPaidOnlyFromExcess => isPaid && paidRegularPiasters == 0 && paidFromExcessPiasters > 0;
+  bool get isPaidOnlyFromExcess =>
+      isPaid && paidRegularPiasters == 0 && paidFromExcessPiasters > 0;
 
   /// Day difference between actual payment date and due date (date-only):
   /// negative = paid early, 0 = paid on exact due date, positive = paid late.
   int? get daysFromDueDate {
     if (paidAt == null) return null;
     final paidDay = DateTime(paidAt!.year, paidAt!.month, paidAt!.day);
-    final dueDay = DateTime(entry.dueDate.year, entry.dueDate.month, entry.dueDate.day);
+    final dueDay = DateTime(
+      entry.dueDate.year,
+      entry.dueDate.month,
+      entry.dueDate.day,
+    );
     return paidDay.difference(dueDay).inDays;
   }
 }
@@ -149,7 +154,9 @@ class InstallmentCalculator {
         downPaymentPiasters < 0 ||
         interestValue < 0 ||
         downPaymentPiasters > principalPiasters) {
-      return const Left(ServerFailure('invalid installment calculation inputs'));
+      return const Left(
+        ServerFailure('invalid installment calculation inputs'),
+      );
     }
 
     final financedPrincipal = principalPiasters - downPaymentPiasters;
@@ -172,30 +179,36 @@ class InstallmentCalculator {
     final entries = <InstallmentScheduleEntry>[];
     for (var i = 1; i <= durationMonths; i++) {
       final isLast = i == durationMonths;
-      final interestPart = isLast ? (totalInterest - allocatedInterest) : baseInterest;
-      final principalPart = isLast ? (financedPrincipal - allocatedPrincipal) : basePrincipal;
+      final interestPart = isLast
+          ? (totalInterest - allocatedInterest)
+          : baseInterest;
+      final principalPart = isLast
+          ? (financedPrincipal - allocatedPrincipal)
+          : basePrincipal;
       final amount = principalPart + interestPart;
       allocatedInterest += interestPart;
       allocatedPrincipal += principalPart;
-      entries.add(InstallmentScheduleEntry(
-        installmentNumber: i,
-        dueDate: firstDueDate != null
-            ? (i == 1
-                ? firstDueDate
-                : addInstallmentInterval(
-                    firstDueDate,
-                    i - 1,
-                    intervalDays: intervalDays,
-                  ))
-            : addInstallmentInterval(
-                startDate,
-                i,
-                intervalDays: intervalDays,
-              ),
-        amountPiasters: amount,
-        principalComponentPiasters: principalPart,
-        interestComponentPiasters: interestPart,
-      ));
+      entries.add(
+        InstallmentScheduleEntry(
+          installmentNumber: i,
+          dueDate: firstDueDate != null
+              ? (i == 1
+                    ? firstDueDate
+                    : addInstallmentInterval(
+                        firstDueDate,
+                        i - 1,
+                        intervalDays: intervalDays,
+                      ))
+              : addInstallmentInterval(
+                  startDate,
+                  i,
+                  intervalDays: intervalDays,
+                ),
+          amountPiasters: amount,
+          principalComponentPiasters: principalPart,
+          interestComponentPiasters: interestPart,
+        ),
+      );
     }
     return Right(entries);
   }
@@ -220,10 +233,13 @@ class InstallmentCalculator {
     int remainingFor(int idx) =>
         schedule[idx].amountPiasters - (paidRegular[idx] + paidExcess[idx]);
 
-    final installmentPayments = payments
-        .where((p) => p.receiptNumber != 'DOWN_PAYMENT' && p.amountPiasters > 0)
-        .toList()
-      ..sort((a, b) => a.paidAt.compareTo(b.paidAt));
+    final installmentPayments =
+        payments
+            .where(
+              (p) => p.receiptNumber != 'DOWN_PAYMENT' && p.amountPiasters > 0,
+            )
+            .toList()
+          ..sort((a, b) => a.paidAt.compareTo(b.paidAt));
 
     for (final payment in installmentPayments) {
       var left = payment.amountPiasters;
@@ -284,12 +300,18 @@ class InstallmentCalculator {
     int gracePeriodDays = 14,
   }) {
     final startDay = DateTime(startDate.year, startDate.month, startDate.day);
-    final settleDay = DateTime(settlementDate.year, settlementDate.month, settlementDate.day);
+    final settleDay = DateTime(
+      settlementDate.year,
+      settlementDate.month,
+      settlementDate.day,
+    );
     final elapsedDays = settleDay.difference(startDay).inDays.clamp(0, 100000);
     final isWithinGrace = elapsedDays <= gracePeriodDays;
 
     // Suggested elapsed months (at least 1 if past grace period, clamped to durationMonths)
-    int rawMonths = (settleDay.year - startDay.year) * 12 + (settleDay.month - startDay.month);
+    int rawMonths =
+        (settleDay.year - startDay.year) * 12 +
+        (settleDay.month - startDay.month);
     if (settleDay.day > startDay.day) {
       rawMonths += 1;
     }
@@ -300,9 +322,12 @@ class InstallmentCalculator {
 
     // Minimum cash required so total paid never drops below financedPrincipal (original cash balance)
     final minCashForPrincipal =
-        (financedPrincipalPiasters - paidTowardsSchedulePiasters).clamp(0, currentRemainingPiasters);
-    final maxWaivableInterest =
-        (currentRemainingPiasters - minCashForPrincipal).clamp(0, currentRemainingPiasters);
+        (financedPrincipalPiasters - paidTowardsSchedulePiasters).clamp(
+          0,
+          currentRemainingPiasters,
+        );
+    final maxWaivableInterest = (currentRemainingPiasters - minCashForPrincipal)
+        .clamp(0, currentRemainingPiasters);
 
     int applicableInterest;
     int settlementAmount;
@@ -316,12 +341,17 @@ class InstallmentCalculator {
         break;
 
       case EarlySettlementMode.proportionalMonths:
-        final months = (usedMonthsOverride ?? (suggestedUsedMonths > 0 ? suggestedUsedMonths : 1))
-            .clamp(0, safeDuration);
-        applicableInterest = (totalContractInterestPiasters * months) ~/ safeDuration;
+        final months =
+            (usedMonthsOverride ??
+                    (suggestedUsedMonths > 0 ? suggestedUsedMonths : 1))
+                .clamp(0, safeDuration);
+        applicableInterest =
+            (totalContractInterestPiasters * months) ~/ safeDuration;
         final desiredTotal = financedPrincipalPiasters + applicableInterest;
-        settlementAmount = (desiredTotal - paidTowardsSchedulePiasters)
-            .clamp(minCashForPrincipal, currentRemainingPiasters);
+        settlementAmount = (desiredTotal - paidTowardsSchedulePiasters).clamp(
+          minCashForPrincipal,
+          currentRemainingPiasters,
+        );
         waivedInterest = currentRemainingPiasters - settlementAmount;
         break;
 
@@ -329,13 +359,18 @@ class InstallmentCalculator {
         final bp = (alternatePlanInterestBp ?? 0).clamp(0, 10000);
         applicableInterest = (financedPrincipalPiasters * bp) ~/ 10000;
         final desiredTotal = financedPrincipalPiasters + applicableInterest;
-        settlementAmount = (desiredTotal - paidTowardsSchedulePiasters)
-            .clamp(minCashForPrincipal, currentRemainingPiasters);
+        settlementAmount = (desiredTotal - paidTowardsSchedulePiasters).clamp(
+          minCashForPrincipal,
+          currentRemainingPiasters,
+        );
         waivedInterest = currentRemainingPiasters - settlementAmount;
         break;
 
       case EarlySettlementMode.customWaiver:
-        waivedInterest = (customWaiverPiasters ?? 0).clamp(0, maxWaivableInterest);
+        waivedInterest = (customWaiverPiasters ?? 0).clamp(
+          0,
+          maxWaivableInterest,
+        );
         settlementAmount = currentRemainingPiasters - waivedInterest;
         applicableInterest = (totalContractInterestPiasters - waivedInterest)
             .clamp(0, totalContractInterestPiasters);
@@ -398,7 +433,9 @@ class InstallmentCalculator {
     int startInstallmentNumber = 1,
   }) {
     if (installmentsCount < 1) {
-      return const Left(ServerFailure('عدد الأقساط الجديدة يجب أن يكون 1 على الأقل'));
+      return const Left(
+        ServerFailure('عدد الأقساط الجديدة يجب أن يكون 1 على الأقل'),
+      );
     }
     if (remainingPiasters < 0 || extensionFeePiasters < 0) {
       return const Left(ServerFailure('قيم إعادة الجدولة غير صالحة'));
@@ -409,8 +446,11 @@ class InstallmentCalculator {
     var allocatedPrincipal = 0;
     var allocatedFee = 0;
 
-    final firstDueNormalized =
-        DateTime(firstDueDate.year, firstDueDate.month, firstDueDate.day);
+    final firstDueNormalized = DateTime(
+      firstDueDate.year,
+      firstDueDate.month,
+      firstDueDate.day,
+    );
     final entries = <InstallmentScheduleEntry>[];
 
     for (var idx = 0; idx < installmentsCount; idx++) {
@@ -418,9 +458,7 @@ class InstallmentCalculator {
       final principalPart = isLast
           ? (remainingPiasters - allocatedPrincipal)
           : basePrincipal;
-      final feePart = isLast
-          ? (extensionFeePiasters - allocatedFee)
-          : baseFee;
+      final feePart = isLast ? (extensionFeePiasters - allocatedFee) : baseFee;
       allocatedPrincipal += principalPart;
       allocatedFee += feePart;
 
@@ -453,7 +491,8 @@ class InstallmentCalculator {
     List<InstallmentScheduleAllocation> allocations,
     int totalContractInterestPiasters,
     int paidTowardsScheduleCashPiasters,
-  }) buildScheduleWithReschedule({
+  })
+  buildScheduleWithReschedule({
     required CustomerInstallmentEntity contract,
     required List<InstallmentPaymentEntity> payments,
   }) {
@@ -620,8 +659,10 @@ class InstallmentCalculator {
         ];
       } else if (d.mode == InstallmentDeferralMode.mergeRemainderIntoLast) {
         final target = current[targetIdx];
-        final paidPart =
-            (d.paidBeforeDeferralPiasters ?? 0).clamp(0, target.amountPiasters);
+        final paidPart = (d.paidBeforeDeferralPiasters ?? 0).clamp(
+          0,
+          target.amountPiasters,
+        );
         final remainderPart = target.amountPiasters - paidPart;
         current[targetIdx] = target.copyWith(
           amountPiasters: paidPart,
@@ -660,8 +701,10 @@ class InstallmentCalculator {
       } else {
         // carryRemainderToEnd: lock target at paid amount, add remainder as new installment at end
         final target = current[targetIdx];
-        final paidPart =
-            (d.paidBeforeDeferralPiasters ?? 0).clamp(0, target.amountPiasters);
+        final paidPart = (d.paidBeforeDeferralPiasters ?? 0).clamp(
+          0,
+          target.amountPiasters,
+        );
         final remainderPart = target.amountPiasters - paidPart;
         var maxDue = current.first.dueDate;
         for (final e in current) {
