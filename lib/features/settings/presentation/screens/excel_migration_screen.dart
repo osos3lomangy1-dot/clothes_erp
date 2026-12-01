@@ -402,6 +402,25 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
                   '• أي ملف إكسيل قديم خاص بالمحل: ارفعه كما هو وسيتيح لك النظام ربط أعمدتك بأعمدة بيعة تفاعلياً.',
                   style: TextStyle(height: 1.6, fontSize: 13.5),
                 ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: AppColors.primary.withValues(alpha: 0.2),
+                    ),
+                  ),
+                  child: const Text(
+                    'إرشادات مهمة لعقود التقسيط قبل الاستيراد:\n'
+                    '1) اكتب السعر الكاش في «إجمالي الفاتورة» + «المبلغ بعد النسبة» (أو اكتب نسبة الفائدة % إذا تركت المبلغ بعد النسبة فارغاً).\n'
+                    '2) يمكنك إضافة أعمدة اختيارية: «تاريخ أول قسط» (يوم السداد في الشهر)، «خصم / سماح»، «اسم المنتج»، و«ملاحظات».\n'
+                    '3) عمود «المتبقي الحالي»: اتركه فارغاً إذا لم يدفع العميل بعد، واكتب (0) فقط إذا كان العقد مسدداً بالكامل.',
+                    style: TextStyle(height: 1.55, fontSize: 12.5),
+                  ),
+                ),
                 const SizedBox(height: 20),
                 Wrap(
                   spacing: 12,
