@@ -1554,75 +1554,97 @@ class InstallmentsFacadeImpl
       return Left(AuthFailure(pinResult.error ?? 'الرقم السري للمدير غير صحيح'));
     }
 
-    final existingRes = await getContract(contractId);
-    if (existingRes.isLeft()) {
-      return Left(
-        existingRes.fold((f) => f, (_) => const ServerFailure('العقد غير موجود')),
-      );
-    }
-    final contract = existingRes.getOrElse(() => throw Exception());
-    if (contract.status == 'completed' ||
-        contract.status == 'cancelled' ||
-        contract.status == 'written_off') {
-      return const Left(
-        ServerFailure('لا يمكن تطبيق خصم سماح على عقد منتهي أو ملغي'),
-      );
-    }
-    if (waiverPiasters > contract.remainingPiasters) {
-      return const Left(
-        ServerFailure('مبلغ الخصم أكبر من المتبقي الحالي في العقد'),
-      );
-    }
-
     final branchId = await _branchProvider.getBranchId();
     final user = await _auth.getCachedUser();
     final userId = user?.id ?? 'unknown';
     final now = DateTime.now();
-    final newRemaining =
-        (contract.remainingPiasters - waiverPiasters).clamp(0, contract.remainingPiasters);
-    final newStatus = newRemaining == 0 ? 'completed' : contract.status;
     final paymentId = const Uuid().v4();
 
-    await _txWriter.write(
-      writeFn: () async {
-        await _db.into(_db.installmentPayments).insert(
-          InstallmentPaymentsCompanion.insert(
-            id: paymentId,
-            branchId: branchId,
-            customerInstallmentId: contractId,
-            amountPiasters: waiverPiasters,
-            paymentMethod: 'cash',
-            paidAt: now,
-            receiptNumber: const Value('INTEREST_WAIVER'),
-            notes: Value('خصم سماح: $cleanReason'),
-            recordedBy: userId,
-            createdAt: now,
-            updatedAt: now,
-          ),
-        );
-        await (_db.update(_db.customerInstallments)
-              ..where((t) => t.id.equals(contractId)))
-            .write(
-          CustomerInstallmentsCompanion(
-            remainingPiasters: Value(newRemaining),
-            status: Value(newStatus),
-            updatedAt: Value(now),
-          ),
-        );
-      },
-      branchId: branchId,
-      entity: 'customer_installments',
-      entityId: contractId,
-      operation: 'waiver_discount',
-      userId: userId,
-      oldValue: '${contract.remainingPiasters}',
-      newValue: '$newRemaining',
-      auditAction: 'installment_waiver_discount',
-      payload: jsonEncode({
-        'waiverPiasters': waiverPiasters,
-        'reason': cleanReason,
-      }),
-    );
+    var txOldRemaining = 0;
+    var txNewRemaining = 0;
+
+    try {
+      await _txWriter.write(
+        writeFn: () async {
+          final row = await (_db.select(_db.customerInstallments)
+                ..where(
+                  (t) => t.id.equals(contractId) & t.deletedAt.isNull(),
+                ))
+              .getSingleOrNull();
+          if (row == null) {
+            throw const _WaiverConflictException('العقد غير موجود');
+          }
+          if (row.status == 'completed' ||
+              row.status == 'cancelled' ||
+              row.status == 'written_off') {
+            throw const _WaiverConflictException(
+              'لا يمكن تطبيق خصم سماح على عقد منتهي أو ملغي',
+            );
+          }
+          if (waiverPiasters > row.remainingPiasters) {
+            throw const _WaiverConflictException(
+              'مبلغ الخصم أكبر من المتبقي الحالي في العقد',
+            );
+          }
+
+          txOldRemaining = row.remainingPiasters;
+          txNewRemaining =
+              (txOldRemaining - waiverPiasters).clamp(0, txOldRemaining);
+          final newStatus = txNewRemaining == 0 ? 'completed' : row.status;
+
+          final updatedRows = await (_db.update(_db.customerInstallments)
+                ..where(
+                  (t) =>
+                      t.id.equals(contractId) &
+                      t.deletedAt.isNull() &
+                      t.remainingPiasters
+                          .isBiggerOrEqualValue(waiverPiasters),
+                ))
+              .write(
+            CustomerInstallmentsCompanion(
+              remainingPiasters: Value(txNewRemaining),
+              status: Value(newStatus),
+              updatedAt: Value(now),
+            ),
+          );
+          if (updatedRows == 0) {
+            throw const _WaiverConflictException(
+              'مبلغ الخصم أكبر من المتبقي الحالي في العقد',
+            );
+          }
+
+          await _db.into(_db.installmentPayments).insert(
+            InstallmentPaymentsCompanion.insert(
+              id: paymentId,
+              branchId: branchId,
+              customerInstallmentId: contractId,
+              amountPiasters: waiverPiasters,
+              paymentMethod: 'cash',
+              paidAt: now,
+              receiptNumber: const Value('INTEREST_WAIVER'),
+              notes: Value('خصم سماح: $cleanReason'),
+              recordedBy: userId,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+        },
+        branchId: branchId,
+        entity: 'customer_installments',
+        entityId: contractId,
+        operation: 'waiver_discount',
+        userId: userId,
+        resolveOldValue: () => '$txOldRemaining',
+        resolveNewValue: () => '$txNewRemaining',
+        auditAction: 'installment_waiver_discount',
+        payload: jsonEncode({
+          'waiverPiasters': waiverPiasters,
+          'reason': cleanReason,
+        }),
+      );
+    } on _WaiverConflictException catch (e) {
+      return Left(ServerFailure(e.message));
+    }
 
     return getContract(contractId);
   }
@@ -2390,4 +2412,9 @@ class InstallmentsFacadeImpl
           ..limit(1))
         .getSingleOrNull();
   }
+}
+
+class _WaiverConflictException implements Exception {
+  final String message;
+  const _WaiverConflictException(this.message);
 }

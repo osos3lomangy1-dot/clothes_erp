@@ -29,6 +29,8 @@ class TxWriter {
     required String userId,
     String? oldValue,
     String? newValue,
+    String? Function()? resolveOldValue,
+    String? Function()? resolveNewValue,
     String? auditAction,
     String payload = '{}',
   }) async {
@@ -38,6 +40,12 @@ class TxWriter {
       await writeFn();
       if (beforeAuditWrite != null) await beforeAuditWrite!();
       if (debugOnBeforeWrite != null) await debugOnBeforeWrite!(callNum);
+      final effectiveOldValue = resolveOldValue != null
+          ? resolveOldValue()
+          : oldValue;
+      final effectiveNewValue = resolveNewValue != null
+          ? resolveNewValue()
+          : newValue;
       await db.into(db.syncQueue).insert(SyncQueueCompanion.insert(
         id: _uuid.v4(),
         branchId: branchId,
@@ -55,8 +63,8 @@ class TxWriter {
         action: auditAction ?? operation,
         entity: entity,
         entityId: entityId,
-        oldValue: Value(oldValue),
-        newValue: Value(newValue),
+        oldValue: Value(effectiveOldValue),
+        newValue: Value(effectiveNewValue),
         createdAt: DateTime.now(),
       ));
     });
