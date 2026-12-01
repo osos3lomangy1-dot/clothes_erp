@@ -339,6 +339,10 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
       );
       return;
     }
+    if (waiverDouble < 0) {
+      _showValidationError('خصم السماح لا يمكن أن يكون سالباً');
+      return;
+    }
 
     int durationMonths = 6;
     int interestBp = 0;
@@ -491,7 +495,18 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
       }
     });
 
-    final totalObligationPiasters = downPiasters + financedPiasters + totalInterestPiasters;
+    final waiverDouble = double.tryParse(_waiverCtrl.text.trim()) ?? 0;
+    final rawWaiverPiasters =
+        waiverDouble > 0 ? (waiverDouble * 100).round() : 0;
+    final grossFinancedPiasters = financedPiasters + totalInterestPiasters;
+    final effectiveWaiverPiasters =
+        rawWaiverPiasters.clamp(0, grossFinancedPiasters);
+    final netFinancedPiasters = grossFinancedPiasters - effectiveWaiverPiasters;
+    if (effectiveWaiverPiasters > 0 && effectiveDuration > 0) {
+      monthlyAmountPiasters = netFinancedPiasters ~/ effectiveDuration;
+    }
+
+    final totalObligationPiasters = downPiasters + netFinancedPiasters;
 
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
