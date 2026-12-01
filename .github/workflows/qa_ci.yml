@@ -60,4 +60,5 @@ jobs:
         run: dart run build_runner build --delete-conflicting-outputs
 
       - name: Run Windows Desktop Integration Tests
-        run: flutter test integration_test -d windows --reporter github
+        run: flutter test integration_test/all_e2e_tests.dart -d windows --reporter github
+
