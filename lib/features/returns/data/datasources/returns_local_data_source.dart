@@ -446,7 +446,7 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
       operation: 'insert',
       userId: userId,
       auditAction: isManagerOverride ? 'manager_refund_override' : 'return',
-      payload: jsonEncode({
+      resolvePayload: () => jsonEncode({
         if (isManagerOverride) 'managerOverride': true,
         'reason': reason,
         'costReversedPiasters': totalCostReversed,

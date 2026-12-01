@@ -1016,6 +1016,77 @@ void main() {
           .get();
       expect(refundMovements.length, 1);
     });
+
+    test('Concurrent openShift & concurrent closeShift each succeed exactly once', () async {
+      final tempDir = await Directory.systemTemp.createTemp('bay3ah_shift_conc_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final dbFile = File('${tempDir.path}${Platform.pathSeparator}shift_conc.sqlite');
+      final db = AppDatabase(
+        NativeDatabase(
+          dbFile,
+          setup: (rawDb) {
+            rawDb.execute('PRAGMA journal_mode = WAL;');
+            rawDb.execute('PRAGMA busy_timeout = 5000;');
+          },
+        ),
+      );
+      addTearDown(db.close);
+
+      final tx = TxWriter(db);
+      final bp = BranchProvider(db);
+      final auth = _StubAuth();
+      final gate = FeatureGate(db, auth, tx, bp);
+      final shiftDs = ShiftLocalDataSourceImpl(db, bp, tx, gate);
+      await shiftDs.setShiftsEnabled(true);
+
+      Future<bool> tryOpen() async {
+        try {
+          await shiftDs.openShift(
+            openingBalance: 50000,
+            cashierId: 'admin-fuzz',
+            cashierName: 'مدير الاختبار',
+          );
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      final openResults = await Future.wait([tryOpen(), tryOpen()]);
+      expect(openResults.where((ok) => ok).length, 1);
+      expect(openResults.where((ok) => !ok).length, 1);
+
+      final shiftsAfterOpen = await db.select(db.shifts).get();
+      expect(shiftsAfterOpen.length, 1);
+      final openedShift = shiftsAfterOpen.single;
+
+      Future<bool> tryClose() async {
+        try {
+          await shiftDs.closeShift(
+            countedBalance: 50000,
+            shiftId: openedShift.id,
+            userId: 'admin-fuzz',
+          );
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      final closeResults = await Future.wait([tryClose(), tryClose()]);
+      expect(closeResults.where((ok) => ok).length, 1);
+      expect(closeResults.where((ok) => !ok).length, 1);
+
+      final closedShift = await (db.select(
+        db.shifts,
+      )..where((s) => s.id.equals(openedShift.id))).getSingle();
+      expect(closedShift.closedAt, isNotNull);
+    });
   });
 
   group('C) Arabic Path & Backup Resilience (LocalBackupService)', () {

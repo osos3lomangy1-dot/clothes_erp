@@ -33,6 +33,7 @@ class TxWriter {
     String? Function()? resolveNewValue,
     String? auditAction,
     String payload = '{}',
+    String Function()? resolvePayload,
   }) async {
     _callCount++;
     final callNum = _callCount;
@@ -46,13 +47,16 @@ class TxWriter {
       final effectiveNewValue = resolveNewValue != null
           ? resolveNewValue()
           : newValue;
+      final effectivePayload = resolvePayload != null
+          ? resolvePayload()
+          : payload;
       await db.into(db.syncQueue).insert(SyncQueueCompanion.insert(
         id: _uuid.v4(),
         branchId: branchId,
         entity: entity,
         entityId: entityId,
         operation: operation,
-        payload: payload,
+        payload: effectivePayload,
         createdAt: DateTime.now(),
         updatedAt: DateTime.now(),
       ));

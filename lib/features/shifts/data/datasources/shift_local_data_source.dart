@@ -71,17 +71,17 @@ class ShiftLocalDataSourceImpl implements ShiftLocalDataSource {
       throw Exception('الرصيد الافتتاحي لا يمكن أن يكون سالباً');
     }
 
-    final active = await getActiveShift();
-    if (active != null) {
-      throw Exception('توجد وردية مفتوحة بالفعل. يرجى إغلاقها أولاً قبل فتح وردية جديدة.');
-    }
-
     final branchId = await _branchId();
     final shiftId = _uuid.v4();
     final now = DateTime.now();
 
     await _tx.write(
       writeFn: () async {
+        final active = await getActiveShift();
+        if (active != null) {
+          throw Exception('توجد وردية مفتوحة بالفعل. يرجى إغلاقها أولاً قبل فتح وردية جديدة.');
+        }
+
         await _db.into(_db.shifts).insert(
           ShiftsCompanion.insert(
             id: shiftId,
@@ -306,31 +306,39 @@ class ShiftLocalDataSourceImpl implements ShiftLocalDataSource {
       throw Exception('المبلغ الفعلي في الدرج لا يمكن أن يكون سالباً');
     }
 
-    Shift? targetShift;
-    if (shiftId != null) {
-      targetShift = await (_db.select(_db.shifts)..where((s) => s.id.equals(shiftId))).getSingleOrNull();
-    } else {
-      targetShift = await (_db.select(_db.shifts)
+    final branchId = await _branchId();
+    final now = DateTime.now();
+
+    var resolvedShiftId = shiftId ?? '';
+    if (resolvedShiftId.isEmpty) {
+      final preOpen = await (_db.select(_db.shifts)
             ..where((s) => s.closedAt.isNull() & s.deletedAt.isNull())
             ..orderBy([(s) => OrderingTerm.desc(s.openedAt)])
             ..limit(1))
           .getSingleOrNull();
+      if (preOpen == null) {
+        throw Exception('لا توجد وردية مفتوحة لإغلاقها.');
+      }
+      resolvedShiftId = preOpen.id;
     }
-
-    if (targetShift == null || targetShift.closedAt != null) {
-      throw Exception('لا توجد وردية مفتوحة لإغلاقها.');
-    }
-
-    final branchId = await _branchId();
-    final now = DateTime.now();
-
-    final summary = await getShiftSummary(targetShift.id);
-    final expected = summary.expectedCashInDrawer;
-    final diff = countedBalance - expected;
 
     await _tx.write(
       writeFn: () async {
-        await (_db.update(_db.shifts)..where((s) => s.id.equals(targetShift!.id))).write(
+        final targetShift = await (_db.select(_db.shifts)
+              ..where((s) => s.id.equals(resolvedShiftId) & s.deletedAt.isNull()))
+            .getSingleOrNull();
+
+        if (targetShift == null || targetShift.closedAt != null) {
+          throw Exception('لا توجد وردية مفتوحة لإغلاقها.');
+        }
+
+        final summary = await getShiftSummary(targetShift.id);
+        final expected = summary.expectedCashInDrawer;
+        final diff = countedBalance - expected;
+
+        final updatedRows = await (_db.update(_db.shifts)
+              ..where((s) => s.id.equals(targetShift.id) & s.closedAt.isNull()))
+            .write(
           ShiftsCompanion(
             closedAt: Value(now),
             expectedBalance: Value(expected),
@@ -339,15 +347,18 @@ class ShiftLocalDataSourceImpl implements ShiftLocalDataSource {
             updatedAt: Value(now),
           ),
         );
+        if (updatedRows == 0) {
+          throw Exception('لا توجد وردية مفتوحة لإغلاقها.');
+        }
       },
       branchId: branchId,
       entity: 'shift',
-      entityId: targetShift.id,
+      entityId: resolvedShiftId,
       operation: 'update',
       userId: userId,
     );
 
-    final updated = await (_db.select(_db.shifts)..where((s) => s.id.equals(targetShift!.id))).getSingle();
+    final updated = await (_db.select(_db.shifts)..where((s) => s.id.equals(resolvedShiftId))).getSingle();
     final cashierName = await _resolveCashierName(updated.cashierId);
     return _toEntity(updated, cashierName: cashierName);
   }
