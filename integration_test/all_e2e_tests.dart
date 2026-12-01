@@ -4,6 +4,7 @@ import 'package:integration_test/integration_test.dart';
 import 'e2e_app_smoke_test.dart' as smoke;
 import 'e2e_core_business_journeys_test.dart' as journeys;
 import 'e2e_ui_flow_test.dart' as ui_flows;
+import 'e2e_ui_journeys_test.dart' as ui_journeys;
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -11,5 +12,6 @@ void main() {
   group('Smoke', smoke.main);
   group('Core Business Journeys', journeys.main);
   group('Interactive UI Flows', ui_flows.main);
+  group('UI Journeys', ui_journeys.main);
 }
 
