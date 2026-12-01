@@ -111,7 +111,7 @@ void main() {
           {
             'variantId': 'var-e2e',
             'qty': 2,
-            'unitPrice': 50000,
+            'price': 50000,
             'costPrice': 20000,
           },
         ],
@@ -128,7 +128,7 @@ void main() {
           {
             'variantId': 'var-e2e',
             'qty': 2,
-            'unitPrice': 50000,
+            'price': 50000,
             'costPrice': 20000,
           },
         ],
