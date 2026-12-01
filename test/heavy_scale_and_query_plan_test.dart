@@ -341,8 +341,8 @@ void main() {
 
       // C) EXPLAIN QUERY PLAN on critical queries
       final planQueries = <String, String>{
-        'sales_by_date':
-            'EXPLAIN QUERY PLAN SELECT * FROM sales WHERE deleted_at IS NULL AND date >= 0 ORDER BY date DESC LIMIT 100',
+        'sales_by_created_at':
+            'EXPLAIN QUERY PLAN SELECT * FROM sales WHERE deleted_at IS NULL AND created_at >= 0 ORDER BY created_at DESC LIMIT 100',
         'sales_by_short_ref':
             "EXPLAIN QUERY PLAN SELECT * FROM sales WHERE short_ref = 'INV-1999'",
         'sale_items_by_sale_id':

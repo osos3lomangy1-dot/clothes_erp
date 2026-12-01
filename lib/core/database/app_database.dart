@@ -1584,6 +1584,22 @@ class AppDatabase extends _$AppDatabase {
       );
       await addColumnIfNotExists('sale_items', 'imei', 'TEXT');
       await addColumnIfNotExists('sale_items', 'device_condition', 'TEXT');
+
+      // Idempotent performance indexes for heavy-scale queries
+      const indexStatements = <String>[
+        'CREATE INDEX IF NOT EXISTS idx_sales_created_at ON sales(created_at)',
+        'CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id)',
+        'CREATE INDEX IF NOT EXISTS idx_customer_installments_status ON customer_installments(status)',
+        'CREATE INDEX IF NOT EXISTS idx_customer_installments_customer_id ON customer_installments(customer_id)',
+        'CREATE INDEX IF NOT EXISTS idx_cash_movements_shift_id ON cash_movements(shift_id)',
+      ];
+      for (final sql in indexStatements) {
+        try {
+          await customStatement(sql);
+        } catch (_) {
+          // Ignore on partial/legacy intermediate schemas missing a column/table
+        }
+      }
     },
   );
 }
