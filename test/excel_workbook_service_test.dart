@@ -1145,5 +1145,73 @@ void main() {
         isTrue,
       );
     });
+
+    test('exportFullWorkbook includes firstDueDate and waiver columns and labels INTEREST_WAIVER clearly', () async {
+      final now = DateTime(2026, 12, 1);
+      await db.into(db.customers).insert(CustomersCompanion.insert(
+            id: 'cust-exp-1',
+            branchId: 'b1',
+            name: 'عميل تصدير',
+            phone: '01011223344',
+            createdAt: now,
+            updatedAt: now,
+          ));
+      await db.into(db.customerInstallments).insert(
+            CustomerInstallmentsCompanion.insert(
+              id: 'inst-exp-1',
+              branchId: 'b1',
+              saleId: 'sale-exp-1',
+              customerId: 'cust-exp-1',
+              totalPiasters: 500000,
+              downPaymentPiasters: const drift.Value(100000),
+              principalPiasters: 400000,
+              interestBp: 0,
+              monthlyAmountPiasters: 100000,
+              remainingPiasters: 380000,
+              durationMonths: 4,
+              startDate: now,
+              endDate: DateTime(2027, 3, 15),
+              createdBy: 'admin-1',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.appMeta).insert(AppMetaCompanion.insert(
+            key: 'installment_promissory_notes',
+            value: '{"v":1,"inst-exp-1":{"firstDueDate":"2026-12-15T00:00:00.000"}}',
+            updatedAt: now,
+          ));
+      await db.into(db.installmentPayments).insert(
+            InstallmentPaymentsCompanion.insert(
+              id: 'pay-waive-1',
+              branchId: 'b1',
+              customerInstallmentId: 'inst-exp-1',
+              amountPiasters: 20000,
+              paymentMethod: 'cash',
+              paidAt: now,
+              receiptNumber: const drift.Value('INTEREST_WAIVER'),
+              recordedBy: 'admin-1',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+
+      final exported = await service.buildFullWorkbookBytes();
+      final decoded = Excel.decodeBytes(exported.bytes);
+
+      final instSheet = decoded[ExcelWorkbookService.sheetInstallments];
+      final instHeaders = instSheet.rows.first.map((c) => c?.value?.toString() ?? '').toList();
+      expect(instHeaders.length, 21);
+      expect(instHeaders[19], 'تاريخ أول قسط');
+      expect(instHeaders[20], 'خصم السماح / الإعفاء (ج.م)');
+
+      final instRow = instSheet.rows[1].map((c) => c?.value?.toString() ?? '').toList();
+      expect(instRow[19], '2026-12-15');
+      expect(double.parse(instRow[20]), 200.0);
+
+      final paySheet = decoded[ExcelWorkbookService.sheetInstallmentPayments];
+      final payRow = paySheet.rows[1].map((c) => c?.value?.toString() ?? '').toList();
+      expect(payRow[4], 'خصم سماح / إعفاء');
+    });
   });
 }

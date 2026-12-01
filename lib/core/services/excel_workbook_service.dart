@@ -1130,7 +1130,17 @@ class ExcelWorkbookService {
       'هاتف إضافي للعميل',
       'اسم الضامن',
       'هاتف الضامن',
+      'تاريخ أول قسط',
+      'خصم السماح / الإعفاء (ج.م)',
     ], headerStyle);
+    final waiverByContractId = <String, int>{};
+    for (final p in installmentPayments) {
+      if (p.receiptNumber == 'INTEREST_WAIVER' || p.paymentMethod == 'waiver') {
+        waiverByContractId[p.customerInstallmentId] =
+            (waiverByContractId[p.customerInstallmentId] ?? 0) +
+                p.amountPiasters;
+      }
+    }
     for (var i = 0; i < installments.length; i++) {
       final c = installments[i];
       final cust = custMap[c.customerId];
@@ -1140,6 +1150,13 @@ class ExcelWorkbookService {
       final secondaryPhone = (meta?['secondaryPhone'] as String?) ?? '';
       final guarantorName = (meta?['guarantorName'] as String?) ?? '';
       final guarantorPhone = (meta?['guarantorPhone'] as String?) ?? '';
+      final rawFirstDue = meta?['firstDueDate'];
+      final parsedFirstDue = rawFirstDue is String && rawFirstDue.isNotEmpty
+          ? DateTime.tryParse(rawFirstDue)
+          : null;
+      final firstDueFormatted =
+          parsedFirstDue != null ? _formatDate(parsedFirstDue) : '';
+      final waivedEgp = (waiverByContractId[c.id] ?? 0) / 100.0;
       final rowNum = i + 2;
       instSheet.appendRow([
         TextCellValue(c.id),
@@ -1169,22 +1186,24 @@ class ExcelWorkbookService {
         TextCellValue(secondaryPhone),
         TextCellValue(guarantorName),
         TextCellValue(guarantorPhone),
+        TextCellValue(firstDueFormatted),
+        DoubleCellValue(waivedEgp),
       ]);
     }
     ExcelStyleHelper.styleDataRows(
       instSheet,
       startRow: 1,
       rowCount: installments.length,
-      colCount: 19,
-      currencyCols: {4, 5, 6, 9, 10, 11},
-      centerCols: {0, 1, 3, 7, 8, 12, 13, 14, 15, 16, 18},
+      colCount: 21,
+      currencyCols: {4, 5, 6, 9, 10, 11, 20},
+      centerCols: {0, 1, 3, 7, 8, 12, 13, 14, 15, 16, 18, 19},
     );
     for (var i = 0; i < installments.length; i++) {
       if (installments[i].status == 'overdue') {
         _styleRow(
           instSheet,
           i + 1,
-          19,
+          21,
           ExcelStyleHelper.dangerRowStyle(isCurrency: false),
         );
       }
@@ -1213,8 +1232,10 @@ class ExcelWorkbookService {
           TextCellValue(''),
           TextCellValue(''),
           TextCellValue(''),
+          TextCellValue(''),
+          FormulaCellValue('SUM(U2:U$insEnd)'),
         ],
-        currencyCols: {4, 5, 6, 10, 11},
+        currencyCols: {4, 5, 6, 10, 11, 20},
       );
     }
     _setColumnWidths(instSheet, const [
@@ -1237,6 +1258,8 @@ class ExcelWorkbookService {
       18,
       20,
       16,
+      16,
+      22,
     ]);
 
     // ─── Sheet 9: دفعات_التقسيط ─────────────────────────────────────────────
@@ -1257,7 +1280,11 @@ class ExcelWorkbookService {
         TextCellValue(cust?.name ?? ''),
         TextCellValue(_formatDateTime(p.paidAt)),
         DoubleCellValue(p.amountPiasters / 100.0),
-        TextCellValue(_formatPaymentMethod(p.paymentMethod)),
+        TextCellValue(
+          (p.receiptNumber == 'INTEREST_WAIVER' || p.paymentMethod == 'waiver')
+              ? 'خصم سماح / إعفاء'
+              : _formatPaymentMethod(p.paymentMethod),
+        ),
         TextCellValue(p.receiptNumber ?? ''),
         TextCellValue(p.notes ?? ''),
       ]);
@@ -4617,14 +4644,13 @@ class ExcelWorkbookService {
       )..where((t) => t.key.equals('installment_promissory_notes'))).getSingleOrNull();
       if (row == null || row.value.trim().isEmpty) return const {};
       final decoded = jsonDecode(row.value) as Map<String, dynamic>;
-      return decoded.map(
-        (key, value) => MapEntry(
-          key,
-          value is Map<String, dynamic>
-              ? value
-              : Map<String, dynamic>.from(value as Map),
-        ),
-      );
+      final result = <String, Map<String, dynamic>>{};
+      for (final entry in decoded.entries) {
+        if (entry.value is Map) {
+          result[entry.key] = Map<String, dynamic>.from(entry.value as Map);
+        }
+      }
+      return result;
     } catch (_) {
       return const {};
     }
