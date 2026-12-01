@@ -1213,5 +1213,52 @@ void main() {
       final payRow = paySheet.rows[1].map((c) => c?.value?.toString() ?? '').toList();
       expect(payRow[4], 'خصم سماح / إعفاء');
     });
+
+    test('supports new and legacy column names and warns when interestPercent conflicts with totalAfterInterest', () async {
+      final workbook = Excel.createExcel();
+      workbook.delete('Sheet1');
+      final sheet = workbook['عقود التقسيط'];
+      sheet.appendRow([
+        TextCellValue('هاتف العميل'),
+        TextCellValue('اسم العميل'),
+        TextCellValue('أصل المبلغ قبل التقسيط / الكاش (ج.م)'),
+        TextCellValue('المقدم (ج.م)'),
+        TextCellValue('نسبة الفائدة (%)'),
+        TextCellValue('عدد الأقساط'),
+        TextCellValue('الإجمالي بعد الفائدة (ج.م - اختياري يغني عن النسبة)'),
+        TextCellValue('المتبقي الحالي (ج.م)'),
+      ]);
+      sheet.appendRow([
+        TextCellValue('01088899900'),
+        TextCellValue('كريم فؤاد'),
+        IntCellValue(10000), // cash = 1,000,000
+        IntCellValue(2000),  // down = 200,000 -> principal = 800,000
+        IntCellValue(10),    // 10% -> expected after interest = 10,800
+        IntCellValue(4),
+        IntCellValue(11600), // conflicts with 10% -> 20% effective (2000 bp)
+        TextCellValue(''),
+      ]);
+
+      final bytes = Uint8List.fromList(workbook.encode()!);
+      final preview = await service.analyzeMultiSheetWorkbook(bytes);
+      expect(preview.errorCount, 0);
+      expect(preview.newInstallments.length, 1);
+      expect(
+        preview.issues.any(
+          (i) =>
+              i.severity == ExcelIssueSeverity.warning &&
+              i.message.contains('بقيمتين مختلفتين'),
+        ),
+        isTrue,
+      );
+
+      final res = await service.executeWorkbookImport(
+        preview: preview,
+        userId: 'admin-1',
+      );
+      expect(res.installmentsAdded, 1);
+      final contract = await db.select(db.customerInstallments).getSingle();
+      expect(contract.interestBp, 2000);
+    });
   });
 }

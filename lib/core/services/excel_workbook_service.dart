@@ -249,7 +249,7 @@ class ExcelWorkbookService {
           ),
           ExcelFieldSpec(
             key: 'total',
-            arabicLabel: 'إجمالي العقد / الفاتورة (ج.م)',
+            arabicLabel: 'أصل المبلغ قبل التقسيط / الكاش (ج.م)',
             required: true,
           ),
           ExcelFieldSpec(
@@ -311,7 +311,7 @@ class ExcelWorkbookService {
           ),
           ExcelFieldSpec(
             key: 'totalAfterInterest',
-            arabicLabel: 'المبلغ بعد النسبة (اختياري)',
+            arabicLabel: 'الإجمالي بعد الفائدة (ج.م - اختياري يغني عن النسبة)',
           ),
           ExcelFieldSpec(
             key: 'firstDueDate',
@@ -1987,6 +1987,10 @@ class ExcelWorkbookService {
         '12',
         'تنسيق البيانات: اكتب التاريخ بصيغة YYYY-MM-DD (مثل 2026-12-05)، واكتب نسبة الفائدة كرقم عادي مثل 20 وليس بتنسيق % في الإكسيل، بدون معادلات، واكتب رقم هاتف واحد في خانة الهاتف.',
       ),
+      (
+        '13',
+        'الدفعات المتعددة لنفس العقد: عند وجود أكثر من دفعة لنفس العميل/العقد، تُكتب كل دفعة في صف مستقل بشيت «دفعات_التقسيط» مع تكرار نفس «رقم العقد»، ووضع «المتبقي الحالي» الصافي في شيت العقود بدون تكرار الخصم.',
+      ),
     ];
     for (final row in instructions) {
       infoSheet.appendRow([TextCellValue(row.$1), TextCellValue(row.$2)]);
@@ -2078,7 +2082,7 @@ class ExcelWorkbookService {
       'رقم العقد',
       'هاتف العميل',
       'اسم العميل',
-      'إجمالي الفاتورة (ج.م)',
+      'أصل المبلغ قبل التقسيط / الكاش (ج.م)',
       'المقدم (ج.م)',
       'نسبة الفائدة (%)',
       'عدد الأقساط',
@@ -2089,7 +2093,7 @@ class ExcelWorkbookService {
       'هاتف إضافي للعميل',
       'اسم الضامن',
       'هاتف الضامن',
-      'المبلغ بعد النسبة (ج.م - اختياري)',
+      'الإجمالي بعد الفائدة (ج.م - اختياري يغني عن النسبة)',
       'تاريخ أول قسط (اختياري)',
       'خصم / سماح (ج.م - اختياري)',
       'اسم المنتج / البيان',
@@ -2548,6 +2552,8 @@ class ExcelWorkbookService {
             map['customerName'] = i;
           } else if (map['totalAfterInterest'] == null &&
               _matchesAny(h, [
+                'الاجمالي بعد الفائدة',
+                'الإجمالي بعد الفائدة',
                 'المبلغ بعد النسبة',
                 'بعد النسبة',
                 'بعد الفائدة',
@@ -2573,6 +2579,10 @@ class ExcelWorkbookService {
             map['waivedAmount'] = i;
           } else if (map['total'] == null &&
               _matchesAny(h, [
+                'اصل المبلغ',
+                'أصل المبلغ',
+                'قبل التقسيط',
+                'الكاش',
                 'اجمالي',
                 'إجمالي',
                 'قيمة العقد',
@@ -3559,6 +3569,23 @@ class ExcelWorkbookService {
                 'شيت «$sheetName» - صف $rowNum - عمود «نسبة الفائدة (%)»: نسبة الفائدة أقل من 1% ($interestPct) — تأكد من كتابتها كرقم عادي مثل 20 وليس بتنسيق % في الإكسيل.',
           ),
         );
+      }
+      if (interestPct > 0 && totalAfterInterestPiasters != null) {
+        final calcPrincipal = calcTotalPiasters - calcDownPiasters;
+        final expectedAfterInterest = calcTotalPiasters +
+            ((calcPrincipal * interestBp) / 10000).round();
+        if ((totalAfterInterestPiasters - expectedAfterInterest).abs() > 100) {
+          issues.add(
+            ExcelRowIssue(
+              entity: ExcelImportEntity.installments,
+              sheetName: sheetName,
+              rowNumber: rowNum,
+              severity: ExcelIssueSeverity.warning,
+              message:
+                  'شيت «$sheetName» - صف $rowNum: تم إدخال كلٍ من نسبة الفائدة والإجمالي بعد الفائدة بقيمتين مختلفتين — سيتم اعتماد (الإجمالي بعد الفائدة) وحساب النسبة منه تلقائياً.',
+            ),
+          );
+        }
       }
 
       final remainingPiasters = (remainingVal * 100).round();
