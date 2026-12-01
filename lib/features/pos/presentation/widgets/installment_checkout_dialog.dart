@@ -319,10 +319,35 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
     });
   }
 
+  String _normalizeDigits(String raw) {
+    const arabicDigits = '٠١٢٣٤٥٦٧٨٩';
+    const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
+    final buf = StringBuffer();
+    for (final rune in raw.trim().runes) {
+      final ch = String.fromCharCode(rune);
+      final idxAr = arabicDigits.indexOf(ch);
+      if (idxAr != -1) {
+        buf.write(idxAr);
+      } else {
+        final idxFa = persianDigits.indexOf(ch);
+        if (idxFa != -1) {
+          buf.write(idxFa);
+        } else if (ch == '٫' || ch == ',') {
+          buf.write('.');
+        } else {
+          buf.write(ch);
+        }
+      }
+    }
+    return buf.toString();
+  }
+
   Future<void> _submit() async {
-    final downDouble = double.tryParse(_downPaymentCtrl.text.trim()) ?? 0;
+    final downDouble =
+        double.tryParse(_normalizeDigits(_downPaymentCtrl.text)) ?? 0;
     final downPaymentPiasters = (downDouble * 100).round();
-    final waiverDouble = double.tryParse(_waiverCtrl.text.trim()) ?? 0;
+    final waiverDouble =
+        double.tryParse(_normalizeDigits(_waiverCtrl.text)) ?? 0;
     final waivedPiasters = waiverDouble > 0 ? (waiverDouble * 100).round() : 0;
 
     if (downPaymentPiasters < 0) {
@@ -348,7 +373,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
     int interestBp = 0;
 
     if (_isCustomMode) {
-      final months = int.tryParse(_customMonthsCtrl.text.trim());
+      final months = int.tryParse(_normalizeDigits(_customMonthsCtrl.text));
       if (months == null || months < 1 || months > 120) {
         _showValidationError(
           'عدد الأقساط يجب أن يكون بين 1 و 120 قسطاً',
@@ -356,7 +381,8 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
         );
         return;
       }
-      final interest = double.tryParse(_customInterestPctCtrl.text.trim());
+      final interest =
+          double.tryParse(_normalizeDigits(_customInterestPctCtrl.text));
       if (interest == null || interest < 0 || interest > 200) {
         _showValidationError(
           'نسبة الفائدة يجب أن تكون بين 0% و 200%',
@@ -452,22 +478,27 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
   @override
   Widget build(BuildContext context) {
     // Live calculation for preview
-    final downDouble = double.tryParse(_downPaymentCtrl.text.trim()) ?? 0;
+    final downDouble =
+        double.tryParse(_normalizeDigits(_downPaymentCtrl.text)) ?? 0;
     final downPiasters = (downDouble * 100).round().clamp(0, widget.totalPiasters);
     final financedPiasters = (widget.totalPiasters - downPiasters).clamp(0, widget.totalPiasters);
 
     final int effectiveDuration = _isCustomMode
-        ? (int.tryParse(_customMonthsCtrl.text.trim()) ?? 6).clamp(1, 120)
+        ? (int.tryParse(_normalizeDigits(_customMonthsCtrl.text)) ?? 6)
+            .clamp(1, 120)
         : (_selectedPlan?.durationMonths ?? 6);
 
     final double effectiveInterestPct = _isCustomMode
-        ? (double.tryParse(_customInterestPctCtrl.text.trim()) ?? 0.0).clamp(0.0, 200.0)
+        ? (double.tryParse(_normalizeDigits(_customInterestPctCtrl.text)) ??
+                0.0)
+            .clamp(0.0, 200.0)
         : ((_selectedPlan?.interestBp ?? 0) / 100.0);
 
     final int effectiveInterestBp = (effectiveInterestPct * 100).round().clamp(0, 20000);
 
     final int effectiveIntervalDays = _selectedIntervalPreset == -1
-        ? (int.tryParse(_customIntervalDaysCtrl.text.trim()) ?? 7).clamp(1, 365)
+        ? (int.tryParse(_normalizeDigits(_customIntervalDaysCtrl.text)) ?? 7)
+            .clamp(1, 365)
         : _selectedIntervalPreset;
 
     final scheduleResult = InstallmentCalculator.calculateSchedule(
@@ -495,7 +526,8 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
       }
     });
 
-    final waiverDouble = double.tryParse(_waiverCtrl.text.trim()) ?? 0;
+    final waiverDouble =
+        double.tryParse(_normalizeDigits(_waiverCtrl.text)) ?? 0;
     final rawWaiverPiasters =
         waiverDouble > 0 ? (waiverDouble * 100).round() : 0;
     final grossFinancedPiasters = financedPiasters + totalInterestPiasters;
@@ -1040,6 +1072,32 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                         isDense: true,
                       ),
                     ),
+                    if (effectiveWaiverPiasters > 0) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'خصم السماح / الجبر:',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12,
+                              color: AppColors.secondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            '-${Money(effectiveWaiverPiasters).toDisplay()} ج.م',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.secondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const Divider(height: 12),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,

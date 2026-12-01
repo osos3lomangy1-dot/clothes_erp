@@ -1108,5 +1108,42 @@ void main() {
       final allContracts = await db.select(db.customerInstallments).get();
       expect(allContracts.length, 1);
     });
+
+    test('warns when interestPercent is between 0 and 1 (likely Excel % format)', () async {
+      final workbook = Excel.createExcel();
+      workbook.delete('Sheet1');
+      final sheet = workbook['عقود التقسيط'];
+      sheet.appendRow([
+        TextCellValue('هاتف العميل'),
+        TextCellValue('اسم العميل'),
+        TextCellValue('إجمالي الفاتورة'),
+        TextCellValue('المقدم'),
+        TextCellValue('نسبة الفائدة'),
+        TextCellValue('عدد الأقساط'),
+        TextCellValue('المتبقي الحالي'),
+      ]);
+      sheet.appendRow([
+        TextCellValue('01066677788'),
+        TextCellValue('محمود سامي'),
+        IntCellValue(5000),
+        IntCellValue(1000),
+        DoubleCellValue(0.2),
+        IntCellValue(4),
+        TextCellValue(''),
+      ]);
+
+      final bytes = Uint8List.fromList(workbook.encode()!);
+      final preview = await service.analyzeMultiSheetWorkbook(bytes);
+      expect(preview.errorCount, 0);
+      expect(preview.warningCount, greaterThan(0));
+      expect(
+        preview.issues.any(
+          (i) =>
+              i.severity == ExcelIssueSeverity.warning &&
+              i.message.contains('نسبة الفائدة أقل من 1%'),
+        ),
+        isTrue,
+      );
+    });
   });
 }

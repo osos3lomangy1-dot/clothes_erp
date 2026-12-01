@@ -1956,6 +1956,10 @@ class ExcelWorkbookService {
         '11',
         'عمود «المتبقي الحالي»: اتركه فارغاً (أو اكتب المبلغ الكامل) إذا لم يدفع العميل شيئاً بعد، واكتب (0) صراحةً فقط إذا سدد العقد بالكامل؛ ويمكن تسجيل الدفعات السابقة بالتفصيل في شيت «دفعات_الأقساط».',
       ),
+      (
+        '12',
+        'تنسيق البيانات: اكتب التاريخ بصيغة YYYY-MM-DD (مثل 2026-12-05)، واكتب نسبة الفائدة كرقم عادي مثل 20 وليس بتنسيق % في الإكسيل، بدون معادلات، واكتب رقم هاتف واحد في خانة الهاتف.',
+      ),
     ];
     for (final row in instructions) {
       infoSheet.appendRow([TextCellValue(row.$1), TextCellValue(row.$2)]);
@@ -3514,6 +3518,20 @@ class ExcelWorkbookService {
           ),
         );
         continue;
+      }
+      if (interestPct > 0 &&
+          interestPct < 1 &&
+          totalAfterInterestPiasters == null) {
+        issues.add(
+          ExcelRowIssue(
+            entity: ExcelImportEntity.installments,
+            sheetName: sheetName,
+            rowNumber: rowNum,
+            severity: ExcelIssueSeverity.warning,
+            message:
+                'شيت «$sheetName» - صف $rowNum - عمود «نسبة الفائدة (%)»: نسبة الفائدة أقل من 1% ($interestPct) — تأكد من كتابتها كرقم عادي مثل 20 وليس بتنسيق % في الإكسيل.',
+          ),
+        );
       }
 
       final remainingPiasters = (remainingVal * 100).round();
