@@ -1,0 +1,70 @@
+import 'dart:io';
+
+import 'package:clothes_erp/core/database/app_database.dart';
+import 'package:clothes_erp/core/di/injection.dart';
+import 'package:clothes_erp/core/features/feature_gate.dart';
+import 'package:clothes_erp/features/auth/presentation/cubits/auth_cubit.dart';
+import 'package:clothes_erp/main.dart' show MyApp;
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory tempDir;
+  late AppDatabase testDb;
+
+  setUp(() async {
+    await getIt.reset();
+    await configureDependencies();
+    getIt.allowReassignment = true;
+    tempDir = await Directory.systemTemp.createTemp('bay3ah_e2e_');
+    final dbFile = File(
+      '${tempDir.path}${Platform.pathSeparator}e2e_test.sqlite',
+    );
+    testDb = AppDatabase(NativeDatabase(dbFile));
+    getIt.registerSingleton<AppDatabase>(testDb);
+  });
+
+  tearDown(() async {
+    await testDb.close();
+    await getIt.reset();
+    if (tempDir.existsSync()) {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  testWidgets('E2E Windows smoke: boots cleanly with isolated SQLite and zero UI overflows', (tester) async {
+    final capturedErrors = <FlutterErrorDetails>[];
+    final previousOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      capturedErrors.add(details);
+      previousOnError?.call(details);
+    };
+    addTearDown(() {
+      FlutterError.onError = previousOnError;
+    });
+
+    final gate = getIt<FeatureGate>();
+    await gate.setMeta('setup.completed', '1', userId: 'e2e-seed');
+
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [BlocProvider(create: (_) => getIt<AuthCubit>())],
+        child: const MyApp(isSetupCompleted: true),
+      ),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+
+    expect(find.byType(MaterialApp), findsOneWidget);
+    expect(
+      capturedErrors,
+      isEmpty,
+      reason: 'Expected zero uncaught Flutter/layout errors on startup',
+    );
+  });
+}
+
