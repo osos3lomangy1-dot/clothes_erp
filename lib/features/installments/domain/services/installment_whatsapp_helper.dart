@@ -96,12 +96,48 @@ class InstallmentWhatsAppHelper {
     return list;
   }
 
+  /// Returns `true` when [dueDate] is today or within [withinDays] days ahead (0..withinDays).
+  static bool isDueSoon(
+    DateTime dueDate, {
+    DateTime? now,
+    int withinDays = 2,
+  }) {
+    final ref = now ?? DateTime.now();
+    final today = DateTime(ref.year, ref.month, ref.day);
+    final target = DateTime(dueDate.year, dueDate.month, dueDate.day);
+    final diffDays = target.difference(today).inDays;
+    return diffDays >= 0 && diffDays <= withinDays;
+  }
+
+  static String buildUpcomingReminderMessage({
+    required String storeName,
+    required String customerName,
+    required int dueAmountPiasters,
+    DateTime? dueDate,
+    bool isGuarantor = false,
+    String? guarantorName,
+    int? totalContractObligationPiasters,
+  }) {
+    return buildReminderMessage(
+      storeName: storeName,
+      customerName: customerName,
+      dueAmountPiasters: dueAmountPiasters,
+      dueDate: dueDate,
+      isOverdue: false,
+      isUpcomingSoon: true,
+      isGuarantor: isGuarantor,
+      guarantorName: guarantorName,
+      totalContractObligationPiasters: totalContractObligationPiasters,
+    );
+  }
+
   static String buildReminderMessage({
     required String storeName,
     required String customerName,
     required int dueAmountPiasters,
     DateTime? dueDate,
     bool isOverdue = false,
+    bool isUpcomingSoon = false,
     int? overduePiasters,
     bool isGuarantor = false,
     String? guarantorName,
@@ -143,6 +179,13 @@ class InstallmentWhatsAppHelper {
           'نسعد بتواصلكم أو سداد القسط في أقرب وقت ممكن. شكراً لتعاونكم.';
     }
 
+    if (isUpcomingSoon) {
+      final datePart = dateStr != null ? ' يوم *$dateStr*' : '';
+      return 'السلام عليكم أ/ $safeCustomer،\n'
+          'تذكير لطيف من *$safeStore* بموعد قسطك القادم$datePart بمبلغ *$amountStr ج.م*.$totalLine\n'
+          'نشكرك على التزامك وثقتك بنا.';
+    }
+
     final datePart = dateStr != null ? ' بتاريخ *$dateStr*' : '';
     return 'السلام عليكم أ/ $safeCustomer،\n'
         'تذكير ودي من *$safeStore* بموعد استحقاق القسط القادم بقيمة *$amountStr ج.م*$datePart.$totalLine\n'
@@ -156,6 +199,7 @@ class InstallmentWhatsAppHelper {
     required int dueAmountPiasters,
     DateTime? dueDate,
     bool isOverdue = false,
+    bool isUpcomingSoon = false,
     int? overduePiasters,
     bool isGuarantor = false,
     String? guarantorName,
@@ -170,6 +214,7 @@ class InstallmentWhatsAppHelper {
       dueAmountPiasters: dueAmountPiasters,
       dueDate: dueDate,
       isOverdue: isOverdue,
+      isUpcomingSoon: isUpcomingSoon,
       overduePiasters: overduePiasters,
       isGuarantor: isGuarantor,
       guarantorName: guarantorName,

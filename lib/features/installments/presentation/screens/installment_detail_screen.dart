@@ -1049,26 +1049,47 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 : () => _openWaiverDiscountDialog(context, cubit, contract),
           ),
         if (canPay)
-          OutlinedButton.icon(
-            key: const Key('installment_whatsapp_reminder_btn'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFF16A34A),
-              side: const BorderSide(color: Color(0xFF16A34A)),
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            icon: const Icon(Icons.chat_rounded, size: 20),
-            label: const Text(
-              'تذكير واتساب',
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontWeight: FontWeight.bold,
-                fontSize: 14,
-              ),
-            ),
-            onPressed: () => _sendWhatsAppReminder(context, state, contract),
+          Builder(
+            builder: (context) {
+              final pending =
+                  state.allocations.where((a) => !a.isPaid).toList();
+              final nextAlloc = pending.isNotEmpty ? pending.first : null;
+              final now = DateTime.now();
+              final today = DateTime(now.year, now.month, now.day);
+              final isOverdue = nextAlloc != null
+                  ? today.isAfter(
+                      DateTime(
+                        nextAlloc.entry.dueDate.year,
+                        nextAlloc.entry.dueDate.month,
+                        nextAlloc.entry.dueDate.day,
+                      ),
+                    )
+                  : contract.statusAt(now) == 'overdue';
+              return OutlinedButton.icon(
+                key: const Key('installment_whatsapp_reminder_btn'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF16A34A),
+                  side: const BorderSide(color: Color(0xFF16A34A)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 14,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: const Icon(Icons.chat_rounded, size: 20),
+                label: Text(
+                  isOverdue ? 'تذكير واتساب' : 'تذكير بموعد القسط',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+                onPressed: () => _sendWhatsAppReminder(context, state, contract),
+              );
+            },
           ),
         OutlinedButton.icon(
           key: const Key('installment_short_statement_btn'),
@@ -1439,6 +1460,12 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
           )
         : contract.statusAt(now) == 'overdue';
 
+    final dueDate = nextAlloc?.entry.dueDate ?? contract.nextDueDate;
+    final isUpcomingSoon =
+        !isOverdue &&
+        dueDate != null &&
+        InstallmentWhatsAppHelper.isDueSoon(dueDate, now: now);
+
     final totalContractObligation =
         contract.downPaymentPiasters +
         state.schedule.fold<int>(0, (sum, e) => sum + e.amountPiasters);
@@ -1448,8 +1475,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       customerName: customerName,
       dueAmountPiasters:
           nextAlloc?.remainingPiasters ?? contract.monthlyAmountPiasters,
-      dueDate: nextAlloc?.entry.dueDate ?? contract.nextDueDate,
+      dueDate: dueDate,
       isOverdue: isOverdue,
+      isUpcomingSoon: isUpcomingSoon,
       overduePiasters: isOverdue
           ? (nextAlloc?.remainingPiasters ?? contract.remainingPiasters)
           : null,

@@ -107,6 +107,52 @@ void main() {
         isNull,
       );
     });
+
+    test('isDueSoon & buildUpcomingReminderMessage format polite 48h reminder without overdue tone', () {
+      final today = DateTime(2026, 12, 3, 14, 30);
+      expect(
+        InstallmentWhatsAppHelper.isDueSoon(DateTime(2026, 12, 3), now: today),
+        isTrue,
+      );
+      expect(
+        InstallmentWhatsAppHelper.isDueSoon(DateTime(2026, 12, 5), now: today),
+        isTrue,
+      );
+      expect(
+        InstallmentWhatsAppHelper.isDueSoon(DateTime(2026, 12, 6), now: today),
+        isFalse,
+      );
+      expect(
+        InstallmentWhatsAppHelper.isDueSoon(DateTime(2026, 12, 2), now: today),
+        isFalse,
+      );
+
+      final msg = InstallmentWhatsAppHelper.buildUpcomingReminderMessage(
+        storeName: 'متجر الأناقة',
+        customerName: 'سارة محمود',
+        dueAmountPiasters: 45000,
+        dueDate: DateTime(2026, 12, 5),
+      );
+      expect(msg, contains('تذكير لطيف'));
+      expect(msg, contains('2026/12/05'));
+      expect(msg, contains('450.00 ج.م'));
+      expect(msg, contains('نشكرك على التزامك'));
+      expect(msg, isNot(contains('متأخر')));
+
+      final uri = InstallmentWhatsAppHelper.buildWhatsAppUri(
+        phone: '01011112222',
+        storeName: 'متجر الأناقة',
+        customerName: 'سارة محمود',
+        dueAmountPiasters: 45000,
+        dueDate: DateTime(2026, 12, 5),
+        isOverdue: false,
+        isUpcomingSoon: true,
+      );
+      expect(uri, isNotNull);
+      final decoded = uri!.queryParameters['text'] ?? '';
+      expect(decoded, contains('تذكير لطيف'));
+      expect(decoded, isNot(contains('متأخر')));
+    });
   });
 }
 
