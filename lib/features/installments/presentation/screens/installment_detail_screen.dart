@@ -1347,6 +1347,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
           )
         : contract.statusAt(now) == 'overdue';
 
+    final totalContractObligation =
+        contract.downPaymentPiasters +
+        state.schedule.fold<int>(0, (sum, e) => sum + e.amountPiasters);
     final uri = InstallmentWhatsAppHelper.buildWhatsAppUri(
       phone: chosen.phone,
       storeName: storeName,
@@ -1360,6 +1363,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
           : null,
       isGuarantor: chosen.isGuarantor,
       guarantorName: chosen.guarantorName,
+      totalContractObligationPiasters: totalContractObligation,
     );
 
     if (uri == null) return;
@@ -1855,6 +1859,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       mode: submission.mode,
       reason: submission.reason,
       pin: submission.pin,
+      customDueDate: submission.customDueDate,
     );
     if (ok && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1874,7 +1879,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     InstallmentDetailState state,
     CustomerInstallmentEntity contract,
   ) async {
-    String? phone;
+    String? phone = state.customerPhone;
     String customerName = state.customerName ?? 'عميل';
     if (getIt.isRegistered<CustomerRepository>()) {
       final res = await getIt<CustomerRepository>().getCustomerById(

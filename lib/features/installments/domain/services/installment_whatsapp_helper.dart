@@ -105,6 +105,7 @@ class InstallmentWhatsAppHelper {
     int? overduePiasters,
     bool isGuarantor = false,
     String? guarantorName,
+    int? totalContractObligationPiasters,
   }) {
     final safeStore = storeName.trim().isNotEmpty ? storeName.trim() : 'المتجر';
     final safeCustomer =
@@ -113,6 +114,9 @@ class InstallmentWhatsAppHelper {
     final dateStr = dueDate != null
         ? '${dueDate.year}/${dueDate.month.toString().padLeft(2, '0')}/${dueDate.day.toString().padLeft(2, '0')}'
         : null;
+    final totalLine = totalContractObligationPiasters != null
+        ? '\nالإجمالي بالتقسيط: *${Money(totalContractObligationPiasters).toDisplay()} ج.م*'
+        : '';
 
     if (isGuarantor) {
       final safeGuarantor =
@@ -126,7 +130,7 @@ class InstallmentWhatsAppHelper {
       final datePart = dateStr != null ? ' بتاريخ *$dateStr*' : '';
       return 'السلام عليكم أ/ $safeGuarantor،\n'
           'نتواصل معكم من *$safeStore* بصفتكم الضامن للعميل أ/ *$safeCustomer*.\n'
-          'نود تذكيركم بلطف بوجود قسط $statusWord بقيمة *$effectiveAmountStr ج.م*$datePart على عقد العميل.\n'
+          'نود تذكيركم بلطف بوجود قسط $statusWord بقيمة *$effectiveAmountStr ج.م*$datePart على عقد العميل.$totalLine\n'
           'نرجو التكرم بالمتابعة والتنسيق للسداد. شكراً جزيلاً لتعاونكم.';
     }
 
@@ -135,13 +139,13 @@ class InstallmentWhatsAppHelper {
           Money(overduePiasters ?? dueAmountPiasters).toDisplay();
       final datePart = dateStr != null ? ' (تاريخ الاستحقاق: $dateStr)' : '';
       return 'السلام عليكم أ/ $safeCustomer،\n'
-          'نذكّركم بلطف من *$safeStore* بوجود قسط متأخر بمبلغ *$overdueStr ج.م*$datePart.\n'
+          'نذكّركم بلطف من *$safeStore* بوجود قسط متأخر بمبلغ *$overdueStr ج.م*$datePart.$totalLine\n'
           'نسعد بتواصلكم أو سداد القسط في أقرب وقت ممكن. شكراً لتعاونكم.';
     }
 
     final datePart = dateStr != null ? ' بتاريخ *$dateStr*' : '';
     return 'السلام عليكم أ/ $safeCustomer،\n'
-        'تذكير ودي من *$safeStore* بموعد استحقاق القسط القادم بقيمة *$amountStr ج.م*$datePart.\n'
+        'تذكير ودي من *$safeStore* بموعد استحقاق القسط القادم بقيمة *$amountStr ج.م*$datePart.$totalLine\n'
         'شكراً لالتزامكم وثقتكم بنا.';
   }
 
@@ -155,6 +159,7 @@ class InstallmentWhatsAppHelper {
     int? overduePiasters,
     bool isGuarantor = false,
     String? guarantorName,
+    int? totalContractObligationPiasters,
   }) {
     final formattedPhone = formatWhatsAppPhone(phone);
     if (formattedPhone == null || formattedPhone.isEmpty) return null;
@@ -168,6 +173,7 @@ class InstallmentWhatsAppHelper {
       overduePiasters: overduePiasters,
       isGuarantor: isGuarantor,
       guarantorName: guarantorName,
+      totalContractObligationPiasters: totalContractObligationPiasters,
     );
     return Uri.parse(
       'https://wa.me/$formattedPhone?text=${Uri.encodeComponent(message)}',

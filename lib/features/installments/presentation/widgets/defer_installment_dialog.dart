@@ -14,11 +14,13 @@ class DeferInstallmentSubmission {
   final InstallmentDeferralMode mode;
   final String reason;
   final String pin;
+  final DateTime? customDueDate;
 
   const DeferInstallmentSubmission({
     required this.mode,
     required this.reason,
     required this.pin,
+    this.customDueDate,
   });
 }
 
@@ -42,6 +44,7 @@ class DeferInstallmentDialog extends StatefulWidget {
 
 class _DeferInstallmentDialogState extends State<DeferInstallmentDialog> {
   InstallmentDeferralMode _mode = InstallmentDeferralMode.shiftRemaining;
+  late DateTime _customDueDate;
   final _reasonCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
   bool _pinChecked = false;
@@ -52,6 +55,7 @@ class _DeferInstallmentDialogState extends State<DeferInstallmentDialog> {
   @override
   void initState() {
     super.initState();
+    _customDueDate = widget.entry.dueDate.add(const Duration(days: 7));
     _checkPinStatus();
   }
 
@@ -199,6 +203,8 @@ class _DeferInstallmentDialogState extends State<DeferInstallmentDialog> {
         mode: _mode,
         reason: _reasonCtrl.text.trim(),
         pin: _pinCtrl.text.trim(),
+        customDueDate:
+            _mode == InstallmentDeferralMode.customDate ? _customDueDate : null,
       ),
     );
   }
@@ -305,6 +311,40 @@ class _DeferInstallmentDialogState extends State<DeferInstallmentDialog> {
                         style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
                       ),
                     ),
+                    RadioListTile<InstallmentDeferralMode>(
+                      value: InstallmentDeferralMode.customDate,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'تأجيل هذا القسط لتاريخ محدد',
+                        style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: const Text(
+                        'اختيار تاريخ استحقاق مخصص لهذا القسط فقط مع إعادة ترتيب الجدول زمنياً',
+                        style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                      ),
+                    ),
+                    if (_mode == InstallmentDeferralMode.customDate)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8, right: 12, left: 12),
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.event_rounded, size: 18),
+                          label: Text(
+                            'التاريخ الجديد: ${DateFormat('yyyy/MM/dd').format(_customDueDate)}',
+                            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                          ),
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _customDueDate,
+                              firstDate: DateTime(2020),
+                              lastDate: DateTime(2035),
+                            );
+                            if (picked != null && mounted) {
+                              setState(() => _customDueDate = picked);
+                            }
+                          },
+                        ),
+                      ),
                     if (widget.isPartiallyPaid && widget.paidPiasters > 0)
                       RadioListTile<InstallmentDeferralMode>(
                         value: InstallmentDeferralMode.carryRemainderToEnd,

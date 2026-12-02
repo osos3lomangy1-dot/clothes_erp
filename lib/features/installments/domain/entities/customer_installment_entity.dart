@@ -125,6 +125,9 @@ enum InstallmentDeferralMode {
   /// Lock a partially-paid installment at what was paid and merge the unpaid
   /// remainder onto the existing last installment of the contract.
   mergeRemainderIntoLast,
+
+  /// Defer only this installment to a user-selected custom due date.
+  customDate,
 }
 
 class InstallmentDeferralRecord extends Equatable {

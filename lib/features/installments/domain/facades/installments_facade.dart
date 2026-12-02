@@ -91,6 +91,7 @@ abstract class InstallmentsFacade {
     required InstallmentDeferralMode mode,
     required String reason,
     required String pin,
+    DateTime? customDueDate,
   });
   Future<Either<Failure, Unit>> updateContractContactInfo({
     required String contractId,

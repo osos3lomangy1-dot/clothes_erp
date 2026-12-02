@@ -202,6 +202,7 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
     required InstallmentDeferralMode mode,
     required String reason,
     required String pin,
+    DateTime? customDueDate,
   }) async {
     emit(state.copyWith(isRescheduling: true, errorMessage: null));
     final res = await _facade.deferInstallment(
@@ -210,6 +211,7 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
       mode: mode,
       reason: reason,
       pin: pin,
+      customDueDate: customDueDate,
     );
     return res.fold(
       (failure) {

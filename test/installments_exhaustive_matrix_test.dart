@@ -354,6 +354,9 @@ void main() {
           mode: mode,
           reason: 'اختبار ${mode.name}',
           pin: pin,
+          customDueDate: mode == InstallmentDeferralMode.customDate
+              ? base.add(const Duration(days: 75))
+              : null,
         );
         expect(defRes.isRight(), isTrue, reason: 'defer failed for ${mode.name}');
 
@@ -654,5 +657,65 @@ void main() {
       expect(built.schedule[3].amountPiasters, 5000);
       expect(built.allocations[3].remainingPiasters, 5000);
     });
+
+    test(
+      'تأجيل قسط واحد لتاريخ مخصص (customDate) يحدّث تاريخه ويرتب الجدول زمنياً عبر SQLite',
+      () async {
+        await seedSaleAndCustomer('custom_defer', total: 40000);
+        final created = await facade.createContract(
+          saleId: 'sale_custom_defer',
+          customerId: 'cust_custom_defer',
+          totalPiasters: 40000,
+          downPaymentPiasters: 0,
+          interestBp: 0,
+          interestModel: InstallmentInterestModel.fixed,
+          durationMonths: 4,
+          startDate: DateTime(2026, 1, 1),
+          pin: pin,
+        );
+        final c = created.getOrElse(() => throw StateError('create failed'));
+
+        final customDate = DateTime(2026, 5, 20);
+        final deferRes = await facade.deferInstallment(
+          contractId: c.id,
+          installmentNumber: 2,
+          mode: InstallmentDeferralMode.customDate,
+          reason: 'تأجيل القسط الثاني ليوم 20 مايو',
+          pin: pin,
+          customDueDate: customDate,
+        );
+        expect(deferRes.isRight(), isTrue);
+
+        final reloaded = (await facade.getContract(c.id))
+            .getOrElse(() => throw StateError('custom_defer reload'));
+        final pays = (await facade.listPayments(c.id)).getOrElse(() => []);
+        final built = InstallmentCalculator.buildScheduleWithReschedule(
+          contract: reloaded,
+          payments: pays,
+        );
+
+        expect(built.schedule.length, 4);
+        expect(built.schedule[0].installmentNumber, 1);
+        expect(built.schedule[0].dueDate, DateTime(2026, 2, 1));
+        expect(built.schedule[0].isDeferred, isFalse);
+
+        expect(built.schedule[1].installmentNumber, 2);
+        expect(built.schedule[1].dueDate, DateTime(2026, 4, 1));
+        expect(built.schedule[1].isDeferred, isFalse);
+
+        expect(built.schedule[2].installmentNumber, 3);
+        expect(built.schedule[2].dueDate, DateTime(2026, 5, 1));
+        expect(built.schedule[2].isDeferred, isFalse);
+
+        expect(built.schedule[3].installmentNumber, 4);
+        expect(built.schedule[3].dueDate, DateTime(2026, 5, 20));
+        expect(built.schedule[3].isDeferred, isTrue);
+        expect(
+          built.schedule[3].deferralReason,
+          'تأجيل القسط الثاني ليوم 20 مايو',
+        );
+        expect(reloaded.endDate, DateTime(2026, 5, 20));
+      },
+    );
   });
 }

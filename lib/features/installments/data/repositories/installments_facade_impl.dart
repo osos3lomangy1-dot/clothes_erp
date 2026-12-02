@@ -1236,6 +1236,7 @@ class InstallmentsFacadeImpl
     required InstallmentDeferralMode mode,
     required String reason,
     required String pin,
+    DateTime? customDueDate,
   }) async {
     if (!await _featureGate.isEnabled(FeatureKeys.installments)) {
       return Left(FeatureDisabledFailure(FeatureKeys.installments));
@@ -1252,6 +1253,9 @@ class InstallmentsFacadeImpl
     final cleanReason = reason.trim();
     if (cleanReason.isEmpty) {
       return const Left(ServerFailure('يرجى إدخال سبب ترحيل القسط'));
+    }
+    if (mode == InstallmentDeferralMode.customDate && customDueDate == null) {
+      return const Left(ServerFailure('يرجى تحديد التاريخ الجديد للقسط'));
     }
 
     final contractRes = await getContract(contractId);
@@ -1301,7 +1305,9 @@ class InstallmentsFacadeImpl
     }
 
     final DateTime computedNewDue;
-    if (mode == InstallmentDeferralMode.shiftRemaining) {
+    if (mode == InstallmentDeferralMode.customDate) {
+      computedNewDue = customDueDate!;
+    } else if (mode == InstallmentDeferralMode.shiftRemaining) {
       computedNewDue = InstallmentCalculator.addInstallmentInterval(
         targetAlloc.entry.dueDate,
         1,
@@ -1375,6 +1381,7 @@ class InstallmentsFacadeImpl
       InstallmentDeferralMode.mergeRemainderIntoLast =>
         'إقفال على المدفوع وإضافة المتبقي على آخر قسط',
       InstallmentDeferralMode.moveToEnd => 'نقل لنهاية العقد',
+      InstallmentDeferralMode.customDate => 'تأجيل لتاريخ محدد',
     };
     final noteLine =
         'ترحيل قسط #$installmentNumber ($dateStr): $modeLabel إلى $newDueStr — السبب: $cleanReason';

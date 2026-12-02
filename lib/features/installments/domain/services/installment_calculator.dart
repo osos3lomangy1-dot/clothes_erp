@@ -864,6 +864,18 @@ class InstallmentCalculator {
           for (var i = 0; i < current.length; i++)
             current[i].copyWith(installmentNumber: i + 1),
         ];
+      } else if (d.mode == InstallmentDeferralMode.customDate) {
+        final target = current[targetIdx];
+        current[targetIdx] = target.copyWith(
+          dueDate: d.newDueDate,
+          isDeferred: true,
+          deferralReason: d.reason,
+        );
+        current.sort((a, b) => a.dueDate.compareTo(b.dueDate));
+        current = [
+          for (var i = 0; i < current.length; i++)
+            current[i].copyWith(installmentNumber: i + 1),
+        ];
       } else if (d.mode == InstallmentDeferralMode.mergeRemainderIntoLast) {
         final target = current[targetIdx];
         final paidPart = (d.paidBeforeDeferralPiasters ?? 0).clamp(

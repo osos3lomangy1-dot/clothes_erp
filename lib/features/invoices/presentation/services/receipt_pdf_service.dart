@@ -2231,7 +2231,7 @@ class ReceiptPdfService {
                 pw.Row(
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
-                    pw.Text('إجمالي العقد: ${Money(totalObligation).toDisplay()} ج.م',
+                    pw.Text('الإجمالي بالتقسيط: ${Money(totalObligation).toDisplay()} ج.م',
                         style: const pw.TextStyle(fontSize: 11)),
                     pw.Text('المقدم: ${Money(contract.downPaymentPiasters).toDisplay()} ج.م',
                         style: const pw.TextStyle(fontSize: 11)),
