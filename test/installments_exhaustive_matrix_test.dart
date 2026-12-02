@@ -599,5 +599,60 @@ void main() {
       expect(built.allocations[2].remainingPiasters, 7500);
       expect(built.allocations[3].remainingPiasters, 7500);
     });
+
+    test('8. [WAIVER_FROM_LAST] after paying #1 and #2 deducts 5,000 from #4 only and keeps #3 at 10,000', () async {
+      final start = DateTime(2026, 6, 1);
+      await seedSaleAndCustomer('waiver_last', total: 40000);
+      final c = (await facade.createContract(
+        saleId: 'sale_waiver_last',
+        customerId: 'cust_waiver_last',
+        totalPiasters: 40000,
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 4,
+        startDate: start,
+        pin: pin,
+      )).getOrElse(() => throw StateError('waiver_last create failed'));
+
+      await facade.recordPayment(
+        contractId: c.id,
+        amountPiasters: 10000,
+        paymentMethod: 'cash',
+        paidAt: start.add(const Duration(days: 30)),
+        pin: pin,
+      );
+      await facade.recordPayment(
+        contractId: c.id,
+        amountPiasters: 10000,
+        paymentMethod: 'cash',
+        paidAt: start.add(const Duration(days: 60)),
+        pin: pin,
+      );
+
+      await facade.applyWaiverDiscount(
+        contractId: c.id,
+        waiverPiasters: 5000,
+        reason: 'خصم من آخر قسط [WAIVER_FROM_LAST]',
+        pin: pin,
+      );
+
+      final reloaded = (await facade.getContract(c.id)).getOrElse(() => throw StateError('waiver_last reload'));
+      final pays = (await facade.listPayments(c.id)).getOrElse(() => []);
+      final built = InstallmentCalculator.buildScheduleWithReschedule(
+        contract: reloaded,
+        payments: pays,
+      );
+
+      expect(reloaded.remainingPiasters, 15000);
+      expect(built.schedule[0].amountPiasters, 10000);
+      expect(built.schedule[1].amountPiasters, 10000);
+      expect(built.allocations[0].isPaid, isTrue);
+      expect(built.allocations[1].isPaid, isTrue);
+      expect(built.schedule[2].amountPiasters, 10000);
+      expect(built.allocations[2].remainingPiasters, 10000);
+      expect(built.schedule[3].amountPiasters, 5000);
+      expect(built.allocations[3].remainingPiasters, 5000);
+    });
   });
 }

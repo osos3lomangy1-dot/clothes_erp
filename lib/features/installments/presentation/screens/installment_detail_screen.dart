@@ -1448,6 +1448,22 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     gPhoneCtrl.dispose();
   }
 
+  double? _parseFlexibleDouble(String raw) {
+    const arabic = '٠١٢٣٤٥٦٧٨٩';
+    final sb = StringBuffer();
+    for (final ch in raw.trim().split('')) {
+      final idx = arabic.indexOf(ch);
+      if (idx >= 0) {
+        sb.write(idx);
+      } else if (ch == '٫' || ch == '،') {
+        sb.write('.');
+      } else {
+        sb.write(ch);
+      }
+    }
+    return double.tryParse(sb.toString());
+  }
+
   Future<void> _openWaiverDiscountDialog(
     BuildContext context,
     InstallmentDetailCubit cubit,
@@ -1456,6 +1472,10 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     final amountCtrl = TextEditingController();
     final reasonCtrl = TextEditingController(text: 'خصم سماح / جبر مبلغ');
     final pinCtrl = TextEditingController();
+    final unpaidCount = cubit.state.allocations
+        .where((a) => !a.isPaid && a.remainingPiasters > 0)
+        .length;
+    var fromLastOnly = false;
     String? err;
 
     final confirmed = await showDialog<bool>(
@@ -1467,7 +1487,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
             style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
           ),
           content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
+            constraints: const BoxConstraints(maxWidth: 440),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1496,6 +1516,34 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     border: OutlineInputBorder(),
                   ),
                 ),
+                if (unpaidCount > 1) ...[
+                  const SizedBox(height: 10),
+                  SegmentedButton<bool>(
+                    key: const Key('waiver_mode_selector'),
+                    segments: const [
+                      ButtonSegment<bool>(
+                        value: false,
+                        label: Text(
+                          'توزيع على الأقساط المتبقية (الافتراضي)',
+                          style: TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                        ),
+                      ),
+                      ButtonSegment<bool>(
+                        value: true,
+                        label: Text(
+                          'خصم من آخر قسط للخلف فقط',
+                          style: TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                        ),
+                      ),
+                    ],
+                    selected: {fromLastOnly},
+                    onSelectionChanged: (sel) {
+                      if (sel.isNotEmpty) {
+                        setDlgState(() => fromLastOnly = sel.first);
+                      }
+                    },
+                  ),
+                ],
                 const SizedBox(height: 10),
                 TextField(
                   controller: pinCtrl,
@@ -1529,7 +1577,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
             ),
             ElevatedButton(
               onPressed: () {
-                final val = double.tryParse(amountCtrl.text.trim()) ?? 0;
+                final val = _parseFlexibleDouble(amountCtrl.text) ?? 0;
                 final piasters = (val * 100).round();
                 if (piasters <= 0 || piasters > contract.remainingPiasters) {
                   setDlgState(
@@ -1546,9 +1594,14 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       ),
     );
 
-    final val = double.tryParse(amountCtrl.text.trim()) ?? 0;
+    final val = _parseFlexibleDouble(amountCtrl.text) ?? 0;
     final piasters = (val * 100).round();
-    final reason = reasonCtrl.text.trim();
+    final rawReason = reasonCtrl.text.trim();
+    final reason = (unpaidCount > 1 && fromLastOnly)
+        ? (rawReason.isEmpty
+              ? '[WAIVER_FROM_LAST]'
+              : '$rawReason [WAIVER_FROM_LAST]')
+        : rawReason;
     final pin = pinCtrl.text.trim();
     amountCtrl.dispose();
     reasonCtrl.dispose();
@@ -2711,16 +2764,25 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                               const SizedBox(height: 1),
                               Text(
                                 () {
-                                  final raw = payment.notes!.trim();
-                                  if (!raw.contains('[EXCESS_TO_NEXT]')) {
-                                    return raw;
+                                  var cleaned = payment.notes!.trim();
+                                  final tags = <String>[];
+                                  if (cleaned.contains('[EXCESS_TO_NEXT]')) {
+                                    tags.add('خصم الزيادة على القسط التالي');
+                                    cleaned = cleaned
+                                        .replaceAll('[EXCESS_TO_NEXT]', '')
+                                        .trim();
                                   }
-                                  final cleaned = raw
-                                      .replaceAll('[EXCESS_TO_NEXT]', '')
-                                      .trim();
+                                  if (cleaned.contains('[WAIVER_FROM_LAST]')) {
+                                    tags.add('خصم من آخر قسط للخلف');
+                                    cleaned = cleaned
+                                        .replaceAll('[WAIVER_FROM_LAST]', '')
+                                        .trim();
+                                  }
+                                  if (tags.isEmpty) return cleaned;
+                                  final prefix = tags.join(' • ');
                                   return cleaned.isEmpty
-                                      ? 'خصم الزيادة على القسط التالي'
-                                      : 'خصم الزيادة على القسط التالي • $cleaned';
+                                      ? prefix
+                                      : '$prefix • $cleaned';
                                 }(),
                                 style: TextStyle(
                                   fontFamily: 'Cairo',

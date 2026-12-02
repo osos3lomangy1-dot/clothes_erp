@@ -546,19 +546,26 @@ class InstallmentCalculator {
           earliestCashPaidAt = p.paidAt;
         }
       }
+      final tailWaiverTotal = waiverPayments
+          .where((w) => (w.notes ?? '').contains('[WAIVER_FROM_LAST]'))
+          .fold<int>(0, (sum, w) => sum + w.amountPiasters);
+      final regularWaivers = waiverPayments
+          .where((w) => !(w.notes ?? '').contains('[WAIVER_FROM_LAST]'))
+          .toList();
       final midContractWaiverTotal = earliestCashPaidAt == null
           ? 0
-          : waiverPayments
+          : regularWaivers
                 .where((w) => w.paidAt.isAfter(earliestCashPaidAt!))
                 .fold<int>(0, (sum, w) => sum + w.amountPiasters);
 
-      // Pre-cash waivers reduce the entire schedule uniformly; mid-contract
-      // waivers (after cash payments started) only reduce unpaid tail entries
-      // without altering already-paid installments.
+      // Pre-cash regular waivers reduce the entire schedule uniformly;
+      // mid-contract regular waivers split equally across unpaid entries;
+      // [WAIVER_FROM_LAST] waivers always deduct from the last unpaid entry backwards.
       final preMidContractObligation =
           contract.remainingPiasters +
           paidTowardsScheduleCash +
-          midContractWaiverTotal;
+          midContractWaiverTotal +
+          tailWaiverTotal;
       final exactTotalInterest =
           (preMidContractObligation - contract.principalPiasters).clamp(
             0,
@@ -661,11 +668,45 @@ class InstallmentCalculator {
         );
       }
 
-      final netInterest =
-          (exactTotalInterest - midContractWaiverTotal).clamp(
-            0,
-            exactTotalInterest,
+      if (tailWaiverTotal > 0 && schedule.isNotEmpty) {
+        var leftTail = tailWaiverTotal;
+        final updatedSchedule = List<InstallmentScheduleEntry>.from(schedule);
+        for (var j = updatedSchedule.length - 1;
+            j >= 0 && leftTail > 0;
+            j--) {
+          final unpaid = allocations[j].remainingPiasters;
+          if (unpaid <= 0) continue;
+          final deduct = leftTail < unpaid ? leftTail : unpaid;
+          final old = updatedSchedule[j];
+          final newAmount = old.amountPiasters - deduct;
+          final newInterest = old.interestComponentPiasters >= deduct
+              ? old.interestComponentPiasters - deduct
+              : 0;
+          final principalCut =
+              deduct - (old.interestComponentPiasters - newInterest);
+          final newPrincipal =
+              (old.principalComponentPiasters - principalCut).clamp(0, newAmount);
+          updatedSchedule[j] = InstallmentScheduleEntry(
+            installmentNumber: old.installmentNumber,
+            dueDate: old.dueDate,
+            amountPiasters: newAmount,
+            principalComponentPiasters: newPrincipal,
+            interestComponentPiasters: newInterest,
+            isDeferred: old.isDeferred,
+            deferralReason: old.deferralReason,
           );
+          leftTail -= deduct;
+        }
+        schedule = updatedSchedule;
+        allocations = allocatePaymentsToSchedule(
+          schedule: schedule,
+          payments: cashOnlyPayments,
+        );
+      }
+
+      final netInterest =
+          (exactTotalInterest - midContractWaiverTotal - tailWaiverTotal)
+              .clamp(0, exactTotalInterest);
       return (
         schedule: schedule,
         allocations: allocations,
