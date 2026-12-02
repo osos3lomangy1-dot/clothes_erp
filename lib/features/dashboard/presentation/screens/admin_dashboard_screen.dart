@@ -24,6 +24,7 @@ import '../../../returns/presentation/screens/return_screen.dart';
 import '../../../settings/presentation/screens/excel_migration_screen.dart';
 import '../cubits/dashboard_cubit.dart';
 import '../widgets/anomaly_radar_card.dart';
+import '../widgets/store_health_summary_card.dart';
 import '../cubits/dashboard_state.dart';
 import '../../domain/entities/dashboard_stats_entity.dart';
 import '../widgets/hourly_sales_chart.dart';
@@ -512,6 +513,10 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
                 padding: const EdgeInsets.all(20.0),
                 children: [
                   const QuickSetupGuideCard(),
+                  const SizedBox(height: 16),
+
+                  // 0. Store Health Summary Card
+                  StoreHealthSummaryCard(stats: stats),
                   const SizedBox(height: 16),
 
                   // 1. Executive Financial Row (4 Cards)
