@@ -542,7 +542,7 @@ void main() {
       expect(builtNext.allocations[3].remainingPiasters, 10000);
     });
 
-    test('7. Mid-contract waiver after paying #1 and #2 preserves paid installments and reduces last unpaid installment', () async {
+    test('7. Mid-contract waiver after paying #1 and #2 preserves paid installments and splits equally across #3 and #4', () async {
       final start = DateTime(2026, 6, 1);
       await seedSaleAndCustomer('mid_waiver', total: 40000);
       final c = (await facade.createContract(
@@ -573,8 +573,6 @@ void main() {
         pin: pin,
       );
 
-      // Apply 5,000 waiver mid-contract (DateTime.now() > start + 60d? Wait: ensure waiver paidAt > earliest cash paidAt)
-      // Since start is 2026-06-01 and today is 2026-12-02, DateTime.now() is after start + 30d!
       await facade.applyWaiverDiscount(
         contractId: c.id,
         waiverPiasters: 5000,
@@ -596,9 +594,10 @@ void main() {
       expect(built.allocations[1].isPaid, isTrue);
       expect(built.allocations[0].paidFromExcessPiasters, 0);
       expect(built.allocations[1].paidFromExcessPiasters, 0);
-      expect(built.schedule[2].amountPiasters, 10000);
-      expect(built.schedule[3].amountPiasters, 5000);
-      expect(built.allocations[3].remainingPiasters, 5000);
+      expect(built.schedule[2].amountPiasters, 7500);
+      expect(built.schedule[3].amountPiasters, 7500);
+      expect(built.allocations[2].remainingPiasters, 7500);
+      expect(built.allocations[3].remainingPiasters, 7500);
     });
   });
 }

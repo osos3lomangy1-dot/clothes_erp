@@ -589,20 +589,59 @@ class InstallmentCalculator {
       );
 
       if (midContractWaiverTotal > 0 && schedule.isNotEmpty) {
+        final unpaidIndices = <int>[
+          for (var j = 0; j < schedule.length; j++)
+            if (allocations[j].remainingPiasters > 0) j,
+        ];
+        final cap = <int, int>{
+          for (final j in unpaidIndices) j: allocations[j].remainingPiasters,
+        };
+        final deducted = <int, int>{for (final j in unpaidIndices) j: 0};
         var leftWaiver = midContractWaiverTotal;
+
+        while (leftWaiver > 0) {
+          final active = unpaidIndices
+              .where((j) => (cap[j]! - deducted[j]!) > 0)
+              .toList();
+          if (active.isEmpty) break;
+
+          final share = leftWaiver ~/ active.length;
+          final rem = leftWaiver % active.length;
+          if (share == 0) {
+            // Put remaining odd piasters into the last open installment(s)
+            for (var k = active.length - 1; k >= 0 && leftWaiver > 0; k--) {
+              final j = active[k];
+              final avail = cap[j]! - deducted[j]!;
+              final take = leftWaiver < avail ? leftWaiver : avail;
+              deducted[j] = deducted[j]! + take;
+              leftWaiver -= take;
+            }
+            break;
+          }
+
+          for (var idx = 0; idx < active.length && leftWaiver > 0; idx++) {
+            final j = active[idx];
+            final isLast = idx == active.length - 1;
+            final want = share + (isLast ? rem : 0);
+            final avail = cap[j]! - deducted[j]!;
+            final take = want < avail ? want : avail;
+            deducted[j] = deducted[j]! + take;
+            leftWaiver -= take;
+          }
+        }
+
         final updatedSchedule = List<InstallmentScheduleEntry>.from(schedule);
-        for (var j = updatedSchedule.length - 1;
-            j >= 0 && leftWaiver > 0;
-            j--) {
-          final unpaid = allocations[j].remainingPiasters;
-          if (unpaid <= 0) continue;
-          final deduct = leftWaiver < unpaid ? leftWaiver : unpaid;
+        for (final entry in deducted.entries) {
+          final j = entry.key;
+          final deduct = entry.value;
+          if (deduct <= 0) continue;
           final old = updatedSchedule[j];
           final newAmount = old.amountPiasters - deduct;
           final newInterest = old.interestComponentPiasters >= deduct
               ? old.interestComponentPiasters - deduct
               : 0;
-          final principalCut = deduct - (old.interestComponentPiasters - newInterest);
+          final principalCut =
+              deduct - (old.interestComponentPiasters - newInterest);
           final newPrincipal =
               (old.principalComponentPiasters - principalCut).clamp(0, newAmount);
           updatedSchedule[j] = InstallmentScheduleEntry(
@@ -614,7 +653,6 @@ class InstallmentCalculator {
             isDeferred: old.isDeferred,
             deferralReason: old.deferralReason,
           );
-          leftWaiver -= deduct;
         }
         schedule = updatedSchedule;
         allocations = allocatePaymentsToSchedule(
