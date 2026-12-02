@@ -36,6 +36,7 @@ import '../cubits/settings_cubit.dart';
 import '../widgets/excel_migration_card.dart';
 import '../widgets/google_drive_backup_card.dart';
 import '../widgets/local_backup_card.dart';
+import '../widgets/period_lock_card.dart';
 import '../widgets/shortcuts_config_dialog.dart';
 import '../../../pre_orders/data/services/telegram_bot_service.dart';
 import '../../../pre_orders/presentation/widgets/telegram_inbox_dialog.dart';
@@ -1083,6 +1084,9 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
                           const SizedBox(height: 20),
                           _sectionTitle('بوابة المزود / الدعم الفني (Super Admin PIN)'),
                           _SuperAdminLockCard(userId: userId),
+                          const SizedBox(height: 20),
+                          _sectionTitle('قفل الفترة المحاسبية'),
+                          const PeriodLockCard(),
                         ],
 
                         // ─── 4. الخزينة والشركاء (Treasury) ───

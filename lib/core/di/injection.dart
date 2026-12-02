@@ -24,6 +24,7 @@ import '../database/app_database.dart';
 import '../database/branch_provider.dart';
 import '../database/tx_writer.dart';
 import '../features/feature_gate.dart';
+import '../services/accounting_period_lock_service.dart';
 import '../services/database_reset_service.dart';
 import '../services/excel_workbook_service.dart';
 import '../services/google_drive_backup_service.dart';
@@ -179,6 +180,14 @@ Future<void> configureDependencies() async {
   if (!getIt.isRegistered<KitchenWasteAuditService>()) {
     getIt.registerLazySingleton<KitchenWasteAuditService>(
       () => KitchenWasteAuditService(getIt<AppDatabase>()),
+    );
+  }
+  if (!getIt.isRegistered<AccountingPeriodLockService>()) {
+    getIt.registerLazySingleton<AccountingPeriodLockService>(
+      () => AccountingPeriodLockService(
+        getIt<AppDatabase>(),
+        getIt<ManagerPinService>(),
+      ),
     );
   }
 }

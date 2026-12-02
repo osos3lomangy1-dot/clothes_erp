@@ -7,6 +7,8 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/branch_provider.dart';
 import '../../../../core/database/tx_writer.dart';
+import '../../../../core/di/injection.dart';
+import '../../../../core/services/accounting_period_lock_service.dart';
 import '../../../inventory/data/datasources/inventory_local_data_source.dart';
 import '../../../pos/domain/entities/payment_split.dart';
 import '../../domain/entities/return_entity.dart';
@@ -52,12 +54,25 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
   final BranchProvider _branchProvider;
   final TxWriter _tx;
   final InventoryLocalDataSource _inventory;
+  final AccountingPeriodLockService? _periodLock;
   final _uuid = const Uuid();
 
   @visibleForTesting
   Future<void> Function()? onBeforeApplyStock;
 
-  ReturnsLocalDataSourceImpl(this._db, this._branchProvider, this._tx, this._inventory);
+  ReturnsLocalDataSourceImpl(
+    this._db,
+    this._branchProvider,
+    this._tx,
+    this._inventory, [
+    this._periodLock,
+  ]);
+
+  AccountingPeriodLockService? get _lock =>
+      _periodLock ??
+      (getIt.isRegistered<AccountingPeriodLockService>()
+          ? getIt<AccountingPeriodLockService>()
+          : null);
 
   Future<String> _branchId() => _branchProvider.getBranchId();
 
@@ -104,6 +119,18 @@ class ReturnsLocalDataSourceImpl implements ReturnsLocalDataSource {
     }
 
     final now = DateTime.now();
+    final lock = _lock;
+    if (lock != null) {
+      final saleRow = await (_db.select(_db.sales)
+            ..where((s) => s.id.equals(saleId)))
+          .getSingleOrNull();
+      if (saleRow != null) {
+        await lock.assertUnlocked(
+          saleRow.createdAt,
+          actionLabel: 'إرجاع فاتورة',
+        );
+      }
+    }
     final branchId = await _branchId();
     final returnId = _uuid.v4();
     final totalRefund = items.fold<int>(0, (sum, item) => sum + (item.refundUnitPrice * item.qty));

@@ -4,6 +4,8 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/branch_provider.dart';
 import '../../../../core/database/tx_writer.dart';
+import '../../../../core/di/injection.dart';
+import '../../../../core/services/accounting_period_lock_service.dart';
 import '../../domain/entities/expense_entity.dart';
 
 abstract class ExpensesLocalDataSource {
@@ -25,9 +27,21 @@ class ExpensesLocalDataSourceImpl implements ExpensesLocalDataSource {
   final AppDatabase _db;
   final BranchProvider _branchProvider;
   final TxWriter _tx;
+  final AccountingPeriodLockService? _periodLock;
   final _uuid = const Uuid();
 
-  ExpensesLocalDataSourceImpl(this._db, this._branchProvider, this._tx);
+  ExpensesLocalDataSourceImpl(
+    this._db,
+    this._branchProvider,
+    this._tx, [
+    this._periodLock,
+  ]);
+
+  AccountingPeriodLockService? get _lock =>
+      _periodLock ??
+      (getIt.isRegistered<AccountingPeriodLockService>()
+          ? getIt<AccountingPeriodLockService>()
+          : null);
 
   Future<String> _branchId() => _branchProvider.getBranchId();
 
@@ -95,6 +109,7 @@ class ExpensesLocalDataSourceImpl implements ExpensesLocalDataSource {
     if (category.trim().isEmpty) {
       throw ArgumentError('يرجى تحديد بند المصروف');
     }
+    await _lock?.assertUnlocked(expenseDate, actionLabel: 'تسجيل مصروف');
 
     final id = _uuid.v4();
     final branchId = await _branchId();
@@ -140,6 +155,13 @@ class ExpensesLocalDataSourceImpl implements ExpensesLocalDataSource {
 
   @override
   Future<void> deleteExpense(String id, {String userId = 'system'}) async {
+    final existing = await getExpenseById(id);
+    if (existing != null) {
+      await _lock?.assertUnlocked(
+        existing.expenseDate,
+        actionLabel: 'حذف مصروف',
+      );
+    }
     final branchId = await _branchId();
     final now = DateTime.now();
 

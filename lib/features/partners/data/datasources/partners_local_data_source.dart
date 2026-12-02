@@ -3,6 +3,8 @@ import 'package:drift/drift.dart';
 import 'package:injectable/injectable.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/database/app_database.dart';
+import '../../../../core/di/injection.dart';
+import '../../../../core/services/accounting_period_lock_service.dart';
 import '../../domain/entities/partner_entity.dart';
 
 class ProfitSummary {
@@ -31,10 +33,17 @@ abstract class PartnersLocalDataSource {
 @LazySingleton(as: PartnersLocalDataSource)
 class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
   final AppDatabase _db;
+  final AccountingPeriodLockService? _periodLock;
   final _uuid = const Uuid();
   static const String _storageKey = 'partners_registry';
 
-  PartnersLocalDataSourceImpl(this._db);
+  PartnersLocalDataSourceImpl(this._db, [this._periodLock]);
+
+  AccountingPeriodLockService? get _lock =>
+      _periodLock ??
+      (getIt.isRegistered<AccountingPeriodLockService>()
+          ? getIt<AccountingPeriodLockService>()
+          : null);
 
   @override
   Future<List<PartnerEntity>> getPartners() async {
@@ -74,6 +83,25 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
     final toSave = partner.copyWith(id: id);
 
     final idx = current.indexWhere((p) => p.id == id);
+    final lock = _lock;
+    if (lock != null) {
+      final oldIds = idx >= 0
+          ? current[idx].withdrawals.map((w) => w.id).toSet()
+          : <String>{};
+      final newIds = toSave.withdrawals.map((w) => w.id).toSet();
+      for (final w in toSave.withdrawals) {
+        if (!oldIds.contains(w.id)) {
+          await lock.assertUnlocked(w.date, actionLabel: 'تسجيل سحب شريك');
+        }
+      }
+      if (idx >= 0) {
+        for (final w in current[idx].withdrawals) {
+          if (!newIds.contains(w.id)) {
+            await lock.assertUnlocked(w.date, actionLabel: 'حذف سحب شريك');
+          }
+        }
+      }
+    }
     if (idx >= 0) {
       current[idx] = toSave;
     } else {

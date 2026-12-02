@@ -3,6 +3,8 @@ import 'package:injectable/injectable.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/branch_provider.dart';
+import '../../../../core/di/injection.dart';
+import '../../../../core/services/accounting_period_lock_service.dart';
 import '../../../products/domain/entities/product_entity.dart';
 import '../../domain/entities/purchase_entity.dart';
 import '../../domain/entities/purchase_item_entity.dart';
@@ -111,9 +113,20 @@ abstract class PurchasesLocalDataSource {
 class PurchasesLocalDataSourceImpl implements PurchasesLocalDataSource {
   final AppDatabase _db;
   final BranchProvider _branchProvider;
+  final AccountingPeriodLockService? _periodLock;
   final _uuid = const Uuid();
 
-  PurchasesLocalDataSourceImpl(this._db, this._branchProvider);
+  PurchasesLocalDataSourceImpl(
+    this._db,
+    this._branchProvider, [
+    this._periodLock,
+  ]);
+
+  AccountingPeriodLockService? get _lock =>
+      _periodLock ??
+      (getIt.isRegistered<AccountingPeriodLockService>()
+          ? getIt<AccountingPeriodLockService>()
+          : null);
 
   Future<String> _branchId() => _branchProvider.getBranchId();
 
@@ -348,6 +361,7 @@ class PurchasesLocalDataSourceImpl implements PurchasesLocalDataSource {
     if (items.isEmpty) {
       throw Exception('لا يمكن إنشاء فاتورة شراء بدون أصناف');
     }
+    await _lock?.assertUnlocked(purchaseDate, actionLabel: 'إنشاء فاتورة شراء');
 
     final branchId = await _branchId();
     final now = DateTime.now();
@@ -597,6 +611,7 @@ class PurchasesLocalDataSourceImpl implements PurchasesLocalDataSource {
     if (amount <= 0) {
       throw Exception('مبلغ الدفعة يجب أن يكون أكبر من الصفر');
     }
+    await _lock?.assertUnlocked(paymentDate, actionLabel: 'تسجيل دفعة مورد');
 
     final branchId = await _branchId();
     final now = DateTime.now();
