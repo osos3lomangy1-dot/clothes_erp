@@ -25,6 +25,7 @@ import '../database/branch_provider.dart';
 import '../database/tx_writer.dart';
 import '../features/feature_gate.dart';
 import '../services/accounting_period_lock_service.dart';
+import '../services/anomaly_radar_service.dart';
 import '../services/database_reset_service.dart';
 import '../services/excel_workbook_service.dart';
 import '../services/google_drive_backup_service.dart';
@@ -188,6 +189,11 @@ Future<void> configureDependencies() async {
         getIt<AppDatabase>(),
         getIt<ManagerPinService>(),
       ),
+    );
+  }
+  if (!getIt.isRegistered<AnomalyRadarService>()) {
+    getIt.registerLazySingleton<AnomalyRadarService>(
+      () => AnomalyRadarService(getIt<AppDatabase>()),
     );
   }
 }

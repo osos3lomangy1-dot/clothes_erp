@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'package:drift/drift.dart' as drift show InsertMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -23,6 +23,7 @@ import '../../../reports/presentation/widgets/top_selling_products_widget.dart';
 import '../../../returns/presentation/screens/return_screen.dart';
 import '../../../settings/presentation/screens/excel_migration_screen.dart';
 import '../cubits/dashboard_cubit.dart';
+import '../widgets/anomaly_radar_card.dart';
 import '../cubits/dashboard_state.dart';
 import '../../domain/entities/dashboard_stats_entity.dart';
 import '../widgets/hourly_sales_chart.dart';
@@ -525,6 +526,11 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
 
                   // 2b. Owner & Data Analyst Row (Cash Position, Installment Collections, Dead Stock)
                   _buildOwnerInvestorRow(context, stats),
+
+                  const SizedBox(height: 16),
+
+                  // 2c. Owner Anomaly Radar
+                  const AnomalyRadarCard(),
 
                   const SizedBox(height: 24),
 
