@@ -6,6 +6,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
+import '../../domain/entities/customer_installment_entity.dart';
 import '../../domain/facades/installments_facade.dart';
 import '../cubits/record_payment_cubit.dart';
 import '../widgets/promissory_note_delivery_dialog.dart';
@@ -73,6 +74,7 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
   final _receiptController = TextEditingController();
   String _paymentMethod = 'cash';
   DateTime _paymentDate = DateTime.now();
+  bool _closeAndMergeRemainder = false;
 
   @override
   void initState() {
@@ -535,7 +537,43 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
+
+                    // Optional: close partial installment and merge remainder into last
+                    if (enteredPiasters > 0 &&
+                        enteredPiasters < currentDueAmountPiasters &&
+                        state.remainingPiasters > currentDueAmountPiasters &&
+                        state.nextInstallmentNumber != null) ...[
+                      Container(
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.outlineVariant),
+                        ),
+                        child: CheckboxListTile(
+                          key: const Key('record_payment_merge_remainder_cb'),
+                          value: _closeAndMergeRemainder,
+                          activeColor: AppColors.primary,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 2,
+                          ),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: const Text(
+                            'إقفال القسط الحالي وترحيل المتبقي على آخر قسط تلقائياً',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.onSurface,
+                            ),
+                          ),
+                          onChanged: (v) {
+                            setState(() => _closeAndMergeRemainder = v ?? false);
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
 
                     // Manager PIN (hidden completely when disabled in settings)
                     if (state.isPinRequired) ...[
@@ -705,6 +743,17 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
       return;
     }
 
+    final currentDueAmountPiasters =
+        state.nextInstallmentRemainingPiasters > 0
+        ? state.nextInstallmentRemainingPiasters
+        : state.monthlyAmountPiasters;
+    final shouldMergeRemainder =
+        _closeAndMergeRemainder &&
+        amountPiasters > 0 &&
+        amountPiasters < currentDueAmountPiasters &&
+        state.remainingPiasters > currentDueAmountPiasters &&
+        state.nextInstallmentNumber != null;
+
     final isFullSettlement = (amountPiasters >= state.remainingPiasters);
     final success = await cubit.submit(
       amountPiasters: amountPiasters,
@@ -720,6 +769,30 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
     );
 
     if (success && context.mounted) {
+      if (shouldMergeRemainder) {
+        final deferRes = await getIt<InstallmentsFacade>().deferInstallment(
+          contractId: cubit.contractId,
+          installmentNumber: state.nextInstallmentNumber!,
+          mode: InstallmentDeferralMode.mergeRemainderIntoLast,
+          reason: 'ترحيل متبقي عند التسديد',
+          pin: pin,
+        );
+        if (!context.mounted) return;
+        deferRes.fold(
+          (failure) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'تم تسجيل الدفعة، لكن تعذر ترحيل المتبقي: ${failure.message}',
+                ),
+                backgroundColor: Colors.orange,
+              ),
+            );
+          },
+          (_) {},
+        );
+      }
+
       if (isFullSettlement) {
         final result = await showPromissoryNoteDeliveryDialog(context);
         if (result != null && context.mounted) {

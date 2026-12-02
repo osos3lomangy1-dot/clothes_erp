@@ -531,8 +531,8 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
             builder: (context, constraints) {
               final isWide = constraints.maxWidth > 850;
               final card1 = _buildMetricCard(
-                title: 'إجمالي العقد',
-                value: '${Money(contract.totalPiasters).toDisplay()} ج.م',
+                title: 'الإجمالي بعد الفائدة',
+                value: '${Money(totalContractObligation).toDisplay()} ج.م',
                 icon: Icons.receipt_long_rounded,
                 iconColor: AppColors.onSurfaceVariant,
               );
@@ -620,6 +620,11 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                   Icons.event_available_rounded,
                   'تاريخ آخر قسط',
                   endStr,
+                ),
+                _buildMetaItem(
+                  Icons.receipt_long_rounded,
+                  'أصل الفاتورة (قبل الفائدة)',
+                  '${Money(contract.totalPiasters).toDisplay()} ج.م',
                 ),
                 _buildMetaItem(
                   Icons.schedule_rounded,
@@ -2189,7 +2194,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                       statusBg = const Color(0xFFFEF2F2);
                       statusIcon = Icons.warning_amber_rounded;
                     } else if (isExcessOnlyPartial) {
-                      statusLabel = 'مرحّل له زيادة';
+                      statusLabel = 'خصم زيادة مقدمة';
                       statusColor = const Color(0xFF334155);
                       statusBg = const Color(0xFFF1F5F9);
                       statusIcon = Icons.savings_outlined;
@@ -2212,6 +2217,34 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                         '—',
                         style: TextStyle(color: Colors.grey.shade400),
                       );
+                    } else if (isExcessOnlyPartial || alloc.isPaidOnlyFromExcess) {
+                      final paidDateStr = DateFormat(
+                        'yyyy/MM/dd',
+                      ).format(alloc.paidAt!);
+                      paidDateWidget = Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'سُدِّدت مسبقاً في $paidDateStr',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontWeight: FontWeight.bold,
+                              fontSize: 11.5,
+                              color: Colors.purple.shade700,
+                            ),
+                          ),
+                          Text(
+                            'خصم زيادة مقدمة',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.purple.shade700,
+                            ),
+                          ),
+                        ],
+                      );
                     } else {
                       final paidDateStr = DateFormat(
                         'yyyy/MM/dd',
@@ -2219,10 +2252,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                       final diffDays = alloc.daysFromDueDate ?? 0;
                       String timingText;
                       Color timingColor;
-                      if (isExcessOnlyPartial || alloc.isPaidOnlyFromExcess) {
-                        timingText = 'ترحيل زيادة';
-                        timingColor = Colors.purple.shade700;
-                      } else if (diffDays < 0) {
+                      if (diffDays < 0) {
                         timingText = 'قبل الموعد (${diffDays.abs()} ي)';
                         timingColor = Colors.teal.shade700;
                       } else if (diffDays == 0) {
@@ -2338,13 +2368,52 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                                     ),
                                     if (alloc.hasExcessCarryOver)
                                       Text(
-                                        'منها زيادة مرحّلة: ${Money(alloc.paidFromExcessPiasters).toDisplay()} ج.م',
+                                        'مخصوم ${Money(alloc.paidFromExcessPiasters).toDisplay()} ج.م زيادة مدفوعة مسبقاً',
                                         style: TextStyle(
                                           fontFamily: 'Cairo',
                                           fontSize: 10,
                                           color: Colors.purple.shade700,
                                         ),
-                                      ),
+                                      )
+                                    else if (alloc.paidRegularPiasters > 0 &&
+                                        alloc.paidAt != null)
+                                      () {
+                                        final paymentsList = context
+                                            .read<InstallmentDetailCubit>()
+                                            .state
+                                            .payments;
+                                        final actualPaidOnDate = paymentsList
+                                            .where(
+                                              (p) =>
+                                                  p.receiptNumber !=
+                                                      'DOWN_PAYMENT' &&
+                                                  p.receiptNumber !=
+                                                      'INTEREST_WAIVER' &&
+                                                  p.paymentMethod != 'waiver' &&
+                                                  p.paidAt.year ==
+                                                      alloc.paidAt!.year &&
+                                                  p.paidAt.month ==
+                                                      alloc.paidAt!.month &&
+                                                  p.paidAt.day ==
+                                                      alloc.paidAt!.day,
+                                            )
+                                            .fold<int>(
+                                              0,
+                                              (s, p) => s + p.amountPiasters,
+                                            );
+                                        if (actualPaidOnDate >
+                                            entry.amountPiasters) {
+                                          return Text(
+                                            'دفع ${Money(actualPaidOnDate).toDisplay()} ج.م (رُحّلت الزيادة لآخر قسط)',
+                                            style: TextStyle(
+                                              fontFamily: 'Cairo',
+                                              fontSize: 10,
+                                              color: Colors.teal.shade700,
+                                            ),
+                                          );
+                                        }
+                                        return const SizedBox.shrink();
+                                      }(),
                                   ],
                                 ),
                         ),
