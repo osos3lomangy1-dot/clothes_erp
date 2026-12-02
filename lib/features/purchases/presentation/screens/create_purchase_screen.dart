@@ -20,6 +20,7 @@ import '../../../inventory/presentation/widgets/serial_units_entry_dialog.dart';
 import '../../../products/domain/entities/product_entity.dart';
 import '../../../settings/data/services/activity_settings_service.dart';
 import '../../data/datasources/purchases_local_data_source.dart';
+import '../../domain/services/purchase_cost_alert.dart';
 
 import '../cubits/purchases_cubit.dart';
 import '../cubits/suppliers_cubit.dart';
@@ -1046,6 +1047,11 @@ class _CreatePurchaseScreenContentState extends State<_CreatePurchaseScreenConte
                 ),
               ),
             ),
+            _buildCostAlertBanner(
+              costCtrl,
+              previousCostPiasters: v.costPrice,
+              currentSellPiasters: v.sellPrice,
+            ),
           ],
         ),
         actions: [
@@ -1109,11 +1115,75 @@ class _CreatePurchaseScreenContentState extends State<_CreatePurchaseScreenConte
     );
   }
 
+  Widget _buildCostAlertBanner(
+    TextEditingController costCtrl, {
+    required int previousCostPiasters,
+    required int currentSellPiasters,
+  }) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: costCtrl,
+      builder: (context, value, _) {
+        final parsed = double.tryParse(value.text.trim()) ?? 0.0;
+        final newCostPiasters = (parsed * 100).round();
+        final alert = PurchaseCostAlert.evaluate(
+          previousCostPiasters: previousCostPiasters,
+          newCostPiasters: newCostPiasters,
+          currentSellPiasters: currentSellPiasters,
+        );
+        if (alert == null) return const SizedBox.shrink();
+        final color = alert.isLossRisk ? AppColors.error : AppColors.warning;
+        return Container(
+          key: const Key('purchase_cost_alert_banner'),
+          margin: const EdgeInsets.only(top: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: color.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                alert.isLossRisk
+                    ? Icons.error_outline_rounded
+                    : Icons.warning_amber_rounded,
+                size: 16,
+                color: color,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  alert.message,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _showEditItemPriceDialog(int index, _InvoiceItemRow item) async {
     final priceCtrl = TextEditingController(
       text: item.costPricePounds > 0 ? item.costPricePounds.toStringAsFixed(2) : '',
     );
     final qtyCtrl = TextEditingController(text: item.qty.toString());
+    ProductVariant? variantRow;
+    if (getIt.isRegistered<AppDatabase>()) {
+      variantRow = await (getIt<AppDatabase>().select(
+        getIt<AppDatabase>().productVariants,
+      )..where((v) => v.id.equals(item.variantId))).getSingleOrNull();
+    }
+    if (!mounted) {
+      priceCtrl.dispose();
+      qtyCtrl.dispose();
+      return;
+    }
 
     await showDialog(
       context: context,
@@ -1152,6 +1222,12 @@ class _CreatePurchaseScreenContentState extends State<_CreatePurchaseScreenConte
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                 ),
               ),
+              if (variantRow != null)
+                _buildCostAlertBanner(
+                  priceCtrl,
+                  previousCostPiasters: variantRow.costPrice,
+                  currentSellPiasters: variantRow.sellPrice,
+                ),
               const SizedBox(height: 12),
               TextField(
                 key: Key('edit_item_qty_field_$index'),
