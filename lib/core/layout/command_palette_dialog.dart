@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../features/customers/domain/repositories/customer_repository.dart';
+import '../../features/installments/domain/facades/installments_facade.dart';
+import '../../features/installments/presentation/screens/installment_detail_screen.dart';
 import '../constants/app_colors.dart';
+import '../di/injection.dart';
+import '../utils/arabic_text_helper.dart';
+import '../utils/money.dart';
 
 class CommandPaletteItem {
   final String id;
@@ -38,14 +44,99 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
   final ScrollController _scrollCtrl = ScrollController();
   int _selectedIndex = 0;
   List<CommandPaletteItem> _filteredItems = [];
+  List<CommandPaletteItem> _installmentItems = [];
 
   @override
   void initState() {
     super.initState();
     _filteredItems = widget.items;
+    _loadInstallmentItems();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _searchFocus.requestFocus();
     });
+  }
+
+  Future<void> _loadInstallmentItems() async {
+    if (!getIt.isRegistered<InstallmentsFacade>()) return;
+    try {
+      final facade = getIt<InstallmentsFacade>();
+      final contractsRes = await facade.listContracts();
+      final contracts = contractsRes.fold((_) => <dynamic>[], (list) => list);
+      if (contracts.isEmpty || !mounted) return;
+
+      final customerNames = <String, String>{};
+      if (getIt.isRegistered<CustomerRepository>()) {
+        final custRes = await getIt<CustomerRepository>().getCustomers();
+        custRes.fold((_) {}, (customers) {
+          for (final c in customers) {
+            customerNames[c.id] = c.name;
+          }
+        });
+      }
+
+      if (!mounted) return;
+      final nav = Navigator.of(context);
+      final built = <CommandPaletteItem>[];
+      for (final c in contracts) {
+        final shortId =
+            c.id.length > 8 ? c.id.substring(0, 8).toUpperCase() : c.id;
+        final custName = customerNames[c.customerId] ?? 'عميل #$shortId';
+        final details = <String>[
+          'عقد #$shortId',
+          'متبقي: ${Money(c.remainingPiasters).toDisplay()} ج.م',
+          if (c.productDescription != null &&
+              c.productDescription!.trim().isNotEmpty)
+            c.productDescription!.trim(),
+          if (c.guarantorName != null && c.guarantorName!.trim().isNotEmpty)
+            'الضامن: ${c.guarantorName!.trim()}',
+          if (c.guarantorPhone != null && c.guarantorPhone!.trim().isNotEmpty)
+            c.guarantorPhone!.trim(),
+          if (c.secondaryPhone != null && c.secondaryPhone!.trim().isNotEmpty)
+            c.secondaryPhone!.trim(),
+        ];
+        built.add(
+          CommandPaletteItem(
+            id: 'installment_${c.id}',
+            title: '$custName — عقد تقسيط #$shortId',
+            category: 'عقود التقسيط',
+            icon: Icons.credit_score_rounded,
+            subtitle: '${details.join(' | ')} | ${c.id}',
+            onSelect: () {
+              nav.push(
+                MaterialPageRoute(
+                  builder: (_) => InstallmentDetailScreen(contractId: c.id),
+                ),
+              );
+            },
+          ),
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _installmentItems = built;
+        _filteredItems = _computeFiltered(_searchCtrl.text);
+      });
+    } catch (_) {}
+  }
+
+  List<CommandPaletteItem> _computeFiltered(String query) {
+    final q = query.trim();
+    if (q.isEmpty) {
+      return widget.items;
+    }
+    final lowerQ = q.toLowerCase();
+    final combined = <CommandPaletteItem>[
+      ...widget.items,
+      ..._installmentItems,
+    ];
+    return combined.where((it) {
+      return ArabicTextHelper.containsNormalized(it.title, q) ||
+          ArabicTextHelper.containsNormalized(it.category, q) ||
+          (it.subtitle != null &&
+              (ArabicTextHelper.containsNormalized(it.subtitle!, q) ||
+                  it.subtitle!.toLowerCase().contains(lowerQ))) ||
+          it.title.toLowerCase().contains(lowerQ);
+    }).toList();
   }
 
   @override
@@ -57,17 +148,8 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
   }
 
   void _onSearchChanged(String query) {
-    final q = query.trim().toLowerCase();
     setState(() {
-      if (q.isEmpty) {
-        _filteredItems = widget.items;
-      } else {
-        _filteredItems = widget.items.where((it) {
-          return it.title.toLowerCase().contains(q) ||
-              it.category.toLowerCase().contains(q) ||
-              (it.subtitle?.toLowerCase().contains(q) ?? false);
-        }).toList();
-      }
+      _filteredItems = _computeFiltered(query);
       _selectedIndex = 0;
     });
   }
