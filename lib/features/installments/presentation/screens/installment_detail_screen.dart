@@ -10,7 +10,9 @@ import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
 import '../../../auth/data/datasources/auth_local_data_source.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
+import '../../../customers/presentation/widgets/customer_profile_dialog.dart';
 import '../../../invoices/data/services/receipt_settings_service.dart';
+import '../../../invoices/presentation/widgets/invoice_details_dialog.dart';
 import '../../data/services/manager_pin_service.dart';
 import '../../domain/entities/customer_installment_entity.dart';
 import '../../domain/entities/installment_payment_entity.dart';
@@ -417,14 +419,97 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      displayName,
-                      style: TextStyle(
-                        fontFamily: 'Cairo',
-                        fontWeight: FontWeight.bold,
-                        fontSize: 22,
-                        color: AppColors.onSurface,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: getIt.isRegistered<CustomerRepository>()
+                                ? () async {
+                                    final res = await getIt<CustomerRepository>()
+                                        .getCustomerById(contract.customerId);
+                                    if (!context.mounted) return;
+                                    final cust = res.fold((_) => null, (c) => c);
+                                    if (cust != null) {
+                                      await showCustomerProfileDialog(
+                                        context,
+                                        customer: cust,
+                                      );
+                                    }
+                                  }
+                                : null,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    displayName,
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 22,
+                                      color: AppColors.onSurface,
+                                    ),
+                                  ),
+                                ),
+                                if (getIt.isRegistered<CustomerRepository>()) ...[
+                                  const SizedBox(width: 6),
+                                  Icon(
+                                    Icons.open_in_new_rounded,
+                                    size: 16,
+                                    color: AppColors.primary,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (getIt.isRegistered<InvoicesRepository>())
+                          FutureBuilder<InvoiceDetailsEntity?>(
+                            future: getIt<InvoicesRepository>()
+                                .getInvoiceById(contract.saleId)
+                                .then((r) => r.fold((_) => null, (i) => i)),
+                            builder: (ctx, snap) {
+                              final invoice = snap.data;
+                              if (invoice == null) return const SizedBox.shrink();
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: TextButton.icon(
+                                  key: const Key('installment_view_invoice_btn'),
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.receipt_long_rounded,
+                                    size: 15,
+                                  ),
+                                  label: const Text(
+                                    'عرض الفاتورة',
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    showDialog<void>(
+                                      context: ctx,
+                                      builder: (_) =>
+                                          InvoiceDetailsDialog(invoice: invoice),
+                                    );
+                                  },
+                                ),
+                              );
+                            },
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Wrap(

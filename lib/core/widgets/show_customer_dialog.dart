@@ -11,7 +11,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../features/customers/domain/entities/customer_entity.dart';
 import '../../features/customers/presentation/cubits/customer_cubit.dart';
 
-Future<void> showCustomerDialog(BuildContext context, {CustomerEntity? customer}) async {
+Future<CustomerEntity?> showCustomerDialog(BuildContext context, {CustomerEntity? customer}) async {
     bool creditEnabled = true;
     try {
       if (getIt.isRegistered<FeatureGate>()) {
@@ -20,7 +20,7 @@ Future<void> showCustomerDialog(BuildContext context, {CustomerEntity? customer}
         creditEnabled = meta == null || meta != '0';
       }
     } catch (_) {}
-    if (!context.mounted) return;
+    if (!context.mounted) return null;
     final showCreditLimitField = creditEnabled || (customer != null && customer.creditLimit > 0);
 
     final nameCtrl = TextEditingController(text: customer?.name ?? '');
@@ -44,7 +44,24 @@ Future<void> showCustomerDialog(BuildContext context, {CustomerEntity? customer}
     final isEditing = customer != null;
     final cubit = context.read<CustomerCubit>();
 
-    showDialog(
+    CustomerEntity? findDuplicateByPhone(String rawPhone) {
+      if (isEditing) return null;
+      final trimmed = rawPhone.trim();
+      if (trimmed.isEmpty) return null;
+      final normalized = PhoneValidator.normalize(trimmed);
+      if (normalized.isEmpty) return null;
+      for (final existing in cubit.state.customers) {
+        if (!existing.hasRealPhone) continue;
+        if (PhoneValidator.normalize(existing.phone) == normalized) {
+          return existing;
+        }
+      }
+      return null;
+    }
+
+    CustomerEntity? duplicateMatch = findDuplicateByPhone(phoneCtrl.text);
+
+    return showDialog<CustomerEntity?>(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
@@ -66,6 +83,15 @@ Future<void> showCustomerDialog(BuildContext context, {CustomerEntity? customer}
                 AppFeedback.showError(dialogCtx, phoneError);
                 return;
               }
+            }
+            final dup = findDuplicateByPhone(phone);
+            if (dup != null) {
+              setDialogState(() => duplicateMatch = dup);
+              AppFeedback.showError(
+                dialogCtx,
+                'هذا الرقم مسجل بالفعل للعميل: ${dup.name}',
+              );
+              return;
             }
             final normalizedPhone =
                 phone.isEmpty ? '' : PhoneValidator.normalize(phone);
@@ -179,6 +205,13 @@ Future<void> showCustomerDialog(BuildContext context, {CustomerEntity? customer}
                     controller: phoneCtrl,
                     textInputAction: TextInputAction.next,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (val) {
+                      if (!isEditing) {
+                        setDialogState(() {
+                          duplicateMatch = findDuplicateByPhone(val);
+                        });
+                      }
+                    },
                     decoration: InputDecoration(
                       labelText: 'رقم الهاتف (اختياري)',
                       hintText: 'مثال: 01012345678',
@@ -189,6 +222,57 @@ Future<void> showCustomerDialog(BuildContext context, {CustomerEntity? customer}
                     ),
                     keyboardType: TextInputType.phone,
                   ),
+                  if (!isEditing && duplicateMatch != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.amber.shade400),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.warning_amber_rounded,
+                            size: 18,
+                            color: Colors.amber.shade900,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'هذا الرقم مسجل بالفعل للعميل: ${duplicateMatch!.name}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.amber.shade900,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            key: const Key('select_existing_customer_btn'),
+                            onPressed: () {
+                              final selected = duplicateMatch!;
+                              Navigator.pop(dialogCtx, selected);
+                              if (context.mounted) {
+                                AppFeedback.showSuccess(
+                                  context,
+                                  'تم اختيار العميل: ${selected.name}',
+                                );
+                              }
+                            },
+                            child: const Text(
+                              'اختيار العميل الموجود',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: selectedType,

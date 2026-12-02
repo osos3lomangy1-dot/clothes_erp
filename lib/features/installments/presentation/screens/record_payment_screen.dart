@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
+import '../../../customers/domain/repositories/customer_repository.dart';
+import '../../../invoices/data/services/receipt_settings_service.dart';
 import '../../domain/entities/customer_installment_entity.dart';
 import '../../domain/facades/installments_facade.dart';
+import '../../domain/services/installment_whatsapp_helper.dart';
 import '../cubits/record_payment_cubit.dart';
 import '../widgets/promissory_note_delivery_dialog.dart';
 
@@ -857,10 +861,54 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
       }
 
       if (!context.mounted) return;
+      Uri? receiptWhatsAppUri;
+      try {
+        if (getIt.isRegistered<InstallmentsFacade>() &&
+            getIt.isRegistered<CustomerRepository>()) {
+          final facade = getIt<InstallmentsFacade>();
+          final contractRes = await facade.getContract(cubit.contractId);
+          final updatedContract = contractRes.fold((_) => null, (c) => c);
+          if (updatedContract != null) {
+            final custRes = await getIt<CustomerRepository>().getCustomerById(
+              updatedContract.customerId,
+            );
+            final cust = custRes.fold((_) => null, (c) => c);
+            if (cust != null) {
+              final storeName = ReceiptSettingsService.current.storeName.trim();
+              receiptWhatsAppUri =
+                  InstallmentWhatsAppHelper.buildPaymentReceiptWhatsAppUri(
+                phone: cust.phone,
+                customerName: cust.name,
+                paidAmountPiasters: amountPiasters,
+                remainingAfterPiasters: updatedContract.remainingPiasters,
+                nextDueDate: updatedContract.remainingPiasters > 0
+                    ? updatedContract.nextDueDate
+                    : null,
+                storeName: storeName.isNotEmpty ? storeName : 'متجر بيعة',
+              );
+            }
+          }
+        }
+      } catch (_) {}
+
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('تم تسجيل الدفعة بنجاح'),
+        SnackBar(
+          content: const Text('تم تسجيل الدفعة بنجاح'),
           backgroundColor: Colors.green,
+          duration: Duration(seconds: receiptWhatsAppUri != null ? 6 : 3),
+          action: receiptWhatsAppUri != null
+              ? SnackBarAction(
+                  label: 'إرسال إيصال واتساب',
+                  textColor: Colors.white,
+                  onPressed: () {
+                    launchUrl(
+                      receiptWhatsAppUri!,
+                      mode: LaunchMode.externalApplication,
+                    );
+                  },
+                )
+              : null,
         ),
       );
       Navigator.of(context).pop(true);

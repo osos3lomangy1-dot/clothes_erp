@@ -69,6 +69,44 @@ void main() {
         isNull,
       );
     });
+
+    test('buildPaymentReceiptMessage & buildPaymentReceiptWhatsAppUri format receipt cleanly', () {
+      final msg = InstallmentWhatsAppHelper.buildPaymentReceiptMessage(
+        customerName: 'طارق علي',
+        paidAmountPiasters: 25000,
+        remainingAfterPiasters: 75000,
+        nextDueDate: DateTime(2026, 12, 15),
+        storeName: 'متجر بيعة',
+      );
+      expect(msg, contains('طارق علي'));
+      expect(msg, contains('250.00 ج.م'));
+      expect(msg, contains('750.00 ج.م'));
+      expect(msg, contains('2026/12/15'));
+      expect(msg, contains('متجر بيعة'));
+
+      final uri = InstallmentWhatsAppHelper.buildPaymentReceiptWhatsAppUri(
+        phone: '01012345678',
+        customerName: 'طارق علي',
+        paidAmountPiasters: 25000,
+        remainingAfterPiasters: 0,
+      );
+      expect(uri, isNotNull);
+      expect(uri!.path, '/201012345678');
+      final decoded = uri.queryParameters['text'] ?? '';
+      expect(decoded, contains('250.00 ج.م'));
+      expect(decoded, contains('0.00 ج.م'));
+      expect(decoded, isNot(contains('موعد القسط القادم')));
+
+      expect(
+        InstallmentWhatsAppHelper.buildPaymentReceiptWhatsAppUri(
+          phone: '__NO_PHONE__cust1',
+          customerName: 'عميل',
+          paidAmountPiasters: 10000,
+          remainingAfterPiasters: 10000,
+        ),
+        isNull,
+      );
+    });
   });
 }
 

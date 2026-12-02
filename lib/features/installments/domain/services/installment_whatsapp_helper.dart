@@ -179,5 +179,56 @@ class InstallmentWhatsAppHelper {
       'https://wa.me/$formattedPhone?text=${Uri.encodeComponent(message)}',
     );
   }
+
+  /// Builds a formatted WhatsApp receipt message after recording an installment payment.
+  static String buildPaymentReceiptMessage({
+    required String customerName,
+    required int paidAmountPiasters,
+    required int remainingAfterPiasters,
+    DateTime? nextDueDate,
+    String? storeName,
+  }) {
+    final safeStore =
+        (storeName != null && storeName.trim().isNotEmpty)
+            ? storeName.trim()
+            : 'المتجر';
+    final safeCustomer =
+        customerName.trim().isNotEmpty ? customerName.trim() : 'عميلنا العزيز';
+    final paidStr = Money(paidAmountPiasters).toDisplay();
+    final remStr =
+        Money(remainingAfterPiasters < 0 ? 0 : remainingAfterPiasters).toDisplay();
+    final nextLine = nextDueDate != null
+        ? '\nموعد القسط القادم: *${nextDueDate.year}/${nextDueDate.month.toString().padLeft(2, '0')}/${nextDueDate.day.toString().padLeft(2, '0')}*'
+        : '';
+    return 'السلام عليكم أ/ $safeCustomer،\n'
+        'إيصال سداد قسط من *$safeStore*:\n'
+        'المبلغ المدفوع: *$paidStr ج.م*\n'
+        'المتبقي الحالي: *$remStr ج.م*$nextLine\n'
+        'شكراً لالتزامكم وثقتكم بنا.';
+  }
+
+  /// Builds a `https://wa.me/...` URI for sending a payment receipt via WhatsApp.
+  /// Returns `null` if [phone] is missing or invalid.
+  static Uri? buildPaymentReceiptWhatsAppUri({
+    required String? phone,
+    required String customerName,
+    required int paidAmountPiasters,
+    required int remainingAfterPiasters,
+    DateTime? nextDueDate,
+    String? storeName,
+  }) {
+    final formattedPhone = formatWhatsAppPhone(phone);
+    if (formattedPhone == null || formattedPhone.isEmpty) return null;
+    final message = buildPaymentReceiptMessage(
+      customerName: customerName,
+      paidAmountPiasters: paidAmountPiasters,
+      remainingAfterPiasters: remainingAfterPiasters,
+      nextDueDate: nextDueDate,
+      storeName: storeName,
+    );
+    return Uri.parse(
+      'https://wa.me/$formattedPhone?text=${Uri.encodeComponent(message)}',
+    );
+  }
 }
 
