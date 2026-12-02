@@ -2710,7 +2710,18 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                                 payment.notes!.trim().isNotEmpty) ...[
                               const SizedBox(height: 1),
                               Text(
-                                payment.notes!,
+                                () {
+                                  final raw = payment.notes!.trim();
+                                  if (!raw.contains('[EXCESS_TO_NEXT]')) {
+                                    return raw;
+                                  }
+                                  final cleaned = raw
+                                      .replaceAll('[EXCESS_TO_NEXT]', '')
+                                      .trim();
+                                  return cleaned.isEmpty
+                                      ? 'خصم الزيادة على القسط التالي'
+                                      : 'خصم الزيادة على القسط التالي • $cleaned';
+                                }(),
                                 style: TextStyle(
                                   fontFamily: 'Cairo',
                                   fontSize: 11,

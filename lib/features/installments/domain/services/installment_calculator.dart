@@ -261,14 +261,28 @@ class InstallmentCalculator {
       lastPaidAt[firstUnpaid] = payment.paidAt;
       left -= applyCurrent;
 
-      // 2. Roll any excess to the LAST unpaid installment(s) backwards
-      for (var j = n - 1; j > firstUnpaid && left > 0; j--) {
-        final neededTail = remainingFor(j);
-        if (neededTail <= 0) continue;
-        final applyTail = left < neededTail ? left : neededTail;
-        paidExcess[j] += applyTail;
-        lastPaidAt[j] = payment.paidAt;
-        left -= applyTail;
+      // 2. Roll any excess either forward to the next installment(s) when
+      // tagged with [EXCESS_TO_NEXT], or backwards to the LAST unpaid
+      // installment(s) by default.
+      final excessToNext = (payment.notes ?? '').contains('[EXCESS_TO_NEXT]');
+      if (excessToNext) {
+        for (var j = firstUnpaid + 1; j < n && left > 0; j++) {
+          final neededNext = remainingFor(j);
+          if (neededNext <= 0) continue;
+          final applyNext = left < neededNext ? left : neededNext;
+          paidExcess[j] += applyNext;
+          lastPaidAt[j] = payment.paidAt;
+          left -= applyNext;
+        }
+      } else {
+        for (var j = n - 1; j > firstUnpaid && left > 0; j--) {
+          final neededTail = remainingFor(j);
+          if (neededTail <= 0) continue;
+          final applyTail = left < neededTail ? left : neededTail;
+          paidExcess[j] += applyTail;
+          lastPaidAt[j] = payment.paidAt;
+          left -= applyTail;
+        }
       }
     }
 

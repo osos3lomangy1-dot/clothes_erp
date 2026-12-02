@@ -75,6 +75,7 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
   String _paymentMethod = 'cash';
   DateTime _paymentDate = DateTime.now();
   bool _closeAndMergeRemainder = false;
+  bool _excessToNext = false;
 
   @override
   void initState() {
@@ -437,22 +438,58 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(color: Colors.purple.shade200),
                         ),
-                        child: Row(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(
-                              Icons.fast_rewind_rounded,
-                              color: Colors.purple.shade700,
-                              size: 18,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'سيتم سداد القسط الحالي (${Money(currentDueAmountPiasters).toDisplay()} ج.م) وترحيل الزيادة (${Money(excessPiasters).toDisplay()} ج.م) لآخر قسط تلقائياً.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.purple.shade900,
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.fast_rewind_rounded,
+                                  color: Colors.purple.shade700,
+                                  size: 18,
                                 ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _excessToNext
+                                        ? 'سيتم سداد القسط الحالي (${Money(currentDueAmountPiasters).toDisplay()} ج.م) وخصم الزيادة (${Money(excessPiasters).toDisplay()} ج.م) من القسط التالي مباشرة.'
+                                        : 'سيتم سداد القسط الحالي (${Money(currentDueAmountPiasters).toDisplay()} ج.م) وترحيل الزيادة (${Money(excessPiasters).toDisplay()} ج.م) لآخر قسط تلقائياً.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.purple.shade900,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              width: double.infinity,
+                              child: SegmentedButton<bool>(
+                                key: const Key('excess_destination_selector'),
+                                segments: const [
+                                  ButtonSegment<bool>(
+                                    value: false,
+                                    label: Text(
+                                      'ترحيل الزيادة لآخر قسط (الافتراضي)',
+                                      style: TextStyle(fontSize: 11.5),
+                                    ),
+                                  ),
+                                  ButtonSegment<bool>(
+                                    value: true,
+                                    label: Text(
+                                      'خصم الزيادة من القسط التالي مباشرة',
+                                      style: TextStyle(fontSize: 11.5),
+                                    ),
+                                  ),
+                                ],
+                                selected: {_excessToNext},
+                                onSelectionChanged: (sel) {
+                                  if (sel.isNotEmpty) {
+                                    setState(() => _excessToNext = sel.first);
+                                  }
+                                },
                               ),
                             ),
                           ],
@@ -754,13 +791,24 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
         state.remainingPiasters > currentDueAmountPiasters &&
         state.nextInstallmentNumber != null;
 
+    final rawNotes = _notesController.text.trim();
+    final hasExcess =
+        amountPiasters > currentDueAmountPiasters &&
+        amountPiasters <= state.remainingPiasters;
+    final String? effectiveNotes;
+    if (hasExcess && _excessToNext) {
+      effectiveNotes = rawNotes.isEmpty
+          ? '[EXCESS_TO_NEXT]'
+          : '$rawNotes [EXCESS_TO_NEXT]';
+    } else {
+      effectiveNotes = rawNotes.isEmpty ? null : rawNotes;
+    }
+
     final isFullSettlement = (amountPiasters >= state.remainingPiasters);
     final success = await cubit.submit(
       amountPiasters: amountPiasters,
       paymentMethod: _paymentMethod,
-      notes: _notesController.text.trim().isEmpty
-          ? null
-          : _notesController.text.trim(),
+      notes: effectiveNotes,
       pin: pin,
       receiptNumber: _receiptController.text.trim().isEmpty
           ? null

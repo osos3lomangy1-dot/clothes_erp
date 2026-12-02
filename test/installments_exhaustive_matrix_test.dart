@@ -478,5 +478,68 @@ void main() {
       final cancelled = (await facade.getContract(cOv.id)).getOrElse(() => throw StateError('cancel reload'));
       expect(cancelled.status, 'cancelled');
     });
+
+    test('6. Excess payment destination: default rolls to last (#4), while [EXCESS_TO_NEXT] deducts from next (#2)', () async {
+      final now = DateTime(2026, 6, 1);
+
+      // 6a. Default (no tag): 4 installments of 10,000, pay 15,000 -> deducts 5,000 from #4 (last)
+      await seedSaleAndCustomer('ex_last', total: 40000);
+      final cLast = (await facade.createContract(
+        saleId: 'sale_ex_last',
+        customerId: 'cust_ex_last',
+        totalPiasters: 40000,
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 4,
+        startDate: now,
+        pin: pin,
+      )).getOrElse(() => throw StateError('cLast failed'));
+      await facade.recordPayment(
+        contractId: cLast.id,
+        amountPiasters: 15000,
+        paymentMethod: 'cash',
+        pin: pin,
+      );
+      final builtLast = InstallmentCalculator.buildScheduleWithReschedule(
+        contract: (await facade.getContract(cLast.id)).getOrElse(() => throw StateError('reload cLast')),
+        payments: (await facade.listPayments(cLast.id)).getOrElse(() => []),
+      );
+      expect(builtLast.allocations[0].isPaid, isTrue);
+      expect(builtLast.allocations[1].paidFromExcessPiasters, 0);
+      expect(builtLast.allocations[1].remainingPiasters, 10000);
+      expect(builtLast.allocations[3].paidFromExcessPiasters, 5000);
+      expect(builtLast.allocations[3].remainingPiasters, 5000);
+
+      // 6b. With [EXCESS_TO_NEXT]: 4 installments of 10,000, pay 15,000 -> deducts 5,000 from #2 (next), #4 remains 10,000
+      await seedSaleAndCustomer('ex_next', total: 40000);
+      final cNext = (await facade.createContract(
+        saleId: 'sale_ex_next',
+        customerId: 'cust_ex_next',
+        totalPiasters: 40000,
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 4,
+        startDate: now,
+        pin: pin,
+      )).getOrElse(() => throw StateError('cNext failed'));
+      await facade.recordPayment(
+        contractId: cNext.id,
+        amountPiasters: 15000,
+        paymentMethod: 'cash',
+        notes: '[EXCESS_TO_NEXT]',
+        pin: pin,
+      );
+      final builtNext = InstallmentCalculator.buildScheduleWithReschedule(
+        contract: (await facade.getContract(cNext.id)).getOrElse(() => throw StateError('reload cNext')),
+        payments: (await facade.listPayments(cNext.id)).getOrElse(() => []),
+      );
+      expect(builtNext.allocations[0].isPaid, isTrue);
+      expect(builtNext.allocations[1].paidFromExcessPiasters, 5000);
+      expect(builtNext.allocations[1].remainingPiasters, 5000);
+      expect(builtNext.allocations[3].paidFromExcessPiasters, 0);
+      expect(builtNext.allocations[3].remainingPiasters, 10000);
+    });
   });
 }
