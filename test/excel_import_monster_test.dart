@@ -898,8 +898,17 @@ void main() {
           );
           final interestFromBp =
               (row.principalPiasters * row.interestBp) ~/ 10000;
+          final waiverSum = contractPayments
+              .where(
+                (p) =>
+                    p.receiptNumber == 'INTEREST_WAIVER' ||
+                    p.paymentMethod == 'waiver',
+              )
+              .fold<int>(0, (s, p) => s + p.amountPiasters);
           expect(
-            (scheduleSum - (row.principalPiasters + interestFromBp)).abs(),
+            (scheduleSum -
+                    (row.principalPiasters + interestFromBp - waiverSum))
+                .abs(),
             lessThanOrEqualTo(1),
           );
         }

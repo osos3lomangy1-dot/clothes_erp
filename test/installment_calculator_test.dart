@@ -1,3 +1,4 @@
+import 'package:clothes_erp/features/installments/domain/entities/customer_installment_entity.dart';
 import 'package:clothes_erp/features/installments/domain/entities/installment_payment_entity.dart';
 import 'package:clothes_erp/features/installments/domain/entities/installment_schedule_entry.dart';
 import 'package:clothes_erp/features/installments/domain/services/installment_calculator.dart';
@@ -347,5 +348,97 @@ void main() {
         8,
       );
     });
+
+    test(
+      'normal waiver (7,425 - 25 = 7,400 over 10 months) distributes across net schedule and rolls excess cleanly',
+      () {
+        final now = DateTime(2026, 6, 1);
+        // Net remaining after 25 EGP waiver and 3 cash payments (755 + 750 + 740 = 2,245 EGP):
+        // 740,000 - 224,500 = 515,500 piasters
+        final contract = CustomerInstallmentEntity(
+          id: 'c-waiver-net',
+          branchId: 'default',
+          saleId: 's-waiver-net',
+          customerId: 'cust-1',
+          totalPiasters: 600000,
+          downPaymentPiasters: 0,
+          principalPiasters: 600000,
+          interestBp: 2375, // 600,000 + 142,500 = 742,500 before 2,500 waiver
+          monthlyAmountPiasters: 74250,
+          remainingPiasters: 515500,
+          durationMonths: 10,
+          startDate: now,
+          endDate: DateTime(2027, 4, 1),
+          status: 'active',
+          createdBy: 'admin',
+          createdAt: now,
+          updatedAt: now,
+        );
+
+        final payments = [
+          InstallmentPaymentEntity(
+            id: 'p-waiver',
+            branchId: 'default',
+            customerInstallmentId: contract.id,
+            amountPiasters: 2500,
+            paymentMethod: 'cash',
+            paidAt: now,
+            receiptNumber: 'INTEREST_WAIVER',
+            recordedBy: 'admin',
+            createdAt: now,
+            updatedAt: now,
+          ),
+          InstallmentPaymentEntity(
+            id: 'p-1',
+            branchId: 'default',
+            customerInstallmentId: contract.id,
+            amountPiasters: 75500,
+            paymentMethod: 'cash',
+            paidAt: now.add(const Duration(days: 30)),
+            recordedBy: 'admin',
+            createdAt: now,
+            updatedAt: now,
+          ),
+          InstallmentPaymentEntity(
+            id: 'p-2',
+            branchId: 'default',
+            customerInstallmentId: contract.id,
+            amountPiasters: 75000,
+            paymentMethod: 'cash',
+            paidAt: now.add(const Duration(days: 60)),
+            recordedBy: 'admin',
+            createdAt: now,
+            updatedAt: now,
+          ),
+          InstallmentPaymentEntity(
+            id: 'p-3',
+            branchId: 'default',
+            customerInstallmentId: contract.id,
+            amountPiasters: 74000,
+            paymentMethod: 'cash',
+            paidAt: now.add(const Duration(days: 90)),
+            recordedBy: 'admin',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        ];
+
+        final built = InstallmentCalculator.buildScheduleWithReschedule(
+          contract: contract,
+          payments: payments,
+        );
+
+        expect(built.schedule.length, 10);
+        for (final entry in built.schedule) {
+          expect(entry.amountPiasters, 74000);
+        }
+        expect(built.allocations[0].isPaid, isTrue);
+        expect(built.allocations[1].isPaid, isTrue);
+        expect(built.allocations[2].isPaid, isTrue);
+        expect(built.allocations[2].remainingPiasters, 0);
+        // Excess rolled over to last installment: 1500 + 1000 = 2500 piasters
+        expect(built.allocations[9].paidFromExcessPiasters, 2500);
+      },
+    );
   });
 }

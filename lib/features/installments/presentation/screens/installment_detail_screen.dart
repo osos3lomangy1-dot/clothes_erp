@@ -334,13 +334,18 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       0,
       (sum, e) => sum + e.amountPiasters,
     );
+    final hasEarlySettlement = payments.any(
+      (p) => p.receiptNumber == 'EARLY_SETTLEMENT',
+    );
     final totalContractObligation =
         contract.downPaymentPiasters + totalScheduledPiasters;
 
-    // Progress calculation (cash paid + waived settlement closes out 100%)
+    // Progress calculation: when !hasEarlySettlement, totalContractObligation is already net of waiver
+    final progressNumerator = hasEarlySettlement
+        ? (totalPaidPiasters + totalWaivedPiasters)
+        : totalPaidPiasters;
     final progress = totalContractObligation > 0
-        ? ((totalPaidPiasters + totalWaivedPiasters) / totalContractObligation)
-              .clamp(0.0, 1.0)
+        ? (progressNumerator / totalContractObligation).clamp(0.0, 1.0)
         : 0.0;
     final percentDisplay = (progress * 100).toInt();
 

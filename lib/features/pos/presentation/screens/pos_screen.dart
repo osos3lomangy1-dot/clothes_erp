@@ -6205,17 +6205,25 @@ class _CartPanelState extends State<_CartPanel> {
         final invRes = await invoicesRepo.getInvoiceById(createdSale!.id);
         final invoice = invRes.fold((_) => null, (inv) => inv);
 
-        final scheduleRes = InstallmentCalculator.calculateSchedule(
-          principalPiasters: contract.totalPiasters,
-          durationMonths: contract.durationMonths,
-          interestModel: config.interestModel,
-          interestValue: contract.interestBp,
-          downPaymentPiasters: contract.downPaymentPiasters,
-          startDate: contract.startDate,
-          intervalDays: contract.intervalDays,
-          firstDueDate: contract.firstDueDate,
-        );
-        final schedule = scheduleRes.fold((_) => <InstallmentScheduleEntry>[], (s) => s);
+        final List<InstallmentScheduleEntry> schedule;
+        if (config.waivedPiasters > 0 && updatedContractFromWaiver != null) {
+          schedule = InstallmentCalculator.buildScheduleWithReschedule(
+            contract: contract,
+            payments: const [],
+          ).schedule;
+        } else {
+          final scheduleRes = InstallmentCalculator.calculateSchedule(
+            principalPiasters: contract.totalPiasters,
+            durationMonths: contract.durationMonths,
+            interestModel: config.interestModel,
+            interestValue: contract.interestBp,
+            downPaymentPiasters: contract.downPaymentPiasters,
+            startDate: contract.startDate,
+            intervalDays: contract.intervalDays,
+            firstDueDate: contract.firstDueDate,
+          );
+          schedule = scheduleRes.fold((_) => <InstallmentScheduleEntry>[], (s) => s);
+        }
 
         if (!mounted) return;
 

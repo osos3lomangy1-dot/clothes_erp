@@ -496,17 +496,67 @@ class InstallmentCalculator {
     required CustomerInstallmentEntity contract,
     required List<InstallmentPaymentEntity> payments,
   }) {
-    final nonDownPaymentsTotal = payments
-        .where((p) => p.receiptNumber != 'DOWN_PAYMENT')
-        .fold<int>(0, (sum, p) => sum + p.amountPiasters);
-    final paidTowardsScheduleCash = payments
+    final hasEarlySettlement = payments.any(
+      (p) => p.receiptNumber == 'EARLY_SETTLEMENT',
+    );
+    final cashOnlyPayments = payments
         .where(
           (p) =>
               p.receiptNumber != 'DOWN_PAYMENT' &&
               p.receiptNumber != 'INTEREST_WAIVER' &&
               p.paymentMethod != 'waiver',
         )
+        .toList();
+    final nonDownPaymentsTotal = payments
+        .where((p) => p.receiptNumber != 'DOWN_PAYMENT')
         .fold<int>(0, (sum, p) => sum + p.amountPiasters);
+    final paidTowardsScheduleCash = cashOnlyPayments.fold<int>(
+      0,
+      (sum, p) => sum + p.amountPiasters,
+    );
+
+    final resched = contract.rescheduleInfo;
+    if (resched == null && !hasEarlySettlement) {
+      // Regular contracts distribute normal waivers across the net schedule
+      // instead of treating INTEREST_WAIVER as a cash payment on installment #1.
+      final netScheduledObligation =
+          contract.remainingPiasters + paidTowardsScheduleCash;
+      final exactTotalInterest =
+          (netScheduledObligation - contract.principalPiasters).clamp(
+            0,
+            netScheduledObligation,
+          );
+      final effectiveTotalForSchedule =
+          netScheduledObligation < contract.principalPiasters
+          ? contract.downPaymentPiasters + netScheduledObligation
+          : contract.totalPiasters;
+      final scheduleRes = calculateSchedule(
+        principalPiasters: effectiveTotalForSchedule,
+        durationMonths: contract.durationMonths,
+        interestModel: InstallmentInterestModel.fixed,
+        interestValue: exactTotalInterest,
+        downPaymentPiasters: contract.downPaymentPiasters,
+        startDate: contract.startDate,
+        intervalDays: contract.intervalDays,
+        firstDueDate: contract.firstDueDate,
+      );
+      final schedule = applyDeferralsToSchedule(
+        scheduleRes.getOrElse(() => []),
+        contract.deferrals,
+        intervalDays: contract.intervalDays,
+      );
+      final allocations = allocatePaymentsToSchedule(
+        schedule: schedule,
+        payments: cashOnlyPayments,
+      );
+      return (
+        schedule: schedule,
+        allocations: allocations,
+        totalContractInterestPiasters: exactTotalInterest,
+        paidTowardsScheduleCashPiasters: paidTowardsScheduleCash,
+      );
+    }
+
     final totalScheduledObligation =
         contract.remainingPiasters + nonDownPaymentsTotal;
     final exactTotalInterest =
@@ -515,7 +565,6 @@ class InstallmentCalculator {
           totalScheduledObligation,
         );
 
-    final resched = contract.rescheduleInfo;
     if (resched == null) {
       final scheduleRes = calculateSchedule(
         principalPiasters: contract.totalPiasters,
