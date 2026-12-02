@@ -23,6 +23,7 @@ import '../../domain/entities/installment_payment_entity.dart';
 import '../../domain/entities/installment_plan_entity.dart';
 import '../../domain/entities/installment_schedule_entry.dart';
 import '../../domain/entities/installment_summary.dart';
+import '../../domain/services/customer_credit_score.dart';
 import '../../domain/facades/installments_facade.dart';
 import '../../domain/services/installment_calculator.dart';
 
@@ -2483,6 +2484,39 @@ class InstallmentsFacadeImpl
           ..orderBy([(s) => OrderingTerm.desc(s.openedAt)])
           ..limit(1))
         .getSingleOrNull();
+  }
+
+  @override
+  Future<Either<Failure, CustomerCreditAssessment>> getCustomerCreditAssessment(
+    String customerId, {
+    DateTime? now,
+  }) async {
+    try {
+      final contractsRes = await listContracts(customerId: customerId);
+      if (contractsRes.isLeft()) {
+        return Left(
+          contractsRes.fold(
+            (f) => f,
+            (_) => const ServerFailure('تعذر تحميل عقود العميل'),
+          ),
+        );
+      }
+      final contracts = contractsRes.getOrElse(() => []);
+      final paymentsByContract = <String, List<InstallmentPaymentEntity>>{};
+      for (final c in contracts) {
+        final payRes = await listPayments(c.id);
+        paymentsByContract[c.id] = payRes.getOrElse(() => []);
+      }
+      return Right(
+        CustomerCreditScore.evaluate(
+          contracts: contracts,
+          paymentsByContract: paymentsByContract,
+          now: now,
+        ),
+      );
+    } catch (e) {
+      return Left(ServerFailure('تعذر تقييم السجل الائتماني للعميل: $e'));
+    }
   }
 }
 

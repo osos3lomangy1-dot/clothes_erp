@@ -12,6 +12,7 @@ import '../../../installments/data/services/manager_pin_service.dart';
 import '../../../installments/domain/entities/customer_installments_summary.dart';
 import '../../../installments/domain/entities/installment_plan_entity.dart';
 import '../../../installments/domain/facades/installments_facade.dart';
+import '../../../installments/domain/services/customer_credit_score.dart';
 import '../../../installments/domain/services/installment_calculator.dart';
 
 class InstallmentCheckoutConfig {
@@ -575,6 +576,83 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+              // Customer Credit Assessment Banner
+              if (widget.customer != null &&
+                  widget.customer!.id.isNotEmpty &&
+                  getIt.isRegistered<InstallmentsFacade>()) ...[
+                FutureBuilder<Either<Failure, CustomerCreditAssessment>>(
+                  future: getIt<InstallmentsFacade>()
+                      .getCustomerCreditAssessment(widget.customer!.id),
+                  builder: (context, snapshot) {
+                    final assessment =
+                        snapshot.data?.fold((_) => null, (a) => a);
+                    if (assessment == null) return const SizedBox.shrink();
+                    final (Color color, IconData icon) = switch (assessment.tier) {
+                      CustomerCreditTier.reliable => (
+                          AppColors.success,
+                          Icons.verified_rounded,
+                        ),
+                      CustomerCreditTier.occasionalDelay => (
+                          AppColors.warning,
+                          Icons.schedule_rounded,
+                        ),
+                      CustomerCreditTier.highRisk => (
+                          AppColors.error,
+                          Icons.warning_amber_rounded,
+                        ),
+                      CustomerCreditTier.newCustomer => (
+                          AppColors.onSurfaceVariant,
+                          Icons.person_add_alt_1_rounded,
+                        ),
+                    };
+                    return Container(
+                      key: const Key('checkout_credit_assessment_banner'),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: color.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(icon, color: color, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  assessment.badgeLabel,
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: color,
+                                  ),
+                                ),
+                                Text(
+                                  assessment.reasonSummary,
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 11.5,
+                                    color: color,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
               // Customer Existing Obligations Alert
               if (widget.customer != null) ...[
                 FutureBuilder<Either<Failure, List<CustomerInstallmentsSummary>>>(

@@ -10,6 +10,7 @@ import '../entities/installment_payment_entity.dart';
 import '../entities/installment_plan_entity.dart';
 import '../entities/installment_schedule_entry.dart';
 import '../entities/installment_summary.dart';
+import '../services/customer_credit_score.dart';
 import '../services/installment_calculator.dart';
 
 abstract class InstallmentsFacade {
@@ -151,6 +152,10 @@ abstract class InstallmentsFacade {
 
   // Summary (2C-2B)
   Future<Either<Failure, InstallmentSummary>> getSummary({DateTime? now});
+  Future<Either<Failure, CustomerCreditAssessment>> getCustomerCreditAssessment(
+    String customerId, {
+    DateTime? now,
+  });
 
   // Calculation (2B)
   Either<Failure, List<InstallmentScheduleEntry>> calculateSchedule({

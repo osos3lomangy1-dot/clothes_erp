@@ -7,6 +7,7 @@ import '../../domain/entities/customer_installment_entity.dart';
 import '../../domain/entities/installment_payment_entity.dart';
 import '../../domain/entities/installment_schedule_entry.dart';
 import '../../domain/facades/installments_facade.dart';
+import '../../domain/services/customer_credit_score.dart';
 import '../../domain/services/installment_calculator.dart';
 
 enum InstallmentDetailStatus { initial, loading, success, error }
@@ -16,6 +17,7 @@ class InstallmentDetailState extends Equatable {
   final CustomerInstallmentEntity? contract;
   final String? customerName;
   final String? customerPhone;
+  final CustomerCreditAssessment? creditAssessment;
   final List<InstallmentScheduleEntry> schedule;
   final List<InstallmentScheduleAllocation> allocations;
   final List<InstallmentPaymentEntity> payments;
@@ -31,6 +33,7 @@ class InstallmentDetailState extends Equatable {
     this.contract,
     this.customerName,
     this.customerPhone,
+    this.creditAssessment,
     this.schedule = const [],
     this.allocations = const [],
     this.payments = const [],
@@ -48,6 +51,7 @@ class InstallmentDetailState extends Equatable {
     String? customerName,
     String? customerPhone,
     bool clearCustomerPhone = false,
+    CustomerCreditAssessment? creditAssessment,
     List<InstallmentScheduleEntry>? schedule,
     List<InstallmentScheduleAllocation>? allocations,
     List<InstallmentPaymentEntity>? payments,
@@ -64,6 +68,7 @@ class InstallmentDetailState extends Equatable {
       customerName: customerName ?? this.customerName,
       customerPhone:
           clearCustomerPhone ? null : (customerPhone ?? this.customerPhone),
+      creditAssessment: creditAssessment ?? this.creditAssessment,
       schedule: schedule ?? this.schedule,
       allocations: allocations ?? this.allocations,
       payments: payments ?? this.payments,
@@ -84,6 +89,7 @@ class InstallmentDetailState extends Equatable {
         contract,
         customerName,
         customerPhone,
+        creditAssessment,
         schedule,
         allocations,
         payments,
@@ -145,6 +151,9 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
     final paymentsRes = await _facade.listPayments(contractId);
     final payments = paymentsRes.getOrElse(() => []);
 
+    final creditRes = await _facade.getCustomerCreditAssessment(contract.customerId);
+    final creditAssessment = creditRes.fold((_) => null, (a) => a);
+
     final built = InstallmentCalculator.buildScheduleWithReschedule(
       contract: contract,
       payments: payments,
@@ -156,6 +165,7 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
       customerName: customerName,
       customerPhone: customerPhone,
       clearCustomerPhone: customerPhone == null,
+      creditAssessment: creditAssessment,
       schedule: built.schedule,
       allocations: built.allocations,
       payments: payments,

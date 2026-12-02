@@ -18,6 +18,7 @@ import '../../domain/entities/customer_installment_entity.dart';
 import '../../domain/entities/installment_payment_entity.dart';
 import '../../domain/entities/installment_schedule_entry.dart';
 import '../../domain/facades/installments_facade.dart';
+import '../../domain/services/customer_credit_score.dart';
 import '../../domain/services/installment_calculator.dart';
 import '../../domain/services/installment_whatsapp_helper.dart';
 import '../../../invoices/domain/entities/invoice_details_entity.dart';
@@ -512,6 +513,12 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                       ],
                     ),
                     const SizedBox(height: 2),
+                    if (cubit.state.creditAssessment != null) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: _buildCreditScoreChip(cubit.state.creditAssessment!),
+                      ),
+                    ],
                     Wrap(
                       spacing: 12,
                       runSpacing: 4,
@@ -1717,6 +1724,54 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildCreditScoreChip(CustomerCreditAssessment assessment) {
+    final (Color color, IconData icon) = switch (assessment.tier) {
+      CustomerCreditTier.reliable => (
+          AppColors.success,
+          Icons.verified_rounded,
+        ),
+      CustomerCreditTier.occasionalDelay => (
+          AppColors.warning,
+          Icons.schedule_rounded,
+        ),
+      CustomerCreditTier.highRisk => (
+          AppColors.error,
+          Icons.warning_amber_rounded,
+        ),
+      CustomerCreditTier.newCustomer => (
+          AppColors.onSurfaceVariant,
+          Icons.person_add_alt_1_rounded,
+        ),
+    };
+    return Container(
+      key: const Key('installment_credit_score_chip'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              '${assessment.badgeLabel}: ${assessment.reasonSummary}',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
