@@ -10,7 +10,6 @@ import '../../../../core/services/excel_service.dart';
 import '../../../../core/utils/money.dart';
 import '../../../../core/widgets/app_feedback.dart';
 import '../../../../core/widgets/keyboard_list_navigator.dart';
-import '../../../../core/widgets/mobile_wifi_scanner_dialog.dart';
 import '../../../auth/presentation/cubits/auth_cubit.dart';
 import '../../../auth/presentation/cubits/auth_state.dart';
 import '../../../barcode_printing/domain/models/barcode_label_item.dart';
@@ -310,21 +309,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 ],
               ),
               actions: [
-                IconButton(
-                  key: const Key('inventory_wifi_scanner_btn'),
-                  icon: Icon(Icons.qr_code_scanner_rounded, color: AppColors.primary),
-                  tooltip: 'سكانر الموبايل (Wi-Fi)',
-                  onPressed: () {
-                    MobileWifiScannerDialog.show(
-                      context,
-                      onBarcodeScanned: (code) {
-                        if (!mounted) return;
-                        _searchController.text = code;
-                        setState(() {});
-                      },
-                    );
-                  },
-                ),
                 IconButton(
                   icon: Icon(Icons.analytics_rounded, color: AppColors.primary),
                   tooltip: 'تقارير المخزون الذكية (النواقص والرواكد وحركة الأصناف)',

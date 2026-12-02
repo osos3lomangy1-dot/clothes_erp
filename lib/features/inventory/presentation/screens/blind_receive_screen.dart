@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/constants/app_colors.dart';
-import '../../../../core/widgets/mobile_wifi_scanner_dialog.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/branch_provider.dart';
 import '../../../../core/database/tx_writer.dart';
@@ -1222,17 +1221,6 @@ class _BlindReceiveViewState extends State<_BlindReceiveView> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-          IconButton(
-            key: const Key('blind_receive_wifi_scanner_btn'),
-            tooltip: 'سكانر الموبايل (Wi-Fi)',
-            icon: Icon(Icons.qr_code_scanner_rounded, color: AppColors.primary),
-            onPressed: () {
-              MobileWifiScannerDialog.show(
-                context,
-                onBarcodeScanned: (code) => _handleBarcodeSubmitted(code),
-              );
-            },
-          ),
           OutlinedButton.icon(
             key: const Key('blind_receive_add_variant_btn'),
             style: OutlinedButton.styleFrom(

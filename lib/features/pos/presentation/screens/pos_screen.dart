@@ -15,7 +15,6 @@ import '../../../../core/utils/keyboard_focus_helper.dart';
 import '../../../../core/utils/money.dart';
 import '../../../../core/utils/quantity_guard.dart';
 import '../../../../core/utils/sound_alert_helper.dart';
-import '../../../../core/widgets/mobile_wifi_scanner_dialog.dart';
 import '../../../inventory/data/datasources/inventory_local_data_source.dart';
 import '../../../inventory/data/services/device_serial_service.dart';
 import '../../../inventory/presentation/widgets/used_device_intake_dialog.dart';
@@ -1550,28 +1549,6 @@ class _PosViewState extends State<_PosView> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            OutlinedButton.icon(
-                              key: const Key('pos_wifi_scanner_btn'),
-                              icon: Icon(Icons.qr_code_scanner_rounded, color: AppColors.primary, size: 18),
-                              label: const Text(
-                                'سكانر الموبايل',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                              ),
-                              onPressed: () {
-                                MobileWifiScannerDialog.show(
-                                  context,
-                                  onBarcodeScanned: (code) async {
-                                    final added = await _handleBarcodeOrImeiCode(code);
-                                    if (!mounted) return;
-                                    if (!added) {
-                                      _notifyBarcodeNotFound(code);
-                                    }
-                                    _requestSearchFocus();
-                                  },
-                                );
-                              },
-                            ),
-                            const SizedBox(width: 8),
                             if (_mobileImeiEnabled) ...[
                               OutlinedButton.icon(
                                 key: const Key('pos_trade_in_btn'),

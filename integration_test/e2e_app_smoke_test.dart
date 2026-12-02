@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:clothes_erp/core/database/app_database.dart';
 import 'package:clothes_erp/core/di/injection.dart';
-import 'package:clothes_erp/core/features/feature_gate.dart';
 import 'package:clothes_erp/features/auth/presentation/cubits/auth_cubit.dart';
 import 'package:clothes_erp/main.dart' show MyApp;
 import 'package:drift/native.dart';
@@ -48,8 +47,14 @@ void main() {
       FlutterError.onError = previousOnError;
     });
 
-    final gate = getIt<FeatureGate>();
-    await gate.setMeta('setup.completed', '1', userId: 'e2e-seed');
+    final db = getIt<AppDatabase>();
+    await db.into(db.appMeta).insertOnConflictUpdate(
+          AppMetaCompanion.insert(
+            key: 'setup.completed',
+            value: '1',
+            updatedAt: DateTime.now(),
+          ),
+        );
 
     await tester.pumpWidget(
       MultiBlocProvider(
