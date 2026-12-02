@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:clothes_erp/core/database/app_database.dart';
 import 'package:clothes_erp/core/di/injection.dart';
+import 'package:clothes_erp/features/auth/data/datasources/auth_local_data_source.dart';
+import 'package:clothes_erp/features/auth/data/models/user_model.dart';
 import 'package:clothes_erp/features/auth/presentation/cubits/auth_cubit.dart';
 import 'package:clothes_erp/main.dart' show MyApp;
 import 'package:drift/native.dart';
@@ -9,6 +11,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+
+class _InMemoryAuthLocalDataSource implements AuthLocalDataSource {
+  UserModel? _user;
+  @override
+  Future<void> cacheUser(UserModel user) async => _user = user;
+  @override
+  Future<UserModel?> getCachedUser() async => _user;
+  @override
+  Future<void> clearCache() async => _user = null;
+}
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -20,6 +32,7 @@ void main() {
     await getIt.reset();
     await configureDependencies();
     getIt.allowReassignment = true;
+    getIt.registerSingleton<AuthLocalDataSource>(_InMemoryAuthLocalDataSource());
     tempDir = await Directory.systemTemp.createTemp('bay3ah_e2e_');
     final dbFile = File(
       '${tempDir.path}${Platform.pathSeparator}e2e_test.sqlite',

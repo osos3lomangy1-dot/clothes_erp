@@ -23,6 +23,16 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+class _InMemoryAuthLocalDataSource implements AuthLocalDataSource {
+  UserModel? _user;
+  @override
+  Future<void> cacheUser(UserModel user) async => _user = user;
+  @override
+  Future<UserModel?> getCachedUser() async => _user;
+  @override
+  Future<void> clearCache() async => _user = null;
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -33,6 +43,7 @@ void main() {
     await getIt.reset();
     await configureDependencies();
     getIt.allowReassignment = true;
+    getIt.registerSingleton<AuthLocalDataSource>(_InMemoryAuthLocalDataSource());
     tempDir = await Directory.systemTemp.createTemp('bay3ah_scroll_stab_');
     final dbFile = File('${tempDir.path}${Platform.pathSeparator}scroll.sqlite');
     testDb = AppDatabase(NativeDatabase(dbFile));
