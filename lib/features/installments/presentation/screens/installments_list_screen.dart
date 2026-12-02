@@ -286,14 +286,58 @@ class _InstallmentsListViewState extends State<_InstallmentsListView> {
                                       ? DateTimeRange(start: state.customFromDate!, end: state.customToDate!)
                                       : DateTimeRange(start: now, end: now.add(const Duration(days: 7))),
                                 );
-                                if (range != null && context.mounted) {
-                                  context.read<InstallmentsListCubit>().setDateFilter(
-                                    'custom',
-                                    customFrom: range.start,
-                                    customTo: range.end,
-                                  );
-                                }
-                              }),
+                                  if (range != null && context.mounted) {
+                                    context.read<InstallmentsListCubit>().setDateFilter(
+                                      'custom',
+                                      customFrom: range.start,
+                                      customTo: range.end,
+                                    );
+                                  }
+                                }),
+                          const SizedBox(width: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppColors.outlineVariant),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.sort_rounded, size: 16, color: AppColors.primary),
+                                const SizedBox(width: 6),
+                                const Text(
+                                  'ترتيب حسب:',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                ),
+                                const SizedBox(width: 6),
+                                DropdownButtonHideUnderline(
+                                  child: DropdownButton<String>(
+                                    key: const Key('installments_sort_dropdown'),
+                                    value: state.sortBy,
+                                    isDense: true,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.primary,
+                                    ),
+                                    items: const [
+                                      DropdownMenuItem(value: 'default', child: Text('الافتراضي')),
+                                      DropdownMenuItem(value: 'most_overdue', child: Text('الأكثر تأخيراً')),
+                                      DropdownMenuItem(value: 'soonest_due', child: Text('الأقرب استحقاقاً')),
+                                      DropdownMenuItem(value: 'highest_remaining', child: Text('الأعلى متبقياً')),
+                                    ],
+                                    onChanged: (val) {
+                                      if (val != null) {
+                                        context.read<InstallmentsListCubit>().setSortBy(val);
+                                      }
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
                     );
@@ -901,12 +945,48 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Builder(
                     builder: (context) {
-                      final upcomingDates = s.contracts
-                          .map((c) => c.nextDueDate)
-                          .whereType<DateTime>()
+                      final activeContractsWithDue = s.contracts
+                          .where(
+                            (c) =>
+                                c.remainingPiasters > 0 &&
+                                c.status != 'completed' &&
+                                c.status != 'cancelled' &&
+                                c.nextDueDate != null,
+                          )
                           .toList()
-                        ..sort();
-                      final earliestDue = upcomingDates.isNotEmpty ? upcomingDates.first : null;
+                        ..sort((a, b) => a.nextDueDate!.compareTo(b.nextDueDate!));
+                      final earliestContract = activeContractsWithDue.isNotEmpty
+                          ? activeContractsWithDue.first
+                          : null;
+                      final earliestDue = earliestContract?.nextDueDate;
+                      String? dueLabel;
+                      IconData dueIcon = Icons.event_rounded;
+                      if (earliestContract != null && earliestDue != null) {
+                        final today = DateTime(now.year, now.month, now.day);
+                        final dueOnly = DateTime(
+                          earliestDue.year,
+                          earliestDue.month,
+                          earliestDue.day,
+                        );
+                        final diffDays = today.difference(dueOnly).inDays;
+                        final dueStr =
+                            '${earliestDue.year}/${earliestDue.month.toString().padLeft(2, '0')}/${earliestDue.day.toString().padLeft(2, '0')}';
+                        final nextAmount = earliestContract.monthlyAmountPiasters > 0 &&
+                                earliestContract.monthlyAmountPiasters <
+                                    earliestContract.remainingPiasters
+                            ? earliestContract.monthlyAmountPiasters
+                            : earliestContract.remainingPiasters;
+                        if (diffDays > 0) {
+                          dueLabel = 'متأخر منذ $diffDays يوم ($dueStr)';
+                          dueIcon = Icons.warning_amber_rounded;
+                        } else if (diffDays == 0) {
+                          dueLabel = 'مستحق اليوم (${Money(nextAmount).toDisplay()} ج.م)';
+                          dueIcon = Icons.today_rounded;
+                        } else {
+                          dueLabel =
+                              'القسط القادم: ${Money(nextAmount).toDisplay()} ج.م يوم $dueStr';
+                        }
+                      }
 
                       return Wrap(
                         spacing: 12,
@@ -926,10 +1006,10 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
                             Icons.calendar_month_rounded,
                             'قيمة القسط: ${Money(s.totalMonthlyAmountPiasters).toDisplay()} ج.م',
                           ),
-                          if (earliestDue != null)
+                          if (dueLabel != null)
                             _metricChip(
-                              Icons.event_rounded,
-                              'استحقاق القادم: ${earliestDue.year}/${earliestDue.month.toString().padLeft(2, '0')}/${earliestDue.day.toString().padLeft(2, '0')}',
+                              dueIcon,
+                              dueLabel,
                             ),
                         ],
                       );

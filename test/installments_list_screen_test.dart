@@ -221,4 +221,204 @@ void main() {
     // Since this contract is active, under 'مكتمل' filter it should show empty
     expect(find.text('لا توجد عقود مطابقة للبحث'), findsOneWidget);
   });
+
+  test(
+    '4. InstallmentsListCubit supports 4 sort modes and expanded search (guarantor, product, secondaryPhone)',
+    () async {
+      final now = DateTime.now();
+      customerRepo.customers = [
+        CustomerEntity(id: 'c1', name: 'أحمد', phone: '0101', createdAt: now),
+        CustomerEntity(id: 'c2', name: 'سارة', phone: '0102', createdAt: now),
+        CustomerEntity(id: 'c3', name: 'خالد', phone: '0103', createdAt: now),
+      ];
+      for (final c in customerRepo.customers) {
+        await db.into(db.customers).insert(
+          CustomersCompanion.insert(
+            id: c.id,
+            branchId: 'b1',
+            name: c.name,
+            phone: c.phone,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+      for (final sId in ['s10', 's20', 's30']) {
+        await db.into(db.sales).insert(
+          SalesCompanion.insert(
+            id: sId,
+            branchId: 'b1',
+            shortRef: sId.toUpperCase(),
+            cashierId: 'u1',
+            subtotal: 100000,
+            discountType: 'none',
+            total: 100000,
+            paymentMethod: 'installment',
+            date: now,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+
+      // c1: overdue (firstDueDate 20 days ago), remaining 50,000
+      final r1 = await facade.createContract(
+        saleId: 's10',
+        customerId: 'c1',
+        totalPiasters: 50000,
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 5,
+        startDate: now.subtract(const Duration(days: 50)),
+        firstDueDate: now.subtract(const Duration(days: 20)),
+        pin: '1234',
+      );
+      final id1 = r1.getOrElse(() => throw Exception()).id;
+      await facade.updateContractContactInfo(
+        contractId: id1,
+        guarantorName: 'إبراهيم الضامن',
+        guarantorPhone: '01155566677',
+      );
+
+      // c2: due in 25 days, highest remaining 200,000
+      final r2 = await facade.createContract(
+        saleId: 's20',
+        customerId: 'c2',
+        totalPiasters: 200000,
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 4,
+        startDate: now.subtract(const Duration(days: 5)),
+        firstDueDate: now.add(const Duration(days: 25)),
+        pin: '1234',
+      );
+      final id2 = r2.getOrElse(() => throw Exception()).id;
+      await facade.updateContractContactInfo(
+        contractId: id2,
+        productDescription: 'تكييف شارب',
+      );
+
+      // c3: due in 5 days, remaining 80,000
+      final r3 = await facade.createContract(
+        saleId: 's30',
+        customerId: 'c3',
+        totalPiasters: 80000,
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 4,
+        startDate: now.subtract(const Duration(days: 25)),
+        firstDueDate: now.add(const Duration(days: 5)),
+        pin: '1234',
+      );
+      final id3 = r3.getOrElse(() => throw Exception()).id;
+      await facade.updateContractContactInfo(
+        contractId: id3,
+        secondaryPhone: '01299988877',
+      );
+
+      final cubit = InstallmentsListCubit(facade, customerRepo);
+      addTearDown(cubit.close);
+      await cubit.loadContracts();
+      expect(cubit.state.groupedByCustomer.length, 3);
+
+      // Sort: most_overdue -> c1, c3, c2
+      cubit.setSortBy('most_overdue');
+      expect(
+        cubit.state.groupedByCustomer.map((g) => g.customerId).toList(),
+        ['c1', 'c3', 'c2'],
+      );
+
+      // Sort: soonest_due -> c1, c3, c2
+      cubit.setSortBy('soonest_due');
+      expect(
+        cubit.state.groupedByCustomer.map((g) => g.customerId).toList(),
+        ['c1', 'c3', 'c2'],
+      );
+
+      // Sort: highest_remaining -> c2 (200k), c3 (80k), c1 (50k)
+      cubit.setSortBy('highest_remaining');
+      expect(
+        cubit.state.groupedByCustomer.map((g) => g.customerId).toList(),
+        ['c2', 'c3', 'c1'],
+      );
+
+      // Sort: default
+      cubit.setSortBy('default');
+      expect(cubit.state.sortBy, 'default');
+
+      // Search by guarantorName (Arabic normalization without hamza)
+      cubit.setSearchQuery('ابراهيم');
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(cubit.state.groupedByCustomer.map((g) => g.customerId).toList(), ['c1']);
+      expect(cubit.state.contracts.map((c) => c.customerId).toList(), ['c1']);
+
+      // Search by guarantorPhone
+      cubit.setSearchQuery('01155566677');
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(cubit.state.groupedByCustomer.map((g) => g.customerId).toList(), ['c1']);
+
+      // Search by productDescription
+      cubit.setSearchQuery('تكييف شارب');
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(cubit.state.groupedByCustomer.map((g) => g.customerId).toList(), ['c2']);
+
+      // Search by secondaryPhone
+      cubit.setSearchQuery('01299988877');
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(cubit.state.groupedByCustomer.map((g) => g.customerId).toList(), ['c3']);
+    },
+  );
+
+  testWidgets('5. renders sort dropdown and overdue days label on contract card', (tester) async {
+    final now = DateTime.now();
+    customerRepo.customers = [
+      CustomerEntity(id: 'c1', name: 'عميل متأخر', phone: '0101', createdAt: now),
+    ];
+    await db.into(db.customers).insert(
+      CustomersCompanion.insert(
+        id: 'c1',
+        branchId: 'b1',
+        name: 'عميل متأخر',
+        phone: '0101',
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await db.into(db.sales).insert(
+      SalesCompanion.insert(
+        id: 's_late',
+        branchId: 'b1',
+        shortRef: 'SLATE',
+        cashierId: 'u1',
+        subtotal: 50000,
+        discountType: 'none',
+        total: 50000,
+        paymentMethod: 'installment',
+        date: now,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await facade.createContract(
+      saleId: 's_late',
+      customerId: 'c1',
+      totalPiasters: 50000,
+      downPaymentPiasters: 0,
+      interestBp: 0,
+      interestModel: InstallmentInterestModel.fixed,
+      durationMonths: 5,
+      startDate: now.subtract(const Duration(days: 45)),
+      firstDueDate: now.subtract(const Duration(days: 10)),
+      pin: '1234',
+    );
+
+    await tester.pumpWidget(buildTestWidget());
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('installments_sort_dropdown')), findsOneWidget);
+    expect(find.textContaining('متأخر منذ'), findsOneWidget);
+  });
 }
