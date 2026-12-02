@@ -581,11 +581,14 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
                         enteredPiasters < currentDueAmountPiasters &&
                         state.remainingPiasters > currentDueAmountPiasters &&
                         state.nextInstallmentNumber != null) ...[
-                      Container(
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
+                      Material(
+                        color: AppColors.surface,
+                        clipBehavior: Clip.antiAlias,
+                        shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppColors.outlineVariant),
+                          side: const BorderSide(
+                            color: AppColors.outlineVariant,
+                          ),
                         ),
                         child: CheckboxListTile(
                           key: const Key('record_payment_merge_remainder_cb'),

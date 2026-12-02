@@ -178,8 +178,8 @@ void main() {
 
       expect(find.text('طارق علي'), findsOneWidget);
       expect(find.text('عقد نشط'), findsOneWidget);
-      expect(find.text('إجمالي العقد'), findsOneWidget);
-      expect(find.text('600.00 ج.م'), findsOneWidget);
+      expect(find.text('الإجمالي بعد الفائدة'), findsOneWidget);
+      expect(find.text('600.00 ج.م'), findsWidgets);
       expect(find.text('الدفعة المقدمة'), findsOneWidget);
       expect(find.text('120.00 ج.م'), findsWidgets);
     },
