@@ -917,5 +917,154 @@ void main() {
         expect(integrity.first.read<String>('integrity_check'), 'ok');
       },
     );
+
+    test(
+      'استيراد دفعة بزيادة مع توجيه الزيادة (التالي) يخصم الفائض من القسط #2 ويُبقي #4 كاملاً ويُصدّر عمود توجيه الزيادة نظيفاً',
+      () async {
+        final excel = Excel.createExcel();
+        excel.delete('Sheet1');
+        final instSheet = excel[ExcelWorkbookService.sheetInstallments];
+        final paySheet = excel[ExcelWorkbookService.sheetInstallmentPayments];
+
+        instSheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('هاتف العميل'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('أصل المبلغ قبل التقسيط / الكاش (ج.م)'),
+          TextCellValue('المقدم (ج.م)'),
+          TextCellValue('نسبة الفائدة (%)'),
+          TextCellValue('عدد الأقساط'),
+          TextCellValue('المتبقي الحالي (ج.م)'),
+          TextCellValue('تاريخ البداية'),
+        ]);
+        instSheet.appendRow([
+          TextCellValue('EXC-NEXT-1'),
+          TextCellValue('01099887766'),
+          TextCellValue('عميل توجيه الزيادة'),
+          DoubleCellValue(400),
+          DoubleCellValue(0),
+          DoubleCellValue(0),
+          IntCellValue(4),
+          DoubleCellValue(250),
+          TextCellValue('2026-01-01'),
+        ]);
+
+        paySheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('تاريخ الدفع'),
+          TextCellValue('المبلغ (ج.م)'),
+          TextCellValue('طريقة الدفع'),
+          TextCellValue('رقم الإيصال'),
+          TextCellValue('ملاحظات'),
+          TextCellValue('توجيه الزيادة (اختياري)'),
+        ]);
+        paySheet.appendRow([
+          TextCellValue('EXC-NEXT-1'),
+          TextCellValue('عميل توجيه الزيادة'),
+          TextCellValue('2026-02-01'),
+          DoubleCellValue(150),
+          TextCellValue('نقدي'),
+          TextCellValue('REC-NEXT-1'),
+          TextCellValue('دفعة بزيادة'),
+          TextCellValue('التالي'),
+        ]);
+
+        final bytes = _encodeExcel(excel);
+        final preview = await service.analyzeMultiSheetWorkbook(bytes);
+        final errorIssues = preview.issues
+            .where((iss) => iss.severity == ExcelIssueSeverity.error)
+            .toList();
+        expect(
+          errorIssues,
+          isEmpty,
+          reason: errorIssues.map((e) => e.message).join(' | '),
+        );
+
+        final importResult = await service.executeWorkbookImport(
+          preview: preview,
+          userId: 'admin-excess-test',
+        );
+        expect(importResult.installmentsAdded, 1);
+
+        final contracts = await db.select(db.customerInstallments).get();
+        expect(contracts.length, 1);
+        final row = contracts.single;
+
+        final payments = await db.select(db.installmentPayments).get();
+        expect(payments.length, 1);
+        expect(payments.single.notes, contains('[EXCESS_TO_NEXT]'));
+
+        final entity = CustomerInstallmentEntity(
+          id: row.id,
+          branchId: row.branchId,
+          saleId: row.saleId,
+          customerId: row.customerId,
+          planId: row.planId,
+          totalPiasters: row.totalPiasters,
+          downPaymentPiasters: row.downPaymentPiasters,
+          principalPiasters: row.principalPiasters,
+          interestBp: row.interestBp,
+          monthlyAmountPiasters: row.monthlyAmountPiasters,
+          remainingPiasters: row.remainingPiasters,
+          durationMonths: row.durationMonths,
+          startDate: row.startDate,
+          endDate: row.endDate,
+          status: row.status,
+          createdBy: row.createdBy,
+          createdAt: row.createdAt,
+          updatedAt: row.updatedAt,
+        );
+        final paymentEntities = payments
+            .map(
+              (p) => InstallmentPaymentEntity(
+                id: p.id,
+                branchId: p.branchId,
+                customerInstallmentId: p.customerInstallmentId,
+                amountPiasters: p.amountPiasters,
+                paymentMethod: p.paymentMethod,
+                paidAt: p.paidAt,
+                receiptNumber: p.receiptNumber,
+                notes: p.notes,
+                recordedBy: p.recordedBy,
+                createdAt: p.createdAt,
+                updatedAt: p.updatedAt,
+              ),
+            )
+            .toList();
+
+        final built = InstallmentCalculator.buildScheduleWithReschedule(
+          contract: entity,
+          payments: paymentEntities,
+        );
+        final allocations = InstallmentCalculator.allocatePaymentsToSchedule(
+          schedule: built.schedule,
+          payments: paymentEntities,
+        );
+        expect(allocations.length, 4);
+        expect(allocations[0].remainingPiasters, 0);
+        expect(allocations[1].remainingPiasters, 5000);
+        expect(allocations[1].paidFromExcessPiasters, 5000);
+        expect(allocations[2].remainingPiasters, 10000);
+        expect(allocations[3].remainingPiasters, 10000);
+
+        final exported = await service.buildFullWorkbookBytes();
+        final exportedExcel = Excel.decodeBytes(exported.bytes);
+        final exportedPaySheet =
+            exportedExcel.tables[ExcelWorkbookService.sheetInstallmentPayments]!;
+        expect(
+          exportedPaySheet.rows.first[7]?.value.toString(),
+          'توجيه الزيادة',
+        );
+        expect(
+          exportedPaySheet.rows[1][6]?.value.toString(),
+          'دفعة بزيادة',
+        );
+        expect(
+          exportedPaySheet.rows[1][7]?.value.toString(),
+          'القسط التالي',
+        );
+      },
+    );
   });
 }

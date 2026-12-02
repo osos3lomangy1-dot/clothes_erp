@@ -355,6 +355,11 @@ class ExcelWorkbookService {
             key: 'notes',
             arabicLabel: 'ملاحظات',
           ),
+          ExcelFieldSpec(
+            key: 'excessDestination',
+            arabicLabel: 'توجيه الزيادة (اختياري)',
+            hint: 'اتركه فارغاً لآخر قسط، أو اكتب: التالي',
+          ),
         ];
       case ExcelImportEntity.expenses:
         return const [
@@ -1271,10 +1276,17 @@ class ExcelWorkbookService {
       'طريقة الدفع',
       'رقم الإيصال',
       'ملاحظات',
+      'توجيه الزيادة',
     ], headerStyle);
     for (final p in installmentPayments) {
       final contract = instMap[p.customerInstallmentId];
       final cust = contract != null ? custMap[contract.customerId] : null;
+      final rawNotes = p.notes ?? '';
+      final isExcessToNext = rawNotes.contains('[EXCESS_TO_NEXT]');
+      final cleanNotes = rawNotes
+          .replaceAll('[EXCESS_TO_NEXT]', '')
+          .replaceAll('[WAIVER_FROM_LAST]', '')
+          .trim();
       paySheet.appendRow([
         TextCellValue(p.customerInstallmentId),
         TextCellValue(cust?.name ?? ''),
@@ -1286,16 +1298,17 @@ class ExcelWorkbookService {
               : _formatPaymentMethod(p.paymentMethod),
         ),
         TextCellValue(p.receiptNumber ?? ''),
-        TextCellValue(p.notes ?? ''),
+        TextCellValue(cleanNotes),
+        TextCellValue(isExcessToNext ? 'القسط التالي' : ''),
       ]);
     }
     ExcelStyleHelper.styleDataRows(
       paySheet,
       startRow: 1,
       rowCount: installmentPayments.length,
-      colCount: 7,
+      colCount: 8,
       currencyCols: {3},
-      centerCols: {0, 2, 4, 5},
+      centerCols: {0, 2, 4, 5, 7},
     );
     if (installmentPayments.isNotEmpty) {
       ExcelStyleHelper.appendTotalsRow(
@@ -1309,11 +1322,12 @@ class ExcelWorkbookService {
           TextCellValue(''),
           TextCellValue(''),
           TextCellValue(''),
+          TextCellValue(''),
         ],
         currencyCols: {3},
       );
     }
-    _setColumnWidths(paySheet, const [20, 22, 20, 16, 14, 18, 26]);
+    _setColumnWidths(paySheet, const [20, 22, 20, 16, 14, 18, 26, 18]);
 
     // ─── Sheet 10: المصروفات ────────────────────────────────────────────────
     _appendStyledHeader(expSheet, const [
@@ -1991,6 +2005,10 @@ class ExcelWorkbookService {
         '13',
         'الدفعات المتعددة لنفس العقد: عند وجود أكثر من دفعة لنفس العميل/العقد، تُكتب كل دفعة في صف مستقل بشيت «دفعات_التقسيط» مع تكرار نفس «رقم العقد»، ووضع «المتبقي الحالي» الصافي في شيت العقود بدون تكرار الخصم.',
       ),
+      (
+        '14',
+        'توجيه الزيادة في شيت «دفعات_الأقساط»: اترك عمود «توجيه الزيادة (اختياري)» فارغاً لترحيل أي مبلغ زائد إلى آخر قسط، أو اكتب «التالي» لخصمه من القسط التالي مباشرة.',
+      ),
     ];
     for (final row in instructions) {
       infoSheet.appendRow([TextCellValue(row.$1), TextCellValue(row.$2)]);
@@ -2138,6 +2156,7 @@ class ExcelWorkbookService {
       'طريقة الدفع',
       'رقم الإيصال',
       'ملاحظات',
+      'توجيه الزيادة (اختياري)',
     ], headerStyle);
     instPaySheet.appendRow([
       TextCellValue('C-1001'),
@@ -2147,8 +2166,9 @@ class ExcelWorkbookService {
       TextCellValue('نقدي'),
       TextCellValue('REC-101'),
       TextCellValue('دفعات سابقة مسددة قبل الترحيل'),
+      TextCellValue(''),
     ]);
-    _setColumnWidths(instPaySheet, const [14, 22, 16, 16, 14, 16, 28]);
+    _setColumnWidths(instPaySheet, const [14, 22, 16, 16, 14, 16, 28, 22]);
 
     final encoded = excel.encode();
     if (encoded == null) {
@@ -2665,6 +2685,14 @@ class ExcelWorkbookService {
           } else if (map['notes'] == null &&
               _matchesAny(h, ['ملاحظات', 'بيان', 'ملاحظة', 'notes'])) {
             map['notes'] = i;
+          } else if (map['excessDestination'] == null &&
+              _matchesAny(h, [
+                'توجيه الزيادة',
+                'توجيه الزياده',
+                'excessdestination',
+                'excess destination',
+              ])) {
+            map['excessDestination'] = i;
           }
           break;
 
@@ -3689,9 +3717,20 @@ class ExcelWorkbookService {
       final receiptNumber = colMap['receiptNumber'] == null
           ? null
           : _valueAt(row, colMap['receiptNumber']).trim();
-      final notes = colMap['notes'] == null
+      final rawNotes = colMap['notes'] == null
           ? null
           : _valueAt(row, colMap['notes']).trim();
+      final excessDestination = colMap['excessDestination'] == null
+          ? ''
+          : _valueAt(row, colMap['excessDestination']).trim().toLowerCase();
+      final isExcessToNext =
+          excessDestination == 'التالي' ||
+          excessDestination == 'القسط التالي' ||
+          excessDestination == 'next';
+      var notes = rawNotes ?? '';
+      if (isExcessToNext && !notes.contains('[EXCESS_TO_NEXT]')) {
+        notes = notes.isEmpty ? '[EXCESS_TO_NEXT]' : '$notes [EXCESS_TO_NEXT]';
+      }
       final customerName = colMap['customerName'] == null
           ? ''
           : _valueAt(row, colMap['customerName']).trim();
@@ -3705,7 +3744,7 @@ class ExcelWorkbookService {
           amountPiasters: (amount * 100).round(),
           paymentMethod: paymentMethod,
           receiptNumber: receiptNumber?.isEmpty == true ? null : receiptNumber,
-          notes: notes?.isEmpty == true ? null : notes,
+          notes: notes.isEmpty ? null : notes,
         ),
       );
     }
