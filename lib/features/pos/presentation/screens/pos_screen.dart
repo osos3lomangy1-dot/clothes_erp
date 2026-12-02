@@ -9984,17 +9984,14 @@ class _ExchangeItemDialogState extends State<_ExchangeItemDialog> {
     final filteredVariants = _searchQuery.trim().isEmpty
         ? allVariants.take(40).toList()
         : allVariants.where((v) {
-            final q = _searchQuery.trim().toLowerCase();
-            final prodName = posCubit.getProductName(v.productId).toLowerCase();
-            final code = v.productCode.toLowerCase();
-            final sku = v.sku.toLowerCase();
-            final color = v.color.toLowerCase();
-            final size = v.size.toLowerCase();
-            return prodName.contains(q) ||
-                code.contains(q) ||
-                sku.contains(q) ||
-                color.contains(q) ||
-                size.contains(q);
+            final q = _searchQuery.trim();
+            final lowerQ = q.toLowerCase();
+            final prodName = posCubit.getProductName(v.productId);
+            return ArabicTextHelper.containsNormalized(prodName, q) ||
+                v.productCode.toLowerCase().contains(lowerQ) ||
+                v.sku.toLowerCase().contains(lowerQ) ||
+                ArabicTextHelper.containsNormalized(v.color, q) ||
+                v.size.toLowerCase().contains(lowerQ);
           }).toList();
 
     return AlertDialog(

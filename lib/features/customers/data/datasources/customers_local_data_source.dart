@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/branch_provider.dart';
 import '../../../../core/database/tx_writer.dart';
+import '../../../../core/utils/arabic_text_helper.dart';
 import '../../domain/entities/customer_entity.dart';
 
 abstract class CustomersLocalDataSource {
@@ -56,19 +57,22 @@ class CustomersLocalDataSourceImpl implements CustomersLocalDataSource {
 
   @override
   Future<List<Customer>> getCustomers({String? search}) async {
-    var query = _db.select(_db.customers)..where((c) => c.deletedAt.isNull());
-    if (search != null && search.trim().isNotEmpty) {
-      final s = search.trim();
-      query = query
-        ..where(
-          (c) =>
-              c.name.contains(s) |
-              (c.phone.contains(s) &
-                  c.phone.like('${CustomerEntity.noPhonePrefix}%').not()),
-        );
+    final all = await (_db.select(_db.customers)
+          ..where((c) => c.deletedAt.isNull())
+          ..orderBy([(c) => OrderingTerm.desc(c.createdAt)]))
+        .get();
+    if (search == null || search.trim().isEmpty) {
+      return all;
     }
-    query = query..orderBy([(c) => OrderingTerm.desc(c.createdAt)]);
-    return query.get();
+    final s = search.trim();
+    return all.where((c) {
+      if (ArabicTextHelper.containsNormalized(c.name, s)) return true;
+      if (!c.phone.startsWith(CustomerEntity.noPhonePrefix) &&
+          c.phone.contains(s)) {
+        return true;
+      }
+      return false;
+    }).toList();
   }
 
   @override

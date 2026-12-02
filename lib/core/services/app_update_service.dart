@@ -800,10 +800,73 @@ class AppUpdateService {
             (lower.contains('setup') || lower.contains('installer')));
   }
 
+  /// Launches a `.bat` file completely silently on Windows via `wscript.exe`
+  /// and a self-deleting `.vbs` wrapper so no CMD window ever flashes or freezes.
+  static Future<void> launchBatSilently(File batFile) async {
+    final vbsPath =
+        '${batFile.parent.path}${Platform.pathSeparator}run_${DateTime.now().microsecondsSinceEpoch}.vbs';
+    final vbsFile = File(vbsPath);
+    final escapedBat = batFile.path.replaceAll('"', '""');
+    await vbsFile.writeAsString('''
+Set shell = CreateObject("WScript.Shell")
+shell.Run """$escapedBat""", 0, False
+Set fso = CreateObject("Scripting.FileSystemObject")
+On Error Resume Next
+fso.DeleteFile WScript.ScriptFullName, True
+''');
+    await Process.start(
+      'wscript.exe',
+      ['//B', '//Nologo', vbsFile.path],
+      mode: ProcessStartMode.detached,
+    );
+  }
+
+  /// Builds the silent `.bat` script for launching an installer or package.
+  @visibleForTesting
+  static String buildInstallerLaunchScript(String targetPath) {
+    final isExeInstaller = targetPath.toLowerCase().endsWith('.exe');
+    final launchLine = isExeInstaller
+        ? 'start "" "$targetPath" /SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS'
+        : 'start "" "$targetPath"';
+    return '''
+@echo off
+ping -n 2 127.0.0.1 >nul
+$launchLine
+del "%~f0"
+''';
+  }
+
+  /// Builds the silent `.bat` script for portable `.exe` self-replacement.
+  @visibleForTesting
+  static String buildPortableUpdateScript(String newExePath, String currentExe) {
+    final parentDir = File(newExePath).parent.path;
+    return '''
+@echo off
+setlocal
+set /a tries=0
+ping -n 3 127.0.0.1 >nul
+:retry
+move /y "$newExePath" "$currentExe" >nul 2>&1
+if errorlevel 1 (
+  set /a tries+=1
+  if %tries% geq 10 goto fail
+  ping -n 2 127.0.0.1 >nul
+  goto retry
+)
+start "" "$currentExe"
+del "%~f0"
+exit /b 0
+:fail
+start "" "$parentDir"
+del "%~f0"
+exit /b 1
+''';
+  }
+
   /// Applies a downloaded update:
   /// - If [newExePath] is an installer (`*setup*.exe`, `*installer*.exe`, `.msix`),
-  ///   launches it directly and exits so Inno Setup/MSIX updates cleanly without
-  ///   attempting to overwrite `Program Files` via `move`.
+  ///   launches it silently via `wscript.exe` with Inno Setup flags and exits so
+  ///   Inno Setup/MSIX updates cleanly without overwriting `Program Files` via `move`.
   /// - If [newExePath] is a `.zip`, extracts it and launches any installer inside
   ///   (or opens the extracted folder if portable).
   /// - Otherwise (portable `.exe`), replaces the current executable with a bounded
@@ -819,17 +882,8 @@ class AppUpdateService {
       final batFile = File(
         '${dir.path}${Platform.pathSeparator}launch_installer_${DateTime.now().millisecondsSinceEpoch}.bat',
       );
-      await batFile.writeAsString('''
-@echo off
-timeout /t 1 /nobreak >nul
-start "" "$newExePath"
-del "%~f0"
-''');
-      await Process.start(
-        'cmd',
-        ['/c', batFile.path],
-        mode: ProcessStartMode.detached,
-      );
+      await batFile.writeAsString(buildInstallerLaunchScript(newExePath));
+      await launchBatSilently(batFile);
       exit(0);
     }
 
@@ -859,17 +913,8 @@ del "%~f0"
       final batFile = File(
         '${dir.path}${Platform.pathSeparator}launch_zip_update_${DateTime.now().millisecondsSinceEpoch}.bat',
       );
-      await batFile.writeAsString('''
-@echo off
-timeout /t 1 /nobreak >nul
-start "" "$targetToOpen"
-del "%~f0"
-''');
-      await Process.start(
-        'cmd',
-        ['/c', batFile.path],
-        mode: ProcessStartMode.detached,
-      );
+      await batFile.writeAsString(buildInstallerLaunchScript(targetToOpen));
+      await launchBatSilently(batFile);
       exit(0);
     }
 
@@ -877,29 +922,9 @@ del "%~f0"
     final dir = await getApplicationSupportDirectory();
     final scriptPath =
         '${dir.path}${Platform.pathSeparator}apply_update_${DateTime.now().millisecondsSinceEpoch}.bat';
-    final script = '''
-@echo off
-setlocal
-set /a tries=0
-timeout /t 2 /nobreak >nul
-:retry
-move /y "$newExePath" "$currentExe" >nul 2>&1
-if errorlevel 1 (
-  set /a tries+=1
-  if %tries% geq 10 goto fail
-  timeout /t 1 /nobreak >nul
-  goto retry
-)
-start "" "$currentExe"
-del "%~f0"
-exit /b 0
-:fail
-start "" "${File(newExePath).parent.path}"
-del "%~f0"
-exit /b 1
-''';
-    await File(scriptPath).writeAsString(script);
-    await Process.start('cmd', ['/c', scriptPath], mode: ProcessStartMode.detached);
+    final batFile = File(scriptPath);
+    await batFile.writeAsString(buildPortableUpdateScript(newExePath, currentExe));
+    await launchBatSilently(batFile);
     exit(0);
   }
 

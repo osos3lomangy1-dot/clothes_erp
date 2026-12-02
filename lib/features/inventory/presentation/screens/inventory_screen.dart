@@ -7,6 +7,7 @@ import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
 import '../../../../core/layout/main_layout.dart';
 import '../../../../core/services/excel_service.dart';
+import '../../../../core/utils/arabic_text_helper.dart';
 import '../../../../core/utils/money.dart';
 import '../../../../core/widgets/app_feedback.dart';
 import '../../../../core/widgets/keyboard_list_navigator.dart';
@@ -208,16 +209,16 @@ class _InventoryScreenState extends State<InventoryScreen> {
         }
       }
       if (_searchQuery.isNotEmpty) {
-        final name = item.productName.toLowerCase();
-        final code = item.productCode.toLowerCase();
-        final color = item.color.toLowerCase();
-        final size = item.size.toLowerCase();
-        final cat = (item.categoryName ?? '').toLowerCase();
-        if (!name.contains(_searchQuery) &&
-            !code.contains(_searchQuery) &&
-            !color.contains(_searchQuery) &&
-            !size.contains(_searchQuery) &&
-            !cat.contains(_searchQuery)) {
+        final q = _searchQuery.trim();
+        final lowerQ = q.toLowerCase();
+        if (!ArabicTextHelper.containsNormalized(item.productName, q) &&
+            !item.productCode.toLowerCase().contains(lowerQ) &&
+            !ArabicTextHelper.containsNormalized(item.color, q) &&
+            !item.size.toLowerCase().contains(lowerQ) &&
+            !ArabicTextHelper.containsNormalized(
+              item.categoryName ?? '',
+              q,
+            )) {
           return false;
         }
       }

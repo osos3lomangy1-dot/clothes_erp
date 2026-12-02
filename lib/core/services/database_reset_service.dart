@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/app_database.dart';
+import 'app_update_service.dart';
 import 'local_backup_service.dart';
 
 class ResetResult {
@@ -316,16 +317,12 @@ class DatabaseResetService {
     );
     final script = '''
 @echo off
-timeout /t 1 /nobreak >nul
+ping -n 2 127.0.0.1 >nul
 start "" "$exe"
 del "%~f0"
 ''';
     await batFile.writeAsString(script);
-    await Process.start(
-      'cmd',
-      ['/c', batFile.path],
-      mode: ProcessStartMode.detached,
-    );
+    await AppUpdateService.launchBatSilently(batFile);
     exit(0);
   }
 }
