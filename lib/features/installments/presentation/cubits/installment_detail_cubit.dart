@@ -103,8 +103,10 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
     load();
   }
 
-  Future<void> load() async {
-    emit(state.copyWith(status: InstallmentDetailStatus.loading));
+  Future<void> load({bool silent = false}) async {
+    if (!silent && state.contract == null) {
+      emit(state.copyWith(status: InstallmentDetailStatus.loading));
+    }
 
     final contractRes = await _facade.getContract(contractId);
     if (contractRes.isLeft()) {
@@ -146,7 +148,7 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
     ));
   }
 
-  Future<void> refresh() => load();
+  Future<void> refresh() => load(silent: true);
 
   Future<bool> rescheduleContract({
     required int newInstallmentsCount,
@@ -171,9 +173,9 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
         emit(state.copyWith(isRescheduling: false, errorMessage: failure.message));
         return false;
       },
-      (_) {
+      (_) async {
         emit(state.copyWith(isRescheduling: false));
-        load();
+        await load(silent: true);
         return true;
       },
     );
@@ -198,9 +200,9 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
         emit(state.copyWith(isRescheduling: false, errorMessage: failure.message));
         return false;
       },
-      (_) {
+      (_) async {
         emit(state.copyWith(isRescheduling: false));
-        load();
+        await load(silent: true);
         return true;
       },
     );
@@ -226,8 +228,8 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
         emit(state.copyWith(errorMessage: failure.message));
         return false;
       },
-      (_) {
-        load();
+      (_) async {
+        await load(silent: true);
         return true;
       },
     );
@@ -255,8 +257,9 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
         emit(state.copyWith(isRescheduling: false, errorMessage: failure.message));
         return false;
       },
-      (_) {
-        load();
+      (_) async {
+        emit(state.copyWith(isRescheduling: false));
+        await load(silent: true);
         return true;
       },
     );

@@ -189,7 +189,7 @@ void main() {
     test('3. Waiver scenarios (7425-25=7400, waiver > interest, full waiver completion, post-reschedule waiver) with zero waiver cash_movements', () async {
       // 3a. 7,425 - 25 = 7,400 over 10 months + 3 payments (755, 750, 740)
       await seedSaleAndCustomer('w1', total: 600000);
-      final now = DateTime(2026, 6, 1);
+      final now = DateTime.now();
       final c1 = (await facade.createContract(
         saleId: 'sale_w1',
         customerId: 'cust_w1',
@@ -540,6 +540,65 @@ void main() {
       expect(builtNext.allocations[1].remainingPiasters, 5000);
       expect(builtNext.allocations[3].paidFromExcessPiasters, 0);
       expect(builtNext.allocations[3].remainingPiasters, 10000);
+    });
+
+    test('7. Mid-contract waiver after paying #1 and #2 preserves paid installments and reduces last unpaid installment', () async {
+      final start = DateTime(2026, 6, 1);
+      await seedSaleAndCustomer('mid_waiver', total: 40000);
+      final c = (await facade.createContract(
+        saleId: 'sale_mid_waiver',
+        customerId: 'cust_mid_waiver',
+        totalPiasters: 40000,
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 4,
+        startDate: start,
+        pin: pin,
+      )).getOrElse(() => throw StateError('mid_waiver create failed'));
+
+      // Pay #1 and #2 in full (10,000 each)
+      await facade.recordPayment(
+        contractId: c.id,
+        amountPiasters: 10000,
+        paymentMethod: 'cash',
+        paidAt: start.add(const Duration(days: 30)),
+        pin: pin,
+      );
+      await facade.recordPayment(
+        contractId: c.id,
+        amountPiasters: 10000,
+        paymentMethod: 'cash',
+        paidAt: start.add(const Duration(days: 60)),
+        pin: pin,
+      );
+
+      // Apply 5,000 waiver mid-contract (DateTime.now() > start + 60d? Wait: ensure waiver paidAt > earliest cash paidAt)
+      // Since start is 2026-06-01 and today is 2026-12-02, DateTime.now() is after start + 30d!
+      await facade.applyWaiverDiscount(
+        contractId: c.id,
+        waiverPiasters: 5000,
+        reason: 'سماح في منتصف العقد',
+        pin: pin,
+      );
+
+      final reloaded = (await facade.getContract(c.id)).getOrElse(() => throw StateError('mid_waiver reload'));
+      final pays = (await facade.listPayments(c.id)).getOrElse(() => []);
+      final built = InstallmentCalculator.buildScheduleWithReschedule(
+        contract: reloaded,
+        payments: pays,
+      );
+
+      expect(reloaded.remainingPiasters, 15000);
+      expect(built.schedule[0].amountPiasters, 10000);
+      expect(built.schedule[1].amountPiasters, 10000);
+      expect(built.allocations[0].isPaid, isTrue);
+      expect(built.allocations[1].isPaid, isTrue);
+      expect(built.allocations[0].paidFromExcessPiasters, 0);
+      expect(built.allocations[1].paidFromExcessPiasters, 0);
+      expect(built.schedule[2].amountPiasters, 10000);
+      expect(built.schedule[3].amountPiasters, 5000);
+      expect(built.allocations[3].remainingPiasters, 5000);
     });
   });
 }
