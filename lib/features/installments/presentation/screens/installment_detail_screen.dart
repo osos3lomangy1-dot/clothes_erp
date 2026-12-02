@@ -411,25 +411,36 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                             color: Colors.grey.shade600,
                           ),
                         ),
+                        if (cubit.state.customerPhone != null &&
+                            cubit.state.customerPhone!.isNotEmpty)
+                          _buildCopyablePhoneLabel(
+                            context,
+                            label: 'هاتف العميل',
+                            phone: cubit.state.customerPhone!,
+                          ),
                         if (contract.secondaryPhone != null &&
-                            contract.secondaryPhone!.isNotEmpty)
+                            contract.secondaryPhone!.trim().isNotEmpty)
+                          _buildCopyablePhoneLabel(
+                            context,
+                            label: 'رقم إضافي',
+                            phone: contract.secondaryPhone!.trim(),
+                          ),
+                        if (contract.guarantorName != null &&
+                            contract.guarantorName!.trim().isNotEmpty)
                           Text(
-                            'رقم إضافي: ${contract.secondaryPhone}',
+                            'الضامن: ${contract.guarantorName!.trim()}',
                             style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: 12,
                               color: Colors.grey.shade700,
                             ),
                           ),
-                        if (contract.guarantorName != null &&
-                            contract.guarantorName!.isNotEmpty)
-                          Text(
-                            'الضامن: ${contract.guarantorName}${contract.guarantorPhone != null && contract.guarantorPhone!.isNotEmpty ? ' (${contract.guarantorPhone})' : ''}',
-                            style: TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: 12,
-                              color: Colors.grey.shade700,
-                            ),
+                        if (contract.guarantorPhone != null &&
+                            contract.guarantorPhone!.trim().isNotEmpty)
+                          _buildCopyablePhoneLabel(
+                            context,
+                            label: 'هاتف الضامن',
+                            phone: contract.guarantorPhone!.trim(),
                           ),
                         if (contract.productDescription != null &&
                             contract.productDescription!.trim().isNotEmpty)
@@ -1314,6 +1325,12 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       customerId: contract.customerId,
     );
     if (!context.mounted) return;
+    final customerNameCtrl = TextEditingController(
+      text: cubit.state.customerName ?? '',
+    );
+    final customerPhoneCtrl = TextEditingController(
+      text: cubit.state.customerPhone ?? '',
+    );
     final productDescCtrl = TextEditingController(
       text: contract.productDescription ?? '',
     );
@@ -1321,131 +1338,230 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     final secPhoneCtrl = TextEditingController(text: contract.secondaryPhone ?? '');
     final gNameCtrl = TextEditingController(text: contract.guarantorName ?? '');
     final gPhoneCtrl = TextEditingController(text: contract.guarantorPhone ?? '');
+    String? customerNameError;
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text(
-          'بيانات العقد والسلعة والضامن',
-          style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
-        ),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: productDescCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'اسم المنتج / بيان السلعة (اختياري)',
-                    hintText: 'مثال: تكييف كاريير 1.5 حصان / طقم ملابس...',
-                    prefixIcon: Icon(Icons.inventory_2_outlined),
-                    border: OutlineInputBorder(),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text(
+            'بيانات العقد والسلعة والضامن',
+            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: customerNameCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'اسم العميل *',
+                      prefixIcon: const Icon(Icons.person_rounded),
+                      border: const OutlineInputBorder(),
+                      errorText: customerNameError,
+                    ),
+                    onChanged: (_) {
+                      if (customerNameError != null) {
+                        setDialogState(() => customerNameError = null);
+                      }
+                    },
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: notesCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'ملاحظات العقد (اختياري)',
-                    prefixIcon: Icon(Icons.notes_rounded),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: secPhoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: 'رقم هاتف إضافي للعميل (اختياري)',
-                    prefixIcon: Icon(Icons.phone_android_rounded),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                if (savedGuarantors.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  Text(
-                    'اختيار من الضامنين المسجلين سابقاً:',
-                    style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey.shade700,
+                  TextField(
+                    controller: customerPhoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'هاتف العميل الأساسي',
+                      prefixIcon: Icon(Icons.phone_rounded),
+                      border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: savedGuarantors.take(8).map((g) {
-                      final label = g.phone.isNotEmpty
-                          ? '${g.name} (${g.phone})'
-                          : g.name;
-                      return ActionChip(
-                        avatar: const Icon(Icons.verified_user_outlined, size: 14),
-                        label: Text(
-                          label,
-                          style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
-                        ),
-                        onPressed: () {
-                          gNameCtrl.text = g.name;
-                          gPhoneCtrl.text = g.phone;
-                        },
-                      );
-                    }).toList(),
+                  Text(
+                    'تعديل الاسم أو الهاتف الأساسي يحدّث ملف العميل في النظام بالكامل',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 11,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: productDescCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'اسم المنتج / بيان السلعة (اختياري)',
+                      hintText: 'مثال: تكييف كاريير 1.5 حصان / طقم ملابس...',
+                      prefixIcon: Icon(Icons.inventory_2_outlined),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notesCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'ملاحظات العقد (اختياري)',
+                      prefixIcon: Icon(Icons.notes_rounded),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: secPhoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'رقم هاتف إضافي للعميل (اختياري)',
+                      prefixIcon: Icon(Icons.phone_android_rounded),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (savedGuarantors.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'اختيار من الضامنين المسجلين سابقاً:',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: savedGuarantors.take(8).map((g) {
+                        final label = g.phone.isNotEmpty
+                            ? '${g.name} (${g.phone})'
+                            : g.name;
+                        return ActionChip(
+                          avatar: const Icon(Icons.verified_user_outlined, size: 14),
+                          label: Text(
+                            label,
+                            style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                          ),
+                          onPressed: () {
+                            gNameCtrl.text = g.name;
+                            gPhoneCtrl.text = g.phone;
+                          },
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: gNameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'اسم الضامن (اختياري)',
+                      prefixIcon: Icon(Icons.person_outline_rounded),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: gPhoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'رقم هاتف الضامن (اختياري)',
+                      prefixIcon: Icon(Icons.verified_user_outlined),
+                      border: OutlineInputBorder(),
+                    ),
                   ),
                 ],
-                const SizedBox(height: 12),
-                TextField(
-                  controller: gNameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'اسم الضامن (اختياري)',
-                    prefixIcon: Icon(Icons.person_outline_rounded),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: gPhoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: 'رقم هاتف الضامن (اختياري)',
-                    prefixIcon: Icon(Icons.verified_user_outlined),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                if (customerNameCtrl.text.trim().isEmpty) {
+                  setDialogState(() {
+                    customerNameError = 'اسم العميل لا يمكن أن يكون فارغاً';
+                  });
+                  return;
+                }
+                Navigator.of(ctx).pop(true);
+              },
+              child: const Text('حفظ', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('حفظ', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
-          ),
-        ],
       ),
     );
     if (saved == true && context.mounted) {
-      await cubit.updateContractContactInfo(
-        secondaryPhone: secPhoneCtrl.text.trim(),
-        guarantorName: gNameCtrl.text.trim(),
-        guarantorPhone: gPhoneCtrl.text.trim(),
-        productDescription: productDescCtrl.text.trim(),
-        contractNotes: notesCtrl.text.trim(),
+      final customerUpdated = await cubit.updateCustomerPrimaryContact(
+        name: customerNameCtrl.text.trim(),
+        phone: customerPhoneCtrl.text.trim(),
       );
+      if (customerUpdated && context.mounted) {
+        await cubit.updateContractContactInfo(
+          secondaryPhone: secPhoneCtrl.text.trim(),
+          guarantorName: gNameCtrl.text.trim(),
+          guarantorPhone: gPhoneCtrl.text.trim(),
+          productDescription: productDescCtrl.text.trim(),
+          contractNotes: notesCtrl.text.trim(),
+        );
+      }
     }
+    customerNameCtrl.dispose();
+    customerPhoneCtrl.dispose();
     productDescCtrl.dispose();
     notesCtrl.dispose();
     secPhoneCtrl.dispose();
     gNameCtrl.dispose();
     gPhoneCtrl.dispose();
+  }
+
+  Widget _buildCopyablePhoneLabel(
+    BuildContext context, {
+    required String label,
+    required String phone,
+  }) {
+    return Tooltip(
+      message: 'اضغط لنسخ الرقم',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: () {
+          Clipboard.setData(ClipboardData(text: phone));
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              const SnackBar(
+                content: Text('تم نسخ الرقم'),
+                duration: Duration(seconds: 2),
+              ),
+            );
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.copy_rounded,
+                size: 12,
+                color: Colors.grey.shade600,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '$label: $phone',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 12,
+                  color: Colors.grey.shade700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   double? _parseFlexibleDouble(String raw) {

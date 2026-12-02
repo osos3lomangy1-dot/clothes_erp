@@ -234,4 +234,21 @@ void main() {
     expect(find.text('200.00 ج.م'), findsOneWidget);
     expect(find.text('400.00 ج.م'), findsOneWidget);
   });
+
+  testWidgets(
+    '6. shows customer primary phone and guarantor phone even when guarantor name is empty',
+    (tester) async {
+      await facade.updateContractContactInfo(
+        contractId: contract.id,
+        guarantorName: '',
+        guarantorPhone: '01112223334',
+      );
+
+      await tester.pumpWidget(buildTestWidget());
+      await tester.pumpAndSettle();
+
+      expect(find.text('هاتف العميل: 01234567890'), findsOneWidget);
+      expect(find.text('هاتف الضامن: 01112223334'), findsOneWidget);
+    },
+  );
 }

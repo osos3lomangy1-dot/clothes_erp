@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../customers/domain/entities/customer_entity.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../domain/entities/customer_installment_entity.dart';
 import '../../domain/entities/installment_payment_entity.dart';
@@ -14,6 +15,7 @@ class InstallmentDetailState extends Equatable {
   final InstallmentDetailStatus status;
   final CustomerInstallmentEntity? contract;
   final String? customerName;
+  final String? customerPhone;
   final List<InstallmentScheduleEntry> schedule;
   final List<InstallmentScheduleAllocation> allocations;
   final List<InstallmentPaymentEntity> payments;
@@ -28,6 +30,7 @@ class InstallmentDetailState extends Equatable {
     this.status = InstallmentDetailStatus.initial,
     this.contract,
     this.customerName,
+    this.customerPhone,
     this.schedule = const [],
     this.allocations = const [],
     this.payments = const [],
@@ -43,6 +46,8 @@ class InstallmentDetailState extends Equatable {
     InstallmentDetailStatus? status,
     CustomerInstallmentEntity? contract,
     String? customerName,
+    String? customerPhone,
+    bool clearCustomerPhone = false,
     List<InstallmentScheduleEntry>? schedule,
     List<InstallmentScheduleAllocation>? allocations,
     List<InstallmentPaymentEntity>? payments,
@@ -57,6 +62,8 @@ class InstallmentDetailState extends Equatable {
       status: status ?? this.status,
       contract: contract ?? this.contract,
       customerName: customerName ?? this.customerName,
+      customerPhone:
+          clearCustomerPhone ? null : (customerPhone ?? this.customerPhone),
       schedule: schedule ?? this.schedule,
       allocations: allocations ?? this.allocations,
       payments: payments ?? this.payments,
@@ -76,6 +83,7 @@ class InstallmentDetailState extends Equatable {
         status,
         contract,
         customerName,
+        customerPhone,
         schedule,
         allocations,
         payments,
@@ -119,12 +127,18 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
 
     final contract = contractRes.getOrElse(() => throw Exception());
 
-    // Fetch customer name
+    // Fetch customer name & primary phone
     String? customerName;
+    String? customerPhone;
     final customerRes = await _customerRepo.getCustomerById(contract.customerId);
     customerRes.fold(
       (_) => null,
-      (cust) => customerName = cust?.name,
+      (cust) {
+        customerName = cust?.name;
+        if (cust != null && CustomerEntity.isRealPhoneValue(cust.phone)) {
+          customerPhone = cust.phone.trim();
+        }
+      },
     );
 
     // Fetch payments
@@ -140,6 +154,8 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
       status: InstallmentDetailStatus.success,
       contract: contract,
       customerName: customerName,
+      customerPhone: customerPhone,
+      clearCustomerPhone: customerPhone == null,
       schedule: built.schedule,
       allocations: built.allocations,
       payments: payments,
@@ -204,6 +220,51 @@ class InstallmentDetailCubit extends Cubit<InstallmentDetailState> {
         emit(state.copyWith(isRescheduling: false));
         await load(silent: true);
         return true;
+      },
+    );
+  }
+
+  Future<bool> updateCustomerPrimaryContact({
+    required String name,
+    required String phone,
+  }) async {
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty) {
+      emit(state.copyWith(errorMessage: 'اسم العميل لا يمكن أن يكون فارغاً'));
+      return false;
+    }
+    final contract = state.contract;
+    if (contract == null) {
+      emit(state.copyWith(errorMessage: 'لم يتم تحميل بيانات العقد'));
+      return false;
+    }
+    final customerRes = await _customerRepo.getCustomerById(contract.customerId);
+    return customerRes.fold(
+      (failure) {
+        emit(state.copyWith(errorMessage: failure.message));
+        return false;
+      },
+      (cust) async {
+        if (cust == null) {
+          emit(state.copyWith(errorMessage: 'تعذر العثور على ملف العميل'));
+          return false;
+        }
+        final trimmedPhone = phone.trim();
+        final nextPhone = trimmedPhone.isNotEmpty
+            ? trimmedPhone
+            : (cust.hasRealPhone
+                ? '${CustomerEntity.noPhonePrefix}${cust.id}'
+                : cust.phone);
+        final updateRes = await _customerRepo.updateCustomer(
+          cust.copyWith(name: trimmedName, phone: nextPhone),
+        );
+        return updateRes.fold(
+          (failure) {
+            emit(state.copyWith(errorMessage: failure.message));
+            return false;
+          },
+          (_) => true,
+        );
       },
     );
   }
