@@ -1780,7 +1780,7 @@ class ReceiptPdfService {
                         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                         children: [
                           pw.Text(
-                            'نسبة الفائدة المقررة:',
+                            'نسبة التقسيط المقررة:',
                             style: const pw.TextStyle(fontSize: 8),
                           ),
                           pw.Text(
@@ -1795,7 +1795,7 @@ class ReceiptPdfService {
                           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                           children: [
                             pw.Text(
-                              'إجمالي الفائدة المحسوبة:',
+                              'إجمالي زيادة التقسيط:',
                               style: const pw.TextStyle(fontSize: 8),
                             ),
                             pw.Text(

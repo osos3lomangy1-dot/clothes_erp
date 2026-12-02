@@ -89,9 +89,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     final handleBack = widget.onBack ?? () => Navigator.of(context).maybePop();
 
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): handleBack,
-      },
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): handleBack},
       child: Focus(
         autofocus: true,
         child: Scaffold(
@@ -128,166 +126,197 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     tooltip: 'رجوع للعقود',
                     onPressed: handleBack,
                   ),
-        title: Text(
-          'تفاصيل عقد التقسيط',
-          style: TextStyle(
-            fontFamily: 'Cairo',
-            fontWeight: FontWeight.bold,
-            fontSize: 18,
-            color: AppColors.onSurface,
-          ),
-        ),
-        actions: [
-          BlocBuilder<InstallmentDetailCubit, InstallmentDetailState>(
-            builder: (context, state) {
-              if (state.contract == null) return const SizedBox.shrink();
-              return IconButton(
-                icon: const Icon(Icons.print_outlined, color: AppColors.onSurface),
-                tooltip: 'طباعة العقد وجدول السداد',
-                onPressed: () async {
-                  final contract = state.contract!;
-                  final invoicesRepo = getIt<InvoicesRepository>();
-                  final invRes = await invoicesRepo.getInvoiceById(contract.saleId);
-                  InvoiceDetailsEntity? invoice = invRes.fold((_) => null, (i) => i);
+            title: Text(
+              'تفاصيل عقد التقسيط',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.bold,
+                fontSize: 18,
+                color: AppColors.onSurface,
+              ),
+            ),
+            actions: [
+              BlocBuilder<InstallmentDetailCubit, InstallmentDetailState>(
+                builder: (context, state) {
+                  if (state.contract == null) return const SizedBox.shrink();
+                  return IconButton(
+                    icon: const Icon(
+                      Icons.print_outlined,
+                      color: AppColors.onSurface,
+                    ),
+                    tooltip: 'طباعة العقد وجدول السداد',
+                    onPressed: () async {
+                      final contract = state.contract!;
+                      final invoicesRepo = getIt<InvoicesRepository>();
+                      final invRes = await invoicesRepo.getInvoiceById(
+                        contract.saleId,
+                      );
+                      InvoiceDetailsEntity? invoice = invRes.fold(
+                        (_) => null,
+                        (i) => i,
+                      );
 
-                  invoice ??= InvoiceDetailsEntity(
-                    id: contract.saleId,
-                    shortRef: contract.saleId.length >= 8
-                        ? contract.saleId.substring(0, 8).toUpperCase()
-                        : contract.saleId,
-                    date: contract.createdAt,
-                    cashierId: contract.createdBy,
-                    customerName: state.customerName,
-                    subtotal: contract.totalPiasters,
-                    total: contract.totalPiasters,
-                    paymentMethod: 'installment',
-                    items: [
-                      InvoiceItemDetailsEntity(
-                        id: contract.id,
-                        variantId: contract.id,
-                        productName: (contract.productDescription != null &&
-                                contract.productDescription!.trim().isNotEmpty)
-                            ? contract.productDescription!.trim()
-                            : 'سلع مشتراة بالتقسيط',
-                        color: '',
-                        size: '',
-                        qty: 1,
-                        price: contract.totalPiasters,
-                        lineTotal: contract.totalPiasters,
-                      ),
-                    ],
-                  );
+                      invoice ??= InvoiceDetailsEntity(
+                        id: contract.saleId,
+                        shortRef: contract.saleId.length >= 8
+                            ? contract.saleId.substring(0, 8).toUpperCase()
+                            : contract.saleId,
+                        date: contract.createdAt,
+                        cashierId: contract.createdBy,
+                        customerName: state.customerName,
+                        subtotal: contract.totalPiasters,
+                        total: contract.totalPiasters,
+                        paymentMethod: 'installment',
+                        items: [
+                          InvoiceItemDetailsEntity(
+                            id: contract.id,
+                            variantId: contract.id,
+                            productName:
+                                (contract.productDescription != null &&
+                                    contract.productDescription!
+                                        .trim()
+                                        .isNotEmpty)
+                                ? contract.productDescription!.trim()
+                                : 'سلع مشتراة بالتقسيط',
+                            color: '',
+                            size: '',
+                            qty: 1,
+                            price: contract.totalPiasters,
+                            lineTotal: contract.totalPiasters,
+                          ),
+                        ],
+                      );
 
-                  final customerResult = await getIt<CustomerRepository>()
-                      .getCustomerById(contract.customerId);
-                  final customer = customerResult.fold((_) => null, (c) => c);
+                      final customerResult = await getIt<CustomerRepository>()
+                          .getCustomerById(contract.customerId);
+                      final customer = customerResult.fold(
+                        (_) => null,
+                        (c) => c,
+                      );
 
-                  await ReceiptPdfService.printInstallmentContractReceipt(
-                    invoice: invoice,
-                    contract: contract,
-                    schedule: state.schedule,
-                    customer: customer,
+                      await ReceiptPdfService.printInstallmentContractReceipt(
+                        invoice: invoice,
+                        contract: contract,
+                        schedule: state.schedule,
+                        customer: customer,
+                      );
+                    },
                   );
                 },
+              ),
+              IconButton(
+                icon: const Icon(
+                  Icons.refresh_rounded,
+                  color: AppColors.onSurface,
+                ),
+                tooltip: 'تحديث',
+                onPressed: () => cubit.refresh(),
+              ),
+              const SizedBox(width: 8),
+            ],
+          ),
+          body: BlocConsumer<InstallmentDetailCubit, InstallmentDetailState>(
+            listener: (context, state) {
+              if (state.errorMessage != null &&
+                  state.errorMessage!.isNotEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(state.errorMessage!),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+              }
+            },
+            builder: (context, state) {
+              if (state.status == InstallmentDetailStatus.loading) {
+                return const Center(child: CircularProgressIndicator());
+              }
+
+              if (state.status == InstallmentDetailStatus.error ||
+                  state.contract == null) {
+                return Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        color: Colors.red,
+                        size: 48,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'خطأ: ${state.errorMessage ?? "تعذر تحميل تفاصيل العقد"}',
+                        style: TextStyle(fontFamily: 'Cairo', fontSize: 14),
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton(
+                        onPressed: () => cubit.load(),
+                        child: const Text('إعادة المحاولة'),
+                      ),
+                    ],
+                  ),
+                );
+              }
+
+              final contract = state.contract!;
+              final now = DateTime.now();
+              final computedStatus = contract.statusAt(now);
+              final canPay =
+                  computedStatus == 'active' ||
+                  computedStatus == 'overdue' ||
+                  computedStatus == 'legal_case';
+
+              return SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 20,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1200),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Header KPI & Customer Overview Card
+                        _buildHeaderCard(
+                          context,
+                          cubit,
+                          contract,
+                          state.customerName,
+                          computedStatus,
+                          state.payments,
+                          state.schedule,
+                        ),
+                        const SizedBox(height: 16),
+
+                        // Actions Bar
+                        _buildActionsBar(
+                          context,
+                          cubit,
+                          state,
+                          contract,
+                          canPay,
+                        ),
+                        const SizedBox(height: 20),
+
+                        // Schedule Table Section
+                        _buildScheduleSection(
+                          context,
+                          state.allocations,
+                          contract,
+                        ),
+                        const SizedBox(height: 20),
+
+                        // Payments Log Section
+                        _buildPaymentsLogSection(context, state.payments),
+                        const SizedBox(height: 24),
+                      ],
+                    ),
+                  ),
+                ),
               );
             },
           ),
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded, color: AppColors.onSurface),
-            tooltip: 'تحديث',
-            onPressed: () => cubit.refresh(),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: BlocConsumer<InstallmentDetailCubit, InstallmentDetailState>(
-        listener: (context, state) {
-          if (state.errorMessage != null && state.errorMessage!.isNotEmpty) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(state.errorMessage!),
-                backgroundColor: Colors.red,
-              ),
-            );
-          }
-        },
-        builder: (context, state) {
-          if (state.status == InstallmentDetailStatus.loading) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          if (state.status == InstallmentDetailStatus.error ||
-              state.contract == null) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(
-                    Icons.error_outline_rounded,
-                    color: Colors.red,
-                    size: 48,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'خطأ: ${state.errorMessage ?? "تعذر تحميل تفاصيل العقد"}',
-                    style: TextStyle(fontFamily: 'Cairo', fontSize: 14),
-                  ),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () => cubit.load(),
-                    child: const Text('إعادة المحاولة'),
-                  ),
-                ],
-              ),
-            );
-          }
-
-          final contract = state.contract!;
-          final now = DateTime.now();
-          final computedStatus = contract.statusAt(now);
-          final canPay =
-              computedStatus == 'active' ||
-              computedStatus == 'overdue' ||
-              computedStatus == 'legal_case';
-
-          return SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1200),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Header KPI & Customer Overview Card
-                    _buildHeaderCard(
-                      context,
-                      cubit,
-                      contract,
-                      state.customerName,
-                      computedStatus,
-                      state.payments,
-                      state.schedule,
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Actions Bar
-                    _buildActionsBar(context, cubit, state, contract, canPay),
-                    const SizedBox(height: 20),
-
-                    // Schedule Table Section
-                    _buildScheduleSection(context, state.allocations, contract),
-                    const SizedBox(height: 20),
-
-                    // Payments Log Section
-                    _buildPaymentsLogSection(context, state.payments),
-                    const SizedBox(height: 24),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
         ),
       ),
     );
@@ -465,16 +494,25 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                           ),
                         TextButton.icon(
                           style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
                             minimumSize: Size.zero,
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          onPressed: () =>
-                              _openEditContactInfoDialog(context, cubit, contract),
+                          onPressed: () => _openEditContactInfoDialog(
+                            context,
+                            cubit,
+                            contract,
+                          ),
                           icon: const Icon(Icons.edit_note_rounded, size: 16),
                           label: const Text(
                             'بيانات العقد والسلعة والضامن',
-                            style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 11.5,
+                            ),
                           ),
                         ),
                       ],
@@ -547,7 +585,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
             builder: (context, constraints) {
               final isWide = constraints.maxWidth > 850;
               final card1 = _buildMetricCard(
-                title: 'الإجمالي بعد الفائدة',
+                title: 'الإجمالي بالتقسيط',
                 value: '${Money(totalContractObligation).toDisplay()} ج.م',
                 icon: Icons.receipt_long_rounded,
                 iconColor: AppColors.onSurfaceVariant,
@@ -639,7 +677,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 ),
                 _buildMetaItem(
                   Icons.receipt_long_rounded,
-                  'أصل الفاتورة (قبل الفائدة)',
+                  'أصل الفاتورة (قبل التقسيط)',
                   '${Money(contract.totalPiasters).toDisplay()} ج.م',
                 ),
                 _buildMetaItem(
@@ -656,17 +694,19 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 ),
                 _buildMetaItem(
                   Icons.percent_rounded,
-                  'نسبة وقيمة الفائدة',
+                  'نسبة وزيادة التقسيط',
                   () {
                     if (contract.interestBp <= 0) {
-                      return '0% (بدون فائدة)';
+                      return '0% (بسعر الكاش)';
                     }
                     final pct = contract.interestBp / 100.0;
                     final pctStr = pct == pct.roundToDouble()
                         ? '${pct.toInt()}%'
                         : '${pct.toStringAsFixed(2)}%';
                     final interestAmt =
-                        (contract.principalPiasters * contract.interestBp / 10000)
+                        (contract.principalPiasters *
+                                contract.interestBp /
+                                10000)
                             .round();
                     return '$pctStr (${Money(interestAmt).toDisplay()} ج.م)';
                   }(),
@@ -866,7 +906,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               foregroundColor: AppColors.primary,
-              side: BorderSide(color: AppColors.primary.withValues(alpha: 0.45)),
+              side: BorderSide(
+                color: AppColors.primary.withValues(alpha: 0.45),
+              ),
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
@@ -889,12 +931,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
             ),
             onPressed: state.isRescheduling
                 ? null
-                : () => _openRescheduleDialog(
-                      context,
-                      cubit,
-                      state,
-                      contract,
-                    ),
+                : () => _openRescheduleDialog(context, cubit, state, contract),
           ),
         if (canPay)
           OutlinedButton.icon(
@@ -983,12 +1020,8 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 fontSize: 14,
               ),
             ),
-            onPressed: () => _openJudicialSettlementDialog(
-              context,
-              cubit,
-              state,
-              contract,
-            ),
+            onPressed: () =>
+                _openJudicialSettlementDialog(context, cubit, state, contract),
           ),
 
           // Option 2: إثبات تهرب / إعدام دين
@@ -1042,10 +1075,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
             style: OutlinedButton.styleFrom(
               foregroundColor: AppColors.error.withValues(alpha: 0.8),
               side: BorderSide(color: AppColors.error.withValues(alpha: 0.3)),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 20,
-                vertical: 14,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
@@ -1145,7 +1175,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
         SnackBar(
           backgroundColor: Colors.teal.shade700,
           content: Text(
-            'تم إغلاق العقد بالتسوية المبكرة بنجاح — سداد: ${Money(submission.settlementAmountPiasters).toDisplay()} ج.م | إعفاء فائدة: ${Money(submission.waivedInterestPiasters).toDisplay()} ج.م',
+            'تم إغلاق العقد بالتسوية المبكرة بنجاح — سداد: ${Money(submission.settlementAmountPiasters).toDisplay()} ج.م | إعفاء سداد مبكر: ${Money(submission.waivedInterestPiasters).toDisplay()} ج.م',
           ),
         ),
       );
@@ -1211,7 +1241,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     String? primaryPhone;
     String customerName = state.customerName ?? 'عميلنا العزيز';
     if (getIt.isRegistered<CustomerRepository>()) {
-      final res = await getIt<CustomerRepository>().getCustomerById(contract.customerId);
+      final res = await getIt<CustomerRepository>().getCustomerById(
+        contract.customerId,
+      );
       res.fold((_) {}, (c) {
         primaryPhone = c?.phone;
         if (c != null && c.name.trim().isNotEmpty) customerName = c.name;
@@ -1245,7 +1277,11 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
         builder: (ctx) => SimpleDialog(
           title: const Text(
             'اختر مستلم تذكير الواتساب',
-            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+            ),
           ),
           children: recipients
               .map(
@@ -1254,7 +1290,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                   child: Row(
                     children: [
                       Icon(
-                        r.isGuarantor ? Icons.verified_user_outlined : Icons.person_outline,
+                        r.isGuarantor
+                            ? Icons.verified_user_outlined
+                            : Icons.person_outline,
                         color: const Color(0xFF16A34A),
                         size: 20,
                       ),
@@ -1263,8 +1301,21 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(r.label, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13)),
-                            Text(r.phone, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                            Text(
+                              r.label,
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
+                            Text(
+                              r.phone,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey.shade600,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -1300,7 +1351,8 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       phone: chosen.phone,
       storeName: storeName,
       customerName: customerName,
-      dueAmountPiasters: nextAlloc?.remainingPiasters ?? contract.monthlyAmountPiasters,
+      dueAmountPiasters:
+          nextAlloc?.remainingPiasters ?? contract.monthlyAmountPiasters,
       dueDate: nextAlloc?.entry.dueDate ?? contract.nextDueDate,
       isOverdue: isOverdue,
       overduePiasters: isOverdue
@@ -1335,9 +1387,13 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       text: contract.productDescription ?? '',
     );
     final notesCtrl = TextEditingController(text: contract.contractNotes ?? '');
-    final secPhoneCtrl = TextEditingController(text: contract.secondaryPhone ?? '');
+    final secPhoneCtrl = TextEditingController(
+      text: contract.secondaryPhone ?? '',
+    );
     final gNameCtrl = TextEditingController(text: contract.guarantorName ?? '');
-    final gPhoneCtrl = TextEditingController(text: contract.guarantorPhone ?? '');
+    final gPhoneCtrl = TextEditingController(
+      text: contract.guarantorPhone ?? '',
+    );
     String? customerNameError;
     final saved = await showDialog<bool>(
       context: context,
@@ -1345,7 +1401,11 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
         builder: (ctx, setDialogState) => AlertDialog(
           title: const Text(
             'بيانات العقد والسلعة والضامن',
-            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+            ),
           ),
           content: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460),
@@ -1437,10 +1497,16 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                             ? '${g.name} (${g.phone})'
                             : g.name;
                         return ActionChip(
-                          avatar: const Icon(Icons.verified_user_outlined, size: 14),
+                          avatar: const Icon(
+                            Icons.verified_user_outlined,
+                            size: 14,
+                          ),
                           label: Text(
                             label,
-                            style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 11,
+                            ),
                           ),
                           onPressed: () {
                             gNameCtrl.text = g.name;
@@ -1488,7 +1554,13 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 }
                 Navigator.of(ctx).pop(true);
               },
-              child: const Text('حفظ', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+              child: const Text(
+                'حفظ',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
           ],
         ),
@@ -1543,11 +1615,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.copy_rounded,
-                size: 12,
-                color: Colors.grey.shade600,
-              ),
+              Icon(Icons.copy_rounded, size: 12, color: Colors.grey.shade600),
               const SizedBox(width: 4),
               Text(
                 '$label: $phone',
@@ -1600,7 +1668,11 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
         builder: (ctx, setDlgState) => AlertDialog(
           title: const Text(
             'خصم سماح / جبر مبلغ من المتبقي',
-            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+            ),
           ),
           content: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 440),
@@ -1610,12 +1682,18 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
               children: [
                 Text(
                   'المتبقي الحالي: ${Money(contract.remainingPiasters).toDisplay()} ج.م (لا يدخل الدرج)',
-                  style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade700),
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    color: Colors.grey.shade700,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: amountCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   autofocus: true,
                   decoration: const InputDecoration(
                     labelText: 'مبلغ الخصم (ج.م)',
@@ -1703,7 +1781,13 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 }
                 Navigator.of(ctx).pop(true);
               },
-              child: const Text('تطبيق الخصم', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+              child: const Text(
+                'تطبيق الخصم',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
           ],
         ),
@@ -1750,7 +1834,8 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     final entry = alloc.entry;
     final isPinRequired = getIt.isRegistered<ManagerPinService>()
         ? await getIt<ManagerPinService>().isPinRequired()
-        : (await getIt<FeatureGate>().getMeta('installments.pin.require')) != '0';
+        : (await getIt<FeatureGate>().getMeta('installments.pin.require')) !=
+              '0';
     if (!context.mounted) return;
 
     final submission = await showDialog<DeferInstallmentSubmission>(
@@ -1792,7 +1877,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     String? phone;
     String customerName = state.customerName ?? 'عميل';
     if (getIt.isRegistered<CustomerRepository>()) {
-      final res = await getIt<CustomerRepository>().getCustomerById(contract.customerId);
+      final res = await getIt<CustomerRepository>().getCustomerById(
+        contract.customerId,
+      );
       res.fold((_) {}, (c) {
         phone = c?.phone;
         if (c != null && c.name.trim().isNotEmpty) customerName = c.name;
@@ -1828,7 +1915,8 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     final isPinRequired = getIt.isRegistered<ManagerPinService>()
         ? await getIt<ManagerPinService>().isPinRequired()
         : (await featureGate.getMeta('installments.pin.require')) != '0';
-    var hasPin = !isPinRequired ||
+    var hasPin =
+        !isPinRequired ||
         (getIt.isRegistered<ManagerPinService>()
             ? await getIt<ManagerPinService>().isPinSet()
             : true);
@@ -1840,7 +1928,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
         builder: (dialogCtx, setDlgState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           title: const Text(
             'تأكيد إلغاء العقد',
             style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
@@ -1925,7 +2015,10 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                           ),
                           const SizedBox(height: 8),
                           OutlinedButton.icon(
-                            icon: const Icon(Icons.lock_reset_rounded, size: 16),
+                            icon: const Icon(
+                              Icons.lock_reset_rounded,
+                              size: 16,
+                            ),
                             label: const Text(
                               'تعيين كلمة سر المدير الآن',
                               style: TextStyle(
@@ -1934,8 +2027,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                               ),
                             ),
                             onPressed: () async {
-                              final savedPin =
-                                  await _showSetManagerPinDialog(dialogCtx);
+                              final savedPin = await _showSetManagerPinDialog(
+                                dialogCtx,
+                              );
                               if (savedPin != null && dialogCtx.mounted) {
                                 setDlgState(() {
                                   hasPin = true;
@@ -1987,8 +2081,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
               onPressed: (isPinRequired && !hasPin)
                   ? null
                   : () async {
-                      final pin =
-                          isPinRequired ? pinController.text.trim() : '';
+                      final pin = isPinRequired
+                          ? pinController.text.trim()
+                          : '';
                       if (isPinRequired && pin.isEmpty) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
@@ -2094,7 +2189,8 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 }
                 String userId = 'admin';
                 if (getIt.isRegistered<AuthLocalDataSource>()) {
-                  final user = await getIt<AuthLocalDataSource>().getCachedUser();
+                  final user = await getIt<AuthLocalDataSource>()
+                      .getCachedUser();
                   userId = user?.id ?? 'admin';
                 }
                 final res = await getIt<ManagerPinService>().setPin(
@@ -2391,7 +2487,8 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                         '—',
                         style: TextStyle(color: Colors.grey.shade400),
                       );
-                    } else if (isExcessOnlyPartial || alloc.isPaidOnlyFromExcess) {
+                    } else if (isExcessOnlyPartial ||
+                        alloc.isPaidOnlyFromExcess) {
                       final paidDateStr = DateFormat(
                         'yyyy/MM/dd',
                       ).format(alloc.paidAt!);
@@ -2625,7 +2722,11 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(statusIcon, size: 14, color: statusColor),
+                                    Icon(
+                                      statusIcon,
+                                      size: 14,
+                                      color: statusColor,
+                                    ),
                                     const SizedBox(width: 4),
                                     Text(
                                       statusLabel,
@@ -2642,7 +2743,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                               if (entry.isDeferred) ...[
                                 const SizedBox(width: 6),
                                 Tooltip(
-                                  message: entry.deferralReason ?? 'تم ترحيل هذا القسط',
+                                  message:
+                                      entry.deferralReason ??
+                                      'تم ترحيل هذا القسط',
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 8,
@@ -2651,7 +2754,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                                     decoration: BoxDecoration(
                                       color: Colors.amber.shade50,
                                       borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: Colors.amber.shade400),
+                                      border: Border.all(
+                                        color: Colors.amber.shade400,
+                                      ),
                                     ),
                                     child: Text(
                                       'مرحّل',
@@ -2805,12 +2910,13 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     payment.paymentMethod == 'waiver';
                 final isEarlySettlement =
                     payment.receiptNumber == 'EARLY_SETTLEMENT';
-                final hasEarlySettlement =
-                    payments.any((p) => p.receiptNumber == 'EARLY_SETTLEMENT');
+                final hasEarlySettlement = payments.any(
+                  (p) => p.receiptNumber == 'EARLY_SETTLEMENT',
+                );
                 final payMethodAr = isWaiver
                     ? (hasEarlySettlement
-                        ? 'إعفاء فائدة (لا يدخل الدرج)'
-                        : 'خصم سماح / جبر (لا يدخل الدرج)')
+                          ? 'إعفاء زيادة تقسيط (لا يدخل الدرج)'
+                          : 'خصم سماح / جبر (لا يدخل الدرج)')
                     : payment.paymentMethod == 'cash'
                     ? 'نقدي'
                     : payment.paymentMethod == 'card'
@@ -2840,8 +2946,8 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     : Icons.check_circle_rounded;
                 final String titleText = isWaiver
                     ? (hasEarlySettlement
-                        ? 'إعفاء فائدة سداد مبكر'
-                        : 'خصم سماح / جبر: ${Money(payment.amountPiasters).toDisplay()} ج.م')
+                          ? 'إعفاء سداد مبكر'
+                          : 'خصم سماح / جبر: ${Money(payment.amountPiasters).toDisplay()} ج.م')
                     : isEarlySettlement
                     ? 'سداد مبكر / تسوية نهائية: ${Money(payment.amountPiasters).toDisplay()} ج.م'
                     : isDownPayment
@@ -3315,9 +3421,13 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
         ? await getIt<ManagerPinService>().isPinRequired()
         : (await featureGate.getMeta('installments.pin.require')) != '0';
 
-    final remainingPounds = (contract.remainingPiasters / 100).toStringAsFixed(2);
+    final remainingPounds = (contract.remainingPiasters / 100).toStringAsFixed(
+      2,
+    );
     final amountCtrl = TextEditingController(text: remainingPounds);
-    final notesCtrl = TextEditingController(text: 'تحصيل وتسوية قضائية (تم التخليص بالقسم/المحكمة)');
+    final notesCtrl = TextEditingController(
+      text: 'تحصيل وتسوية قضائية (تم التخليص بالقسم/المحكمة)',
+    );
     final pinCtrl = TextEditingController();
     String paymentMethod = 'cash';
 
@@ -3328,7 +3438,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       barrierDismissible: false,
       builder: (dialogCtx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           title: Row(
             children: [
               Container(
@@ -3337,13 +3449,21 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                   color: const Color(0xFFECFDF5),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(Icons.gavel_rounded, color: AppColors.success, size: 22),
+                child: const Icon(
+                  Icons.gavel_rounded,
+                  color: AppColors.success,
+                  size: 22,
+                ),
               ),
               const SizedBox(width: 10),
               const Expanded(
                 child: Text(
                   'تحصيل وتسوية قضائية (تم التخليص)',
-                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
                 ),
               ),
             ],
@@ -3367,12 +3487,19 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                       children: [
                         Text(
                           'العميل: ${state.customerName ?? "—"}',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           'إجمالي المتبقي بالقضية: ${Money(contract.remainingPiasters).toDisplay()} ج.م',
-                          style: const TextStyle(color: AppColors.error, fontWeight: FontWeight.bold, fontSize: 13),
+                          style: const TextStyle(
+                            color: AppColors.error,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
                         ),
                       ],
                     ),
@@ -3380,7 +3507,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                   const SizedBox(height: 16),
                   TextField(
                     controller: amountCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     decoration: const InputDecoration(
                       labelText: 'المبلغ المحصل فعلياً (ج.م) *',
                       border: OutlineInputBorder(),
@@ -3388,7 +3517,10 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  const Text('طريقة التحصيل:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const Text(
+                    'طريقة التحصيل:',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
                   const SizedBox(height: 6),
                   Row(
                     children: [
@@ -3443,10 +3575,15 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.success,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
               icon: const Icon(Icons.check_circle_rounded, size: 18),
-              label: const Text('إثبات التحصيل والتسوية', style: TextStyle(fontWeight: FontWeight.bold)),
+              label: const Text(
+                'إثبات التحصيل والتسوية',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
               onPressed: () {
                 final text = amountCtrl.text.trim();
                 final val = double.tryParse(text);
@@ -3467,7 +3604,8 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     if (confirmed == true && context.mounted) {
       final collectedPounds = double.tryParse(amountCtrl.text.trim()) ?? 0;
       final collectedPiasters = (collectedPounds * 100).round();
-      final waivedPiasters = (contract.remainingPiasters - collectedPiasters).clamp(0, contract.remainingPiasters);
+      final waivedPiasters = (contract.remainingPiasters - collectedPiasters)
+          .clamp(0, contract.remainingPiasters);
 
       final ok = await cubit.settleEarly(
         waivedInterestPiasters: waivedPiasters,
@@ -3502,7 +3640,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: AppColors.error,
-            content: Text(cubit.state.errorMessage ?? 'تعذر إتمام التسوية القضائية'),
+            content: Text(
+              cubit.state.errorMessage ?? 'تعذر إتمام التسوية القضائية',
+            ),
           ),
         );
       }
@@ -3532,7 +3672,9 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
         ? await getIt<ManagerPinService>().isPinRequired()
         : (await featureGate.getMeta('installments.pin.require')) != '0';
 
-    final reasonCtrl = TextEditingController(text: 'تهرب من السداد / تعذر التحصيل القضائي');
+    final reasonCtrl = TextEditingController(
+      text: 'تهرب من السداد / تعذر التحصيل القضائي',
+    );
     final pinCtrl = TextEditingController();
 
     if (!context.mounted) return;
@@ -3550,13 +3692,21 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 color: const Color(0xFFFEF2F2),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.block_rounded, color: AppColors.error, size: 22),
+              child: const Icon(
+                Icons.block_rounded,
+                color: AppColors.error,
+                size: 22,
+              ),
             ),
             const SizedBox(width: 10),
             const Expanded(
               child: Text(
                 'إثبات تهرب / إعدام دين العقد',
-                style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
               ),
             ),
           ],
@@ -3572,21 +3722,30 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 decoration: BoxDecoration(
                   color: const Color(0xFFFEF2F2),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
+                  border: Border.all(
+                    color: AppColors.error.withValues(alpha: 0.3),
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
                       'تحذير هام:',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.error),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.error,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     Text(
                       '• سيتم إعدام الرصيد المتبقي (${Money(contract.remainingPiasters).toDisplay()} ج.م) كخسارة.\n'
                       '• سيتم إدراج العميل تلقائياً في "القائمة المحظورة" في النظام.\n'
                       '• تُقفل حالة العقد نهائياً كـ "دين معدوم (تهرب)".',
-                      style: const TextStyle(fontSize: 12.5, height: 1.5, color: Color(0xFF7F1D1D)),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        height: 1.5,
+                        color: Color(0xFF7F1D1D),
+                      ),
                     ),
                   ],
                 ),
@@ -3624,10 +3783,15 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.error,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
             ),
             icon: const Icon(Icons.delete_forever_rounded, size: 18),
-            label: const Text('تأكيد إعدام الدين والحظر', style: TextStyle(fontWeight: FontWeight.bold)),
+            label: const Text(
+              'تأكيد إعدام الدين والحظر',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
             onPressed: () => Navigator.of(dialogCtx).pop(true),
           ),
         ],
@@ -3643,14 +3807,18 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
       if (success) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('تم إثبات التهرب وإعدام الدين وإدراج العميل في القائمة المحظورة'),
+            content: Text(
+              'تم إثبات التهرب وإعدام الدين وإدراج العميل في القائمة المحظورة',
+            ),
             backgroundColor: AppColors.error,
           ),
         );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(cubit.state.errorMessage ?? 'تعذر إتمام عملية إعدام الدين'),
+            content: Text(
+              cubit.state.errorMessage ?? 'تعذر إتمام عملية إعدام الدين',
+            ),
             backgroundColor: AppColors.error,
           ),
         );

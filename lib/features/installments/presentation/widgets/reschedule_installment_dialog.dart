@@ -520,8 +520,8 @@ class _RescheduleInstallmentDialogState
                       ),
                       decoration: InputDecoration(
                         labelText: _feeIsPercent
-                            ? 'نسبة رسوم/فائدة التمديد (%)'
-                            : 'رسوم/فائدة تمديد إضافية (اختياري)',
+                            ? 'نسبة رسوم التمديد (%)'
+                            : 'رسوم تمديد إضافية (اختياري)',
                         suffixText: _feeIsPercent ? '%' : 'ج.م',
                         helperText: 'الافتراضي 0 بدون أي زيادة',
                         prefixIcon: const Icon(Icons.add_card_rounded),

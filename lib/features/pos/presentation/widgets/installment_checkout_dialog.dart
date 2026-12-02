@@ -304,7 +304,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
       case InstallmentInterestModel.percentMonthly:
         return 'نسبة شهرية ($interestPct% شهرياً)';
       case InstallmentInterestModel.fixed:
-        return 'مبلغ فائدة ثابت ($interestPct ج.م)';
+        return 'زيادة تقسيط ثابتة ($interestPct ج.م)';
     }
   }
 
@@ -385,7 +385,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
           double.tryParse(_normalizeDigits(_customInterestPctCtrl.text));
       if (interest == null || interest < 0 || interest > 200) {
         _showValidationError(
-          'نسبة الفائدة يجب أن تكون بين 0% و 200%',
+          'نسبة التقسيط يجب أن تكون بين 0% و 200%',
           targetKey: _monthsKey,
         );
         return;
@@ -768,7 +768,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                       .map((p) => DropdownMenuItem(
                             value: p,
                             child: Text(
-                              '${p.name} (${p.durationMonths} شهور - فائدة ${p.interestBp / 100}%)',
+                              '${p.name} (${p.durationMonths} شهور - نسبة ${p.interestBp / 100}%)',
                               style: const TextStyle(fontFamily: 'Cairo'),
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -811,9 +811,9 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                         controller: _customInterestPctCtrl,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         decoration: InputDecoration(
-                          labelText: 'نسبة الفائدة (%)',
+                          labelText: 'نسبة التقسيط (%)',
                           labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
-                          helperText: '0% بدون فوائد',
+                          helperText: '0% بسعر الكاش',
                           helperStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 10),
                           prefixIcon: const Icon(Icons.percent_rounded, size: 20),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -883,7 +883,7 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                 isExpanded: true,
                 initialValue: _selectedModel,
                 decoration: InputDecoration(
-                  labelText: 'نموذج الفائدة',
+                  labelText: 'نظام التقسيط',
                   labelStyle: const TextStyle(fontFamily: 'Cairo'),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   prefixIcon: const Icon(Icons.percent_rounded),
@@ -989,12 +989,12 @@ class _InstallmentCheckoutDialogState extends State<InstallmentCheckoutDialog> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Expanded(
-                          child: Text('الفائدة المحسوبة:', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade600)),
+                          child: Text('زيادة التقسيط:', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade600)),
                         ),
                         Text(
                           totalInterestPiasters > 0
                               ? '${Money(totalInterestPiasters).toDisplay()} ج.م ($effectiveInterestPct%)'
-                              : '0.00 ج.م (بدون فوائد)',
+                              : '0.00 ج.م (بسعر الكاش)',
                           style: TextStyle(
                             fontFamily: 'Cairo',
                             fontSize: 12,

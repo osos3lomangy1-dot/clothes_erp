@@ -1140,7 +1140,7 @@ void main() {
         preview.issues.any(
           (i) =>
               i.severity == ExcelIssueSeverity.warning &&
-              i.message.contains('نسبة الفائدة أقل من 1%'),
+              i.message.contains('نسبة التقسيط أقل من 1%'),
         ),
         isTrue,
       );

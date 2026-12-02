@@ -103,7 +103,7 @@ class InstallmentsFacadeImpl
       return const Left(ServerFailure('الدفعة المقدمة لا يمكن أن تكون سالبة'));
     }
     if (interestBp < 0 || interestBp > 10000) {
-      return const Left(ServerFailure('نسبة الفائدة غير صالحة'));
+      return const Left(ServerFailure('نسبة التقسيط غير صالحة'));
     }
 
     final planId = const Uuid().v4();
@@ -334,7 +334,7 @@ class InstallmentsFacadeImpl
       return const Left(ServerFailure('مدة العقد يجب أن تكون بين شهر و 120 شهراً'));
     }
     if (interestBp < 0 || interestBp > 10000) {
-      return const Left(ServerFailure('نسبة الفائدة غير صالحة'));
+      return const Left(ServerFailure('نسبة التقسيط غير صالحة'));
     }
 
     // Verify Sale exists
@@ -2092,7 +2092,7 @@ class InstallmentsFacadeImpl
       return const Left(ServerFailure('طريقة الدفع غير صالحة'));
     }
     if (waivedInterestPiasters < 0) {
-      return const Left(ServerFailure('مبلغ إعفاء الفائدة لا يمكن أن يكون سالباً'));
+      return const Left(ServerFailure('مبلغ إعفاء زيادة التقسيط لا يمكن أن يكون سالباً'));
     }
 
     final branchId = await _branchProvider.getBranchId();
@@ -2107,8 +2107,8 @@ class InstallmentsFacadeImpl
     final cashPaymentId = const Uuid().v4();
     final waiverPaymentId = const Uuid().v4();
     final waiverNote = notes != null && notes.trim().isNotEmpty
-        ? 'إعفاء فائدة سداد مبكر — ${notes.trim()}'
-        : 'إعفاء فائدة سداد مبكر';
+        ? 'إعفاء سداد مبكر — ${notes.trim()}'
+        : 'إعفاء سداد مبكر';
     final cashNote = notes != null && notes.trim().isNotEmpty
         ? 'سداد مبكر / تسوية نهائية — ${notes.trim()}'
         : 'سداد مبكر / تسوية نهائية للعقد';
@@ -2163,7 +2163,7 @@ class InstallmentsFacadeImpl
 
           if (waivedInterestPiasters > maxWaivableInterest) {
             throw _WaiverConflictException(
-              'مبلغ الإعفاء يتجاوز الفائدة المتبقية المسموح بإعفائها (${(maxWaivableInterest / 100).toStringAsFixed(2)} ج.م)',
+              'مبلغ الإعفاء يتجاوز زيادة التقسيط المتبقية المسموح بإعفائها (${(maxWaivableInterest / 100).toStringAsFixed(2)} ج.م)',
             );
           }
 

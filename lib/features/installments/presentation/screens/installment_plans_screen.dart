@@ -92,7 +92,7 @@ class _InstallmentPlansViewState extends State<_InstallmentPlansView> {
                 color: AppColors.onSurface,),
             ),
             Text(
-              'تعريف الشروط، مدد السداد، ونسب الفوائد',
+              'تعريف الشروط، مدد السداد، ونسب التقسيط',
               style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey.shade600),
             ),
           ],
@@ -154,7 +154,7 @@ class _InstallmentPlansViewState extends State<_InstallmentPlansView> {
               icon: Icons.playlist_add_rounded,
               title: 'لا توجد خطط تقسيط معرفة حتى الآن',
               subtitle:
-                  'أنشئ خطط تقسيط مرنة (مثل: 6 أشهر بدون فوائد، 12 شهر بفائدة 10%)',
+                  'أنشئ خطط تقسيط مرنة (مثل: 6 أشهر بدون زيادة، 12 شهر بنسبة تقسيط 10%)',
               actionLabel: 'إضافة أول خطة',
               onAction: () => _showPlanDialog(context, cubit),
             );
@@ -390,7 +390,7 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
                 decoration: InputDecoration(
                   labelText: 'اسم الخطة (مثال: خطة 6 أشهر)',
                   labelStyle: TextStyle(fontFamily: 'Cairo'),
-                  hintText: 'مثال: تقسيط 6 شهور بدون فوائد',
+                  hintText: 'مثال: تقسيط 6 شهور بسعر الكاش',
                   hintStyle: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade400),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   prefixIcon: const Icon(Icons.bookmark_border_rounded),
@@ -512,7 +512,7 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'خطة بدون فوائد (0% تقسيط بسعر الكاش)',
+                            'خطة بدون زيادة (0% تقسيط بسعر الكاش)',
                             style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold,
                               fontSize: 12,
                               color: _isZeroInterest ? AppColors.success : AppColors.onSurface,),
@@ -547,7 +547,7 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
                   controller: _interestPercentController,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
-                    labelText: 'نسبة الفائدة (%)',
+                    labelText: 'نسبة التقسيط (%)',
                     labelStyle: TextStyle(fontFamily: 'Cairo'),
                     helperText: 'نسبة مئوية من أصل المبلغ الممول (مثال: 5 = 5%، 10 = 10%)',
                     helperStyle: TextStyle(fontFamily: 'Cairo', fontSize: 11),
@@ -633,9 +633,9 @@ class _PlanFormDialogState extends State<_PlanFormDialog> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('قيمة الفائدة ($interestPct%):', style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey.shade700)),
+                        Text('زيادة التقسيط ($interestPct%):', style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey.shade700)),
                         Text(
-                          interestAmount > 0 ? '+${interestAmount.toStringAsFixed(2)} ج.م' : '0.00 ج.م (بدون فائدة)',
+                          interestAmount > 0 ? '+${interestAmount.toStringAsFixed(2)} ج.م' : '0.00 ج.م (بسعر الكاش)',
                           style: TextStyle(fontFamily: 'Cairo', fontSize: 11,
                             fontWeight: FontWeight.bold,
                             color: interestAmount > 0 ? AppColors.warning : AppColors.success,),
@@ -853,7 +853,7 @@ class _PlanCard extends StatelessWidget {
               ),
               _buildPlanBadge(
                 Icons.percent_rounded,
-                isZeroInterest ? 'بدون فوائد (0%)' : 'الفائدة: $interestPct%',
+                isZeroInterest ? 'بسعر الكاش (0%)' : 'نسبة التقسيط: $interestPct%',
                 isZeroInterest ? const Color(0xFFDCFCE7) : const Color(0xFFFFF7ED),
                 isZeroInterest ? AppColors.success : const Color(0xFFC2410C),
               ),

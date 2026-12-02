@@ -57,7 +57,7 @@ void main() {
         // Verify custom mode UI elements are displayed
         expect(find.text('تفاصيل البيع بالتقسيط'), findsOneWidget);
         expect(find.text('مدة التقسيط (شهور) *'), findsOneWidget);
-        expect(find.text('نسبة الفائدة (%)'), findsOneWidget);
+        expect(find.text('نسبة التقسيط (%)'), findsOneWidget);
         expect(find.textContaining('لا توجد خطط تقسيط مسبقة'), findsOneWidget);
 
         // Verify live financial preview
@@ -134,7 +134,7 @@ void main() {
 
         // Now custom duration and interest fields should appear
         expect(find.text('مدة التقسيط (شهور) *'), findsOneWidget);
-        expect(find.text('نسبة الفائدة (%)'), findsOneWidget);
+        expect(find.text('نسبة التقسيط (%)'), findsOneWidget);
       },
     );
   });

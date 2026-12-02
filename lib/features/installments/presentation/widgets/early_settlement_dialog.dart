@@ -139,9 +139,9 @@ class _EarlySettlementDialogState extends State<EarlySettlementDialog> {
     if (custom.isNotEmpty) return custom;
     switch (_mode) {
       case EarlySettlementMode.fullWaiver:
-        return 'إعفاء كامل من الفائدة (سداد كاش خلال ${calc.elapsedDays} يوم)';
+        return 'إعفاء كامل من زيادة التقسيط (سداد كاش خلال ${calc.elapsedDays} يوم)';
       case EarlySettlementMode.proportionalMonths:
-        return 'احتساب فائدة $_usedMonths شهر من أصل ${widget.contract.durationMonths} شهور';
+        return 'احتساب زيادة $_usedMonths شهر من أصل ${widget.contract.durationMonths} شهور';
       case EarlySettlementMode.alternatePlan:
         return 'تطبيق نسبة خطة "${_selectedAlternatePlan?.name ?? ''}"';
       case EarlySettlementMode.customWaiver:
@@ -208,7 +208,7 @@ class _EarlySettlementDialogState extends State<EarlySettlementDialog> {
                   style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 17),
                 ),
                 Text(
-                  'إغلاق العقد بالكامل مع إعادة حساب أو إعفاء الفائدة',
+                  'إغلاق العقد بالكامل مع إعادة حساب أو إعفاء زيادة التقسيط',
                   style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey),
                 ),
               ],
@@ -239,7 +239,7 @@ class _EarlySettlementDialogState extends State<EarlySettlementDialog> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'مضى ${calc.elapsedDays} يوم فقط منذ الشراء (ضمن فترة السماح 14 يوماً) — تم اختيار الإعفاء الكامل من الفائدة تلقائياً.',
+                          'مضى ${calc.elapsedDays} يوم فقط منذ الشراء (ضمن فترة السماح 14 يوماً) — تم اختيار الإعفاء الكامل من زيادة التقسيط تلقائياً.',
                           style: TextStyle(
                             fontFamily: 'Cairo',
                             fontSize: 12,
@@ -254,7 +254,7 @@ class _EarlySettlementDialogState extends State<EarlySettlementDialog> {
 
               // Settlement Mode Selection
               const Text(
-                'طريقة تسوية الفائدة:',
+                'طريقة تسوية زيادة التقسيط:',
                 style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
               ),
               const SizedBox(height: 8),
@@ -264,7 +264,7 @@ class _EarlySettlementDialogState extends State<EarlySettlementDialog> {
                 children: [
                   _modeChip(
                     mode: EarlySettlementMode.fullWaiver,
-                    label: 'إعفاء كامل (بدون فائدة)',
+                    label: 'إعفاء كامل (بسعر الكاش)',
                     icon: Icons.money_off_csred_rounded,
                   ),
                   _modeChip(
@@ -357,7 +357,7 @@ class _EarlySettlementDialogState extends State<EarlySettlementDialog> {
                 DropdownButtonFormField<InstallmentPlanEntity>(
                   initialValue: _selectedAlternatePlan,
                   decoration: InputDecoration(
-                    labelText: 'اختر الخطة البديلة لحساب الفائدة',
+                    labelText: 'اختر الخطة البديلة لحساب زيادة التقسيط',
                     labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     prefixIcon: const Icon(Icons.view_timeline_outlined),
@@ -366,7 +366,7 @@ class _EarlySettlementDialogState extends State<EarlySettlementDialog> {
                       .map((p) => DropdownMenuItem(
                             value: p,
                             child: Text(
-                              '${p.name} (${p.durationMonths} شهور - فائدة ${p.interestBp / 100}%)',
+                              '${p.name} (${p.durationMonths} شهور - نسبة ${p.interestBp / 100}%)',
                               style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
                             ),
                           ))
@@ -381,7 +381,7 @@ class _EarlySettlementDialogState extends State<EarlySettlementDialog> {
                   controller: _customWaiverCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
-                    labelText: 'مبلغ الفائدة المُعفى (بالجنيه)',
+                    labelText: 'مبلغ الإعفاء (بالجنيه)',
                     labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
                     helperText:
                         'الحد الأقصى للإعفاء: ${Money(calc.maxWaivableInterestPiasters).toDisplay()} ج.م (لحماية أصل المبلغ)',
@@ -410,22 +410,22 @@ class _EarlySettlementDialogState extends State<EarlySettlementDialog> {
                     ),
                     const SizedBox(height: 5),
                     _summaryRow(
-                      'أصل المبلغ المموَّل (بدون فوائد):',
+                      'أصل المبلغ المموَّل (سعر الكاش):',
                       '${Money(calc.financedPrincipalPiasters).toDisplay()} ج.م',
                     ),
                     const SizedBox(height: 5),
                     _summaryRow(
-                      'الفائدة الأصلية للعقد:',
+                      'زيادة التقسيط الأصلية:',
                       '${Money(calc.totalContractInterestPiasters).toDisplay()} ج.م',
                     ),
                     const SizedBox(height: 5),
                     _summaryRow(
-                      'الفائدة المستحقة بعد التسوية:',
+                      'زيادة التقسيط المستحقة بعد التسوية:',
                       '${Money(calc.applicableInterestPiasters).toDisplay()} ج.م',
                     ),
                     const SizedBox(height: 6),
                     _summaryRow(
-                      'إعفاء الفائدة (الخصم للعميل):',
+                      'إعفاء سداد مبكر (الخصم للعميل):',
                       '- ${Money(calc.waivedInterestPiasters).toDisplay()} ج.م',
                       valueColor: Colors.purple.shade700,
                       bold: true,
