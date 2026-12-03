@@ -640,14 +640,19 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                         color: AppColors.primary,
                       ),
                     ),
-                    Text(
-                      totalWaivedPiasters > 0
-                          ? '${Money(totalPaidPiasters).toDisplay()} ج.م مسدد + ${Money(totalWaivedPiasters).toDisplay()} ج.م ${payments.any((p) => p.receiptNumber == 'EARLY_SETTLEMENT') ? 'إعفاء سداد مبكر' : 'خصم سماح / جبر'}'
-                          : '${Money(totalPaidPiasters).toDisplay()} ج.م مسدد من إجمالي ${Money(totalContractObligation).toDisplay()} ج.م',
-                      style: TextStyle(
-                        fontFamily: 'Cairo',
-                        fontSize: 12,
-                        color: Colors.grey.shade700,
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        totalWaivedPiasters > 0
+                            ? '${Money(totalPaidPiasters).toDisplay()} ج.م مسدد + ${Money(totalWaivedPiasters).toDisplay()} ج.م ${payments.any((p) => p.receiptNumber == 'EARLY_SETTLEMENT') ? 'إعفاء سداد مبكر' : 'خصم سماح / جبر'}'
+                            : '${Money(totalPaidPiasters).toDisplay()} ج.م مسدد من إجمالي ${Money(totalContractObligation).toDisplay()} ج.م',
+                        textAlign: TextAlign.end,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 12,
+                          color: Colors.grey.shade700,
+                        ),
                       ),
                     ),
                   ],
@@ -2432,6 +2437,42 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
         contract.status == 'completed' || contract.remainingPiasters <= 0;
     final today = DateTime.now();
     final todayDateOnly = DateTime(today.year, today.month, today.day);
+    final paymentsList = context.read<InstallmentDetailCubit>().state.payments;
+    final mergedRemainderByInstallment =
+        <int, ({int piasters, bool toNext})>{};
+    final hasMergeDeferrals = contract.deferrals.any(
+      (d) =>
+          d.mode == InstallmentDeferralMode.mergeRemainderIntoLast ||
+          d.mode == InstallmentDeferralMode.mergeRemainderIntoNext,
+    );
+    if (hasMergeDeferrals) {
+      for (var i = 0; i < contract.deferrals.length; i++) {
+        final d = contract.deferrals[i];
+        if (d.mode != InstallmentDeferralMode.mergeRemainderIntoLast &&
+            d.mode != InstallmentDeferralMode.mergeRemainderIntoNext) {
+          continue;
+        }
+        final beforeBuilt = InstallmentCalculator.buildScheduleWithReschedule(
+          contract: contract.copyWith(deferrals: contract.deferrals.sublist(0, i)),
+          payments: paymentsList,
+        );
+        final beforeEntry = beforeBuilt.schedule
+            .where((e) => e.installmentNumber == d.installmentNumber)
+            .firstOrNull;
+        final afterAmount = allocations
+            .where((a) => a.entry.installmentNumber == d.installmentNumber)
+            .firstOrNull
+            ?.entry
+            .amountPiasters;
+        final diff = (beforeEntry != null && afterAmount != null)
+            ? (beforeEntry.amountPiasters - afterAmount)
+            : 0;
+        mergedRemainderByInstallment[d.installmentNumber] = (
+          piasters: diff > 0 ? diff : 0,
+          toNext: d.mode == InstallmentDeferralMode.mergeRemainderIntoNext,
+        );
+      }
+    }
 
     return Container(
       decoration: BoxDecoration(
@@ -2611,7 +2652,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                     color: AppColors.onSurface,
                   ),
                   dataRowMinHeight: 52,
-                  dataRowMaxHeight: 68,
+                  dataRowMaxHeight: double.infinity,
                   columnSpacing: 20,
                   horizontalMargin: 16,
                   columns: const [
@@ -2820,79 +2861,112 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                           ),
                         ),
                         DataCell(
-                          alloc.totalPaidPiasters <= 0
-                              ? Text(
-                                  '0.00 ج.م',
-                                  style: TextStyle(
-                                    color: Colors.grey.shade500,
-                                    fontSize: 12,
-                                  ),
-                                )
-                              : Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${Money(alloc.totalPaidPiasters).toDisplay()} ج.م',
-                                      style: TextStyle(
-                                        fontFamily: 'Cairo',
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 12,
-                                        color: alloc.hasExcessCarryOver
-                                            ? Colors.purple.shade700
-                                            : AppColors.success,
-                                      ),
-                                    ),
-                                    if (alloc.hasExcessCarryOver)
-                                      Text(
-                                        'مخصوم ${Money(alloc.paidFromExcessPiasters).toDisplay()} ج.م زيادة مدفوعة مسبقاً',
-                                        style: TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontSize: 10,
-                                          color: Colors.purple.shade700,
-                                        ),
-                                      )
-                                    else if (alloc.paidRegularPiasters > 0 &&
-                                        alloc.paidAt != null)
-                                      () {
-                                        final paymentsList = context
-                                            .read<InstallmentDetailCubit>()
-                                            .state
-                                            .payments;
-                                        final actualPaidOnDate = paymentsList
-                                            .where(
-                                              (p) =>
-                                                  p.receiptNumber !=
-                                                      'DOWN_PAYMENT' &&
-                                                  p.receiptNumber !=
-                                                      'INTEREST_WAIVER' &&
-                                                  p.paymentMethod != 'waiver' &&
-                                                  p.paidAt.year ==
-                                                      alloc.paidAt!.year &&
-                                                  p.paidAt.month ==
-                                                      alloc.paidAt!.month &&
-                                                  p.paidAt.day ==
-                                                      alloc.paidAt!.day,
-                                            )
-                                            .fold<int>(
-                                              0,
-                                              (s, p) => s + p.amountPiasters,
-                                            );
-                                        if (actualPaidOnDate >
-                                            entry.amountPiasters) {
-                                          return Text(
-                                            'دفع ${Money(actualPaidOnDate).toDisplay()} ج.م (رُحّلت الزيادة لآخر قسط)',
-                                            style: TextStyle(
-                                              fontFamily: 'Cairo',
-                                              fontSize: 10,
-                                              color: Colors.teal.shade700,
-                                            ),
-                                          );
-                                        }
-                                        return const SizedBox.shrink();
-                                      }(),
-                                  ],
+                          () {
+                            final mergeInfo =
+                                mergedRemainderByInstallment[
+                                    entry.installmentNumber];
+                            if (alloc.totalPaidPiasters <= 0 &&
+                                mergeInfo == null) {
+                              return Text(
+                                '0.00 ج.م',
+                                style: TextStyle(
+                                  color: Colors.grey.shade500,
+                                  fontSize: 12,
                                 ),
+                              );
+                            }
+                            final excessWidgets = <Widget>[];
+                            if (alloc.hasExcessCarryOver) {
+                              excessWidgets.add(
+                                Text(
+                                  'مخصوم ${Money(alloc.paidFromExcessPiasters).toDisplay()} ج.م من زيادة مدفوعة مسبقاً',
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 10,
+                                    color: Colors.purple.shade700,
+                                  ),
+                                ),
+                              );
+                            }
+                            if (alloc.paidRegularPiasters > 0 &&
+                                alloc.paidAt != null) {
+                              final paymentsOnDate = paymentsList.where(
+                                (p) =>
+                                    p.deletedAt == null &&
+                                    p.receiptNumber != 'DOWN_PAYMENT' &&
+                                    p.receiptNumber != 'INTEREST_WAIVER' &&
+                                    p.paymentMethod != 'waiver' &&
+                                    p.paidAt.year == alloc.paidAt!.year &&
+                                    p.paidAt.month == alloc.paidAt!.month &&
+                                    p.paidAt.day == alloc.paidAt!.day,
+                              );
+                              final actualPaidOnDate = paymentsOnDate.fold<int>(
+                                0,
+                                (s, p) => s + p.amountPiasters,
+                              );
+                              final excessPiasters =
+                                  actualPaidOnDate - alloc.paidRegularPiasters;
+                              if (excessPiasters > 0) {
+                                final hasExcessToNext = paymentsOnDate.any(
+                                  (p) => (p.notes ?? '').contains(
+                                    '[EXCESS_TO_NEXT]',
+                                  ),
+                                );
+                                final destText = hasExcessToNext
+                                    ? 'للقسط التالي'
+                                    : 'لآخر قسط';
+                                excessWidgets.add(
+                                  Text(
+                                    'تم دفع ${Money(actualPaidOnDate).toDisplay()} ج.م — ترحيل ${Money(excessPiasters).toDisplay()} ج.م $destText',
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 10,
+                                      color: Colors.teal.shade700,
+                                    ),
+                                  ),
+                                );
+                              }
+                            }
+                            if (mergeInfo != null) {
+                              final destText = mergeInfo.toNext
+                                  ? 'للقسط التالي'
+                                  : 'لآخر قسط';
+                              excessWidgets.add(
+                                Text(
+                                  mergeInfo.piasters > 0
+                                      ? 'تم ترحيل فكة ${Money(mergeInfo.piasters).toDisplay()} ج.م $destText'
+                                      : 'تم ترحيل الفكة المتبقية $destText',
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 10,
+                                    color: Colors.orange.shade800,
+                                  ),
+                                ),
+                              );
+                            }
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${Money(alloc.totalPaidPiasters).toDisplay()} ج.م',
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                      color: alloc.hasExcessCarryOver
+                                          ? Colors.purple.shade700
+                                          : AppColors.success,
+                                    ),
+                                  ),
+                                  ...excessWidgets,
+                                ],
+                              ),
+                            );
+                          }(),
                         ),
                         DataCell(
                           Text(

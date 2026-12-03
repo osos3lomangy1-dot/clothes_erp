@@ -260,4 +260,85 @@ void main() {
       expect(find.text('هاتف الضامن: 01112223334'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    '7. shows separate pre-paid excess carry-over and actual excess transfer to next installment on same row',
+    (tester) async {
+      await db.into(db.sales).insert(
+            SalesCompanion.insert(
+              id: 's_excess_wording',
+              branchId: 'b1',
+              shortRef: 'SEW01',
+              cashierId: 'u1',
+              subtotal: 935000,
+              discountType: 'none',
+              total: 935000,
+              paymentMethod: 'installment',
+              date: DateTime(2026, 1, 1),
+              createdAt: DateTime(2026, 1, 1),
+              updatedAt: DateTime(2026, 1, 1),
+            ),
+          );
+      final excessContract = (await facade.createContract(
+        saleId: 's_excess_wording',
+        customerId: 'c10',
+        totalPiasters: 935000, // 3116.66 + 3116.66 + 3116.68
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 3,
+        startDate: DateTime(2026, 1, 1),
+        firstDueDate: DateTime(2026, 2, 1),
+        pin: '1234',
+      ))
+          .getOrElse(() => throw Exception());
+
+      await facade.recordPayment(
+        contractId: excessContract.id,
+        amountPiasters: 315000,
+        paymentMethod: 'cash',
+        notes: '[EXCESS_TO_NEXT]',
+        pin: '1234',
+        paidAt: DateTime(2026, 2, 1),
+      );
+      await facade.recordPayment(
+        contractId: excessContract.id,
+        amountPiasters: 315000,
+        paymentMethod: 'cash',
+        notes: '[EXCESS_TO_NEXT]',
+        pin: '1234',
+        paidAt: DateTime(2026, 3, 1),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Directionality(
+            textDirection: TextDirection.rtl,
+            child: InstallmentDetailScreen(contractId: excessContract.id),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Installment #1
+      expect(
+        find.text('تم دفع 3150.00 ج.م — ترحيل 33.34 ج.م للقسط التالي'),
+        findsOneWidget,
+      );
+      // Installment #2: both pre-paid excess deduction AND excess carry-over from payment #2
+      expect(
+        find.text('مخصوم 33.34 ج.م من زيادة مدفوعة مسبقاً'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('تم دفع 3150.00 ج.م — ترحيل 66.68 ج.م للقسط التالي'),
+        findsOneWidget,
+      );
+      // Installment #3: pre-paid excess deduction from payment #2
+      expect(
+        find.text('مخصوم 66.68 ج.م من زيادة مدفوعة مسبقاً'),
+        findsOneWidget,
+      );
+    },
+  );
 }
