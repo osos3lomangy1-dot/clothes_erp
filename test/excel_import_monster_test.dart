@@ -1541,6 +1541,157 @@ void main() {
         );
         expect(resOverRem.installmentsAdded, 1);
         expect(resOverRem.installmentPaymentsAdded, 1);
+
+        // 5) Excess [EXCESS_TO_NEXT] spillover leaves <= threshold remainder on #2 -> auto-merges it too
+        await autoService.save(
+          const InstallmentAutomationSettings(
+            excessBehavior: InstallmentExcessBehavior.next,
+            underpaymentBehavior:
+                InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+            underpaymentDestination: InstallmentUnderpaymentDestination.last,
+            smallRemainderThresholdPiasters: 1000, // 10 EGP
+          ),
+        );
+        final wbExcessSmallRem = buildAutoWb(
+          contractRef: 'EXC-AUTO-EXCESS-SMALL-REM',
+          totalEgp: 3000, // 1,000 * 3
+          remainingEgp: 1010, // 3,000 - 1,990
+          payEgp: 1990, // Pays #1 (1,000) + 990 onto #2 -> leaves 10 EGP on #2!
+        );
+        final pExcessSmallRem = await service.analyzeMultiSheetWorkbook(
+          wbExcessSmallRem,
+        );
+        await service.executeWorkbookImport(
+          preview: pExcessSmallRem,
+          userId: 'admin',
+        );
+        final schedExcessSmallRem = await buildFromDb(
+          'EXC-AUTO-EXCESS-SMALL-REM',
+        );
+        expect(schedExcessSmallRem.allocations[0].isPaid, isTrue);
+        expect(schedExcessSmallRem.allocations[1].isPaid, isTrue);
+        expect(schedExcessSmallRem.schedule[1].amountPiasters, 99000);
+        expect(schedExcessSmallRem.schedule[2].amountPiasters, 101000);
+
+        // 6) Existing contract payment import persists deferrals to DB (appMeta) after import
+        await autoService.save(
+          const InstallmentAutomationSettings(
+            underpaymentBehavior:
+                InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+            underpaymentDestination: InstallmentUnderpaymentDestination.last,
+            smallRemainderThresholdPiasters: 1000,
+          ),
+        );
+        final existingId = 'c_existing_excel_auto';
+        await db.into(db.customerInstallments).insert(
+              CustomerInstallmentsCompanion.insert(
+                id: existingId,
+                branchId: 'b_default',
+                saleId: 'SALE-EXIST-AUTO',
+                customerId: (await db.select(db.customers).get()).first.id,
+                totalPiasters: 303000,
+                principalPiasters: 303000,
+                interestBp: 0,
+                monthlyAmountPiasters: 101000,
+                remainingPiasters: 303000,
+                durationMonths: 3,
+                startDate: DateTime(2026, 9, 1),
+                endDate: DateTime(2026, 12, 1),
+                createdBy: 'admin',
+                createdAt: DateTime(2026, 9, 1),
+                updatedAt: DateTime(2026, 9, 1),
+              ),
+            );
+        final payOnlyExcel = Excel.createExcel();
+        payOnlyExcel.delete('Sheet1');
+        final payOnlySheet =
+            payOnlyExcel[ExcelWorkbookService.sheetInstallmentPayments];
+        payOnlySheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('تاريخ الدفع'),
+          TextCellValue('المبلغ (ج.م)'),
+          TextCellValue('طريقة الدفع'),
+          TextCellValue('رقم الإيصال'),
+        ]);
+        payOnlySheet.appendRow([
+          TextCellValue('SALE-EXIST-AUTO'),
+          TextCellValue('عميل قائم'),
+          TextCellValue('2026-10-01'),
+          DoubleCellValue(1000),
+          TextCellValue('نقدي'),
+          TextCellValue('REC-EXIST-1000'),
+        ]);
+        final pExistPay = await service.analyzeMultiSheetWorkbook(
+          _encodeExcel(payOnlyExcel),
+        );
+        await service.executeWorkbookImport(
+          preview: pExistPay,
+          userId: 'admin',
+        );
+        final metaRowAfterExist = await (db.select(db.appMeta)
+              ..where((t) => t.key.equals('installment_promissory_notes')))
+            .getSingle();
+        final metaMapAfterExist =
+            jsonDecode(metaRowAfterExist.value) as Map<String, dynamic>;
+        final existDeferrals =
+            ((metaMapAfterExist[existingId] as Map)['deferrals'] as List)
+                .whereType<Map>()
+                .map(
+                  (m) => InstallmentDeferralRecord.fromMap(
+                    Map<String, dynamic>.from(m),
+                  ),
+                )
+                .toList();
+        expect(existDeferrals.length, 1);
+        final existRowDb = await (db.select(db.customerInstallments)
+              ..where((t) => t.id.equals(existingId)))
+            .getSingle();
+        final existPaysDb = await (db.select(db.installmentPayments)
+              ..where((t) => t.customerInstallmentId.equals(existingId)))
+            .get();
+        final existSched = InstallmentCalculator.buildScheduleWithReschedule(
+          contract: CustomerInstallmentEntity(
+            id: existRowDb.id,
+            branchId: existRowDb.branchId,
+            saleId: existRowDb.saleId,
+            customerId: existRowDb.customerId,
+            totalPiasters: existRowDb.totalPiasters,
+            downPaymentPiasters: existRowDb.downPaymentPiasters,
+            principalPiasters: existRowDb.principalPiasters,
+            interestBp: existRowDb.interestBp,
+            monthlyAmountPiasters: existRowDb.monthlyAmountPiasters,
+            remainingPiasters: existRowDb.remainingPiasters,
+            durationMonths: existRowDb.durationMonths,
+            startDate: existRowDb.startDate,
+            endDate: existRowDb.endDate,
+            status: existRowDb.status,
+            createdBy: existRowDb.createdBy,
+            createdAt: existRowDb.createdAt,
+            updatedAt: existRowDb.updatedAt,
+            deferrals: existDeferrals,
+          ),
+          payments: existPaysDb
+              .map(
+                (p) => InstallmentPaymentEntity(
+                  id: p.id,
+                  branchId: p.branchId,
+                  customerInstallmentId: p.customerInstallmentId,
+                  amountPiasters: p.amountPiasters,
+                  paymentMethod: p.paymentMethod,
+                  paidAt: p.paidAt,
+                  receiptNumber: p.receiptNumber,
+                  notes: p.notes,
+                  recordedBy: p.recordedBy,
+                  createdAt: p.createdAt,
+                  updatedAt: p.updatedAt,
+                ),
+              )
+              .toList(),
+        );
+        expect(existSched.allocations[0].isPaid, isTrue);
+        expect(existSched.schedule[0].amountPiasters, 100000);
+        expect(existSched.schedule[2].amountPiasters, 102000);
       },
     );
   });
