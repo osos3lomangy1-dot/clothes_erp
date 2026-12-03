@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/di/injection.dart';
+import '../../../../core/features/feature_gate.dart';
 import '../../../../core/services/excel_service.dart';
 import '../../data/services/reports_excel_service.dart';
 import '../../../../core/utils/money.dart';
@@ -36,11 +38,33 @@ class ReportsScreen extends StatefulWidget {
 class _ReportsScreenState extends State<ReportsScreen> {
   DateTimeRange? _dateRange;
   QuickDatePreset _selectedPreset = QuickDatePreset.thisMonth;
+  bool _expensesEnabled = true;
+  StreamSubscription<Map<String, bool>>? _featuresSub;
 
   @override
   void initState() {
     super.initState();
     _dateRange = DateRangeEngine.resolveRange(QuickDatePreset.thisMonth);
+    if (getIt.isRegistered<FeatureGate>()) {
+      final gate = getIt<FeatureGate>();
+      gate.isEnabled(FeatureKeys.expenses).then((enabled) {
+        if (mounted && _expensesEnabled != enabled) {
+          setState(() => _expensesEnabled = enabled);
+        }
+      });
+      _featuresSub = gate.watchFeatures().listen((features) {
+        final exp = features[FeatureKeys.expenses] ?? true;
+        if (mounted && _expensesEnabled != exp) {
+          setState(() => _expensesEnabled = exp);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _featuresSub?.cancel();
+    super.dispose();
   }
 
   String _formatPaymentMethod(String method) {
@@ -296,20 +320,21 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         ],
                       ),
                     ),
-                    const PopupMenuItem(
-                      value: 'expenses',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.outbox_rounded,
-                            color: AppColors.error,
-                            size: 20,
-                          ),
-                          SizedBox(width: 8),
-                          Text('تصدير تقرير المصروفات (.xlsx)'),
-                        ],
+                    if (_expensesEnabled)
+                      const PopupMenuItem(
+                        value: 'expenses',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.outbox_rounded,
+                              color: AppColors.error,
+                              size: 20,
+                            ),
+                            SizedBox(width: 8),
+                            Text('تصدير تقرير المصروفات (.xlsx)'),
+                          ],
+                        ),
                       ),
-                    ),
                     const PopupMenuDivider(),
                     PopupMenuItem(
                       value: 'all',

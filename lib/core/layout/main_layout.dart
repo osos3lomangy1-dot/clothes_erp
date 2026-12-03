@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -97,8 +96,6 @@ class _MainLayoutState extends State<MainLayout> {
   late Widget _currentScreen;
   StreamSubscription<bool>? _syncSubscription;
   StreamSubscription<String?>? _cloudSyncSub;
-  StreamSubscription<List<CustomerInstallment>>? _activeInstallmentsSub;
-  bool _hasActiveInstallments = false;
   String _sectorMode = RetailSector.apparel;
   StreamSubscription<String?>? _sectorModeSub;
   StreamSubscription<List<ActivityType>>? _activitySub;
@@ -196,21 +193,6 @@ class _MainLayoutState extends State<MainLayout> {
           });
     }
 
-    if (getIt.isRegistered<AppDatabase>()) {
-      final db = getIt<AppDatabase>();
-      final query = (db.select(db.customerInstallments)
-        ..where(
-          (t) =>
-              t.deletedAt.isNull() & t.status.isIn(const ['active', 'overdue']),
-        ));
-      _activeInstallmentsSub = query.watch().listen((contracts) {
-        final hasActive = contracts.isNotEmpty;
-        if (mounted && _hasActiveInstallments != hasActive) {
-          setState(() => _hasActiveInstallments = hasActive);
-        }
-      });
-    }
-
     if (syncService != null && featureGate != null) {
       _cloudSyncSub = featureGate.watchMeta('sync.cloud_enabled').listen((val) {
         final enabled = val == '1' || val == 'true';
@@ -241,7 +223,6 @@ class _MainLayoutState extends State<MainLayout> {
     _activitySub?.cancel();
     _sectorModeSub?.cancel();
     _featuresSub?.cancel();
-    _activeInstallmentsSub?.cancel();
     _cloudSyncSub?.cancel();
     _syncSubscription?.cancel();
     if (getIt.isRegistered<RestSyncService>()) {
@@ -1045,12 +1026,11 @@ class _MainLayoutState extends State<MainLayout> {
                                                                 (isAdmin ||
                                                                     cashierPerms
                                                                         .allowInstallments) &&
-                                                                (_featureEnabled(
-                                                                      features,
-                                                                      FeatureKeys
-                                                                          .installments,
-                                                                    ) ||
-                                                                    _hasActiveInstallments))
+                                                                _featureEnabled(
+                                                                  features,
+                                                                  FeatureKeys
+                                                                      .installments,
+                                                                ))
                                                               _navItem(
                                                                 Icons
                                                                     .payments_rounded,
@@ -1659,32 +1639,36 @@ class _MainLayoutState extends State<MainLayout> {
 
       final items = <CommandPaletteItem>[
         // Screens
-        CommandPaletteItem(
-          id: 'nav_pos',
-          title: _posTitle,
-          category: 'شاشات النظام',
-          icon: Icons.point_of_sale_rounded,
-          subtitle: isHospitality
-              ? 'طلبات الصالة والسفري والدليفري واستثناءات المطبخ [Alt+P]'
-              : 'المبيعات السريعة وتسجيل الفواتير [Alt+P]',
-          keywords: const ['كاشير', 'بيع', 'مبيعات', 'فاتورة', 'pos', 'نقطة البيع'],
-          onSelect: () => _openPos(),
-        ),
-        CommandPaletteItem(
-          id: 'nav_products',
-          title: 'المنتجات والتصنيفات',
-          category: 'شاشات النظام',
-          icon: Icons.inventory_2_rounded,
-          subtitle: 'دليل الأصناف والمقاسات والأسعار',
-          keywords: const ['اصناف', 'بضاعة', 'مخزون', 'منتج', 'اسعار', 'باركود'],
-          onSelect: () => _handleItemTap(
-            'المنتجات والتصنيفات',
-            const ProductListScreen(),
-            false,
-            null,
+        if (_featureEnabled(_latestFeatures, FeatureKeys.pos))
+          CommandPaletteItem(
+            id: 'nav_pos',
+            title: _posTitle,
+            category: 'شاشات النظام',
+            icon: Icons.point_of_sale_rounded,
+            subtitle: isHospitality
+                ? 'طلبات الصالة والسفري والدليفري واستثناءات المطبخ [Alt+P]'
+                : 'المبيعات السريعة وتسجيل الفواتير [Alt+P]',
+            keywords: const ['كاشير', 'بيع', 'مبيعات', 'فاتورة', 'pos', 'نقطة البيع'],
+            onSelect: () => _openPos(),
           ),
-        ),
-        if (isAdmin || cashierPerms.allowViewPurchases)
+        if (isAdmin && _featureEnabled(_latestFeatures, FeatureKeys.inventory))
+          CommandPaletteItem(
+            id: 'nav_products',
+            title: 'المنتجات والتصنيفات',
+            category: 'شاشات النظام',
+            icon: Icons.inventory_2_rounded,
+            subtitle: 'دليل الأصناف والمقاسات والأسعار',
+            keywords: const ['اصناف', 'بضاعة', 'مخزون', 'منتج', 'اسعار', 'باركود'],
+            onSelect: () => _handleItemTap(
+              'المنتجات والتصنيفات',
+              const ProductListScreen(),
+              false,
+              null,
+            ),
+          ),
+        if ((isAdmin || cashierPerms.allowViewPurchases) &&
+            _featureEnabled(_latestFeatures, FeatureKeys.purchases) &&
+            _featureEnabled(_latestFeatures, FeatureKeys.suppliers))
           CommandPaletteItem(
             id: 'nav_purchases',
             title: 'فواتير المشتريات والموردين',
@@ -1713,49 +1697,58 @@ class _MainLayoutState extends State<MainLayout> {
             null,
           ),
         ),
-        CommandPaletteItem(
-          id: 'nav_treasury',
-          title: 'الخزينة وحركات الدرج والمصروفات',
-          category: 'شاشات النظام',
-          icon: Icons.account_balance_wallet_rounded,
-          subtitle: 'سندات الصرف والقبض والمصروفات النثرية',
-          keywords: const ['خزينة', 'خزنة', 'درج', 'مصروف', 'مصروفات', 'نثريات', 'صرف'],
-          onSelect: () => _handleItemTap(
-            'إدارة المصروفات',
-            const ExpensesScreen(),
-            false,
-            null,
+        if (_featureEnabled(_latestFeatures, FeatureKeys.expenses) &&
+            (isAdmin || cashierPerms.allowCashExpenses))
+          CommandPaletteItem(
+            id: 'nav_treasury',
+            title: 'الخزينة وحركات الدرج والمصروفات',
+            category: 'شاشات النظام',
+            icon: Icons.account_balance_wallet_rounded,
+            subtitle: 'سندات الصرف والقبض والمصروفات النثرية',
+            keywords: const ['خزينة', 'خزنة', 'درج', 'مصروف', 'مصروفات', 'نثريات', 'صرف'],
+            onSelect: () => _handleItemTap(
+              'إدارة المصروفات',
+              const ExpensesScreen(),
+              false,
+              null,
+            ),
           ),
-        ),
-        CommandPaletteItem(
-          id: 'nav_shifts',
-          title: 'الورديات وتصفية الدرج',
-          category: 'شاشات النظام',
-          icon: Icons.timer_rounded,
-          subtitle: 'فتح وتقفيل الورديات والجرد الأعمى',
-          keywords: const ['وردية', 'ورديات', 'شيفت', 'تقفيل', 'جرد درج', 'Z report'],
-          onSelect: () => _handleItemTap(
-            'الورديات وتصفية الدرج',
-            const ShiftScreen(),
-            false,
-            null,
+        if (_featureEnabled(_latestFeatures, FeatureKeys.shifts))
+          CommandPaletteItem(
+            id: 'nav_shifts',
+            title: 'الورديات وتصفية الدرج',
+            category: 'شاشات النظام',
+            icon: Icons.timer_rounded,
+            subtitle: 'فتح وتقفيل الورديات والجرد الأعمى',
+            keywords: const ['وردية', 'ورديات', 'شيفت', 'تقفيل', 'جرد درج', 'Z report'],
+            onSelect: () => _handleItemTap(
+              'الورديات وتصفية الدرج',
+              const ShiftScreen(),
+              false,
+              null,
+            ),
           ),
-        ),
-        CommandPaletteItem(
-          id: 'nav_customers',
-          title: 'سجل العملاء والحسابات',
-          category: 'شاشات النظام',
-          icon: Icons.people_alt_rounded,
-          subtitle: 'بيانات العملاء والديون والولاء',
-          keywords: const ['عميل', 'عملاء', 'زبون', 'حسابات', 'ديون', 'آجل'],
-          onSelect: () => _handleItemTap(
-            'سجل العملاء',
-            const CustomerScreen(),
-            false,
-            null,
+        if (_featureEnabled(_latestFeatures, FeatureKeys.customers) &&
+            (isAdmin || cashierPerms.allowManageCustomers))
+          CommandPaletteItem(
+            id: 'nav_customers',
+            title: 'سجل العملاء والحسابات',
+            category: 'شاشات النظام',
+            icon: Icons.people_alt_rounded,
+            subtitle: _featureEnabled(_latestFeatures, FeatureKeys.loyalty)
+                ? 'بيانات العملاء والديون والولاء'
+                : 'بيانات العملاء والحسابات',
+            keywords: const ['عميل', 'عملاء', 'زبون', 'حسابات', 'ديون', 'آجل'],
+            onSelect: () => _handleItemTap(
+              'سجل العملاء',
+              const CustomerScreen(),
+              false,
+              null,
+            ),
           ),
-        ),
-        if (!isHospitality)
+        if (!isHospitality &&
+            (isAdmin || cashierPerms.allowInstallments) &&
+            _featureEnabled(_latestFeatures, FeatureKeys.installments))
           CommandPaletteItem(
             id: 'nav_installments',
             title: 'إدارة عقود الأقساط',
@@ -1770,7 +1763,8 @@ class _MainLayoutState extends State<MainLayout> {
               null,
             ),
           ),
-        if (!isHospitality)
+        if (!isHospitality &&
+            _featureEnabled(_latestFeatures, FeatureKeys.preOrders))
           CommandPaletteItem(
             id: 'nav_batches',
             title: 'الحجز المسبق وشحنات الاستيراد',
@@ -1798,19 +1792,20 @@ class _MainLayoutState extends State<MainLayout> {
               null,
             ),
           ),
-        CommandPaletteItem(
-          id: 'nav_delivery',
-          title: 'إدارة الدليفري والطيارين',
-          category: 'شاشات النظام',
-          icon: Icons.delivery_dining_rounded,
-          subtitle: 'طلبات التوصيل ومتابعة الكباتن',
-          onSelect: () => _handleItemTap(
-            'إدارة الدليفري والطيارين',
-            const DeliveryOrdersScreen(),
-            false,
-            null,
+        if (_featureEnabled(_latestFeatures, FeatureKeys.delivery))
+          CommandPaletteItem(
+            id: 'nav_delivery',
+            title: 'إدارة الدليفري والطيارين',
+            category: 'شاشات النظام',
+            icon: Icons.delivery_dining_rounded,
+            subtitle: 'طلبات التوصيل ومتابعة الكباتن',
+            onSelect: () => _handleItemTap(
+              'إدارة الدليفري والطيارين',
+              const DeliveryOrdersScreen(),
+              false,
+              null,
+            ),
           ),
-        ),
         if (_featureEnabled(_latestFeatures, FeatureKeys.mobileWallets))
           CommandPaletteItem(
             id: 'nav_mobile_wallets',
@@ -1849,34 +1844,36 @@ class _MainLayoutState extends State<MainLayout> {
             onSelect: _openBlindReceiveShortcut,
           ),
         if (isAdmin) ...[
-          CommandPaletteItem(
-            id: 'nav_stocktake',
-            title: 'الجرد المخزني',
-            category: 'شاشات النظام',
-            icon: Icons.fact_check_rounded,
-            subtitle: 'مطابقة الأرصدة الفعلية وحساب الفروقات والتسوية',
-            keywords: const ['جرد', 'مخزون', 'تسوية', 'فروقات', 'عجز مخزن'],
-            onSelect: () => _handleItemTap(
-              'الجرد المخزني',
-              const StocktakeScreen(),
-              false,
-              null,
+          if (_featureEnabled(_latestFeatures, FeatureKeys.inventory))
+            CommandPaletteItem(
+              id: 'nav_stocktake',
+              title: 'الجرد المخزني',
+              category: 'شاشات النظام',
+              icon: Icons.fact_check_rounded,
+              subtitle: 'مطابقة الأرصدة الفعلية وحساب الفروقات والتسوية',
+              keywords: const ['جرد', 'مخزون', 'تسوية', 'فروقات', 'عجز مخزن'],
+              onSelect: () => _handleItemTap(
+                'الجرد المخزني',
+                const StocktakeScreen(),
+                false,
+                null,
+              ),
             ),
-          ),
-          CommandPaletteItem(
-            id: 'nav_inventory_logs',
-            title: 'حركات المخزن',
-            category: 'شاشات النظام',
-            icon: Icons.history_rounded,
-            subtitle: 'سجل حركات دخول وخروج وتعديل المخزون',
-            keywords: const ['حركات مخزن', 'مخزون', 'وارد', 'منصرف', 'تسوية'],
-            onSelect: () => _handleItemTap(
-              'حركات المخزن',
-              const InventoryLogsScreen(),
-              false,
-              null,
+          if (_featureEnabled(_latestFeatures, FeatureKeys.inventoryLogs))
+            CommandPaletteItem(
+              id: 'nav_inventory_logs',
+              title: 'حركات المخزن',
+              category: 'شاشات النظام',
+              icon: Icons.history_rounded,
+              subtitle: 'سجل حركات دخول وخروج وتعديل المخزون',
+              keywords: const ['حركات مخزن', 'مخزون', 'وارد', 'منصرف', 'تسوية'],
+              onSelect: () => _handleItemTap(
+                'حركات المخزن',
+                const InventoryLogsScreen(),
+                false,
+                null,
+              ),
             ),
-          ),
           CommandPaletteItem(
             id: 'nav_settings',
             title: 'مركز إعدادات النظام الموحد',
@@ -1891,20 +1888,21 @@ class _MainLayoutState extends State<MainLayout> {
               null,
             ),
           ),
-          CommandPaletteItem(
-            id: 'nav_reports',
-            title: 'تقارير المبيعات والأرباح',
-            category: 'شاشات النظام',
-            icon: Icons.bar_chart_rounded,
-            subtitle: 'الرسوم البيانية والتحليلات المالية',
-            keywords: const ['تقارير', 'ارباح', 'مبيعات', 'تحليل', 'احصائيات', 'جرد'],
-            onSelect: () => _handleItemTap(
-              'تقارير المبيعات',
-              const ReportsScreen(),
-              false,
-              null,
+          if (_featureEnabled(_latestFeatures, FeatureKeys.reports))
+            CommandPaletteItem(
+              id: 'nav_reports',
+              title: 'تقارير المبيعات والأرباح',
+              category: 'شاشات النظام',
+              icon: Icons.bar_chart_rounded,
+              subtitle: 'الرسوم البيانية والتحليلات المالية',
+              keywords: const ['تقارير', 'ارباح', 'مبيعات', 'تحليل', 'احصائيات', 'جرد'],
+              onSelect: () => _handleItemTap(
+                'تقارير المبيعات',
+                const ReportsScreen(),
+                false,
+                null,
+              ),
             ),
-          ),
         ],
 
         // Quick Actions
@@ -1935,32 +1933,35 @@ class _MainLayoutState extends State<MainLayout> {
             subtitle: 'فتح شاشة استلام الشحنة والباركود [Alt+R]',
             onSelect: _openBlindReceiveShortcut,
           ),
-        CommandPaletteItem(
-          id: 'act_quick_expense',
-          title: 'تسجيل حركة درج / مصروف نثري',
-          category: 'إجراءات سريعة',
-          icon: Icons.payments_outlined,
-          subtitle: 'إثبات مصروف أو سحب نقدي من الدرج',
-          onSelect: () => _handleItemTap(
-            'إدارة المصروفات',
-            const ExpensesScreen(),
-            false,
-            null,
+        if (_featureEnabled(_latestFeatures, FeatureKeys.expenses) &&
+            (isAdmin || cashierPerms.allowCashExpenses))
+          CommandPaletteItem(
+            id: 'act_quick_expense',
+            title: 'تسجيل حركة درج / مصروف نثري',
+            category: 'إجراءات سريعة',
+            icon: Icons.payments_outlined,
+            subtitle: 'إثبات مصروف أو سحب نقدي من الدرج',
+            onSelect: () => _handleItemTap(
+              'إدارة المصروفات',
+              const ExpensesScreen(),
+              false,
+              null,
+            ),
           ),
-        ),
-        CommandPaletteItem(
-          id: 'act_close_shift',
-          title: 'تقفيل الوردية الحالية',
-          category: 'إجراءات سريعة',
-          icon: Icons.lock_clock_rounded,
-          subtitle: 'جرد الدرج وتقفيل الحساب وطباعة التقرير Z',
-          onSelect: () => _handleItemTap(
-            'الورديات وتصفية الدرج',
-            const ShiftScreen(),
-            false,
-            null,
+        if (_featureEnabled(_latestFeatures, FeatureKeys.shifts))
+          CommandPaletteItem(
+            id: 'act_close_shift',
+            title: 'تقفيل الوردية الحالية',
+            category: 'إجراءات سريعة',
+            icon: Icons.lock_clock_rounded,
+            subtitle: 'جرد الدرج وتقفيل الحساب وطباعة التقرير Z',
+            onSelect: () => _handleItemTap(
+              'الورديات وتصفية الدرج',
+              const ShiftScreen(),
+              false,
+              null,
+            ),
           ),
-        ),
 
         // Quick Settings
         CommandPaletteItem(
@@ -2000,50 +2001,55 @@ class _MainLayoutState extends State<MainLayout> {
               null,
             ),
           ),
-          CommandPaletteItem(
-            id: 'set_installment_auto',
-            title: 'إعدادات التقسيط التلقائي',
-            category: 'إعدادات سريعة',
-            icon: Icons.auto_awesome_rounded,
-            subtitle: 'وجهة الزيادة، الدفع الجزئي وحد الفكة، خصم السماح، والواتساب التلقائي',
-            keywords: const [
-              'اقساط', 'تقسيط', 'تلقائي', 'فكة', 'سماح', 'زيادة', 'واتساب', 'ترتيب',
-            ],
-            onSelect: () => _handleItemTap(
-              'إعدادات النظام',
-              const SystemSettingsScreen(initialCategory: 'pos'),
-              false,
-              null,
+          if (!isHospitality &&
+              _featureEnabled(_latestFeatures, FeatureKeys.installments)) ...[
+            CommandPaletteItem(
+              id: 'set_installment_auto',
+              title: 'إعدادات التقسيط التلقائي',
+              category: 'إعدادات سريعة',
+              icon: Icons.auto_awesome_rounded,
+              subtitle: 'وجهة الزيادة، الدفع الجزئي وحد الفكة، خصم السماح، والواتساب التلقائي',
+              keywords: const [
+                'اقساط', 'تقسيط', 'تلقائي', 'فكة', 'سماح', 'زيادة', 'واتساب', 'ترتيب',
+              ],
+              onSelect: () => _handleItemTap(
+                'إعدادات النظام',
+                const SystemSettingsScreen(initialCategory: 'pos'),
+                false,
+                null,
+              ),
             ),
-          ),
-          CommandPaletteItem(
-            id: 'set_installment_plans',
-            title: 'خطط التقسيط ونسب الفوائد',
-            category: 'إعدادات سريعة',
-            icon: Icons.payments_rounded,
-            subtitle: 'إدارة مدد الأقساط ونسب الفائدة والمقدم',
-            keywords: const ['اقساط', 'تقسيط', 'خطط', 'فوائد', 'نسبة', 'مقدم'],
-            onSelect: () => _handleItemTap(
-              'إعدادات النظام',
-              const SystemSettingsScreen(initialCategory: 'pos'),
-              false,
-              null,
+            CommandPaletteItem(
+              id: 'set_installment_plans',
+              title: 'خطط التقسيط ونسب الفوائد',
+              category: 'إعدادات سريعة',
+              icon: Icons.payments_rounded,
+              subtitle: 'إدارة مدد الأقساط ونسب الفائدة والمقدم',
+              keywords: const ['اقساط', 'تقسيط', 'خطط', 'فوائد', 'نسبة', 'مقدم'],
+              onSelect: () => _handleItemTap(
+                'إعدادات النظام',
+                const SystemSettingsScreen(initialCategory: 'pos'),
+                false,
+                null,
+              ),
             ),
-          ),
-          CommandPaletteItem(
-            id: 'set_manager_pin',
-            title: 'الرقم السري للمدير (Manager PIN)',
-            category: 'إعدادات سريعة',
-            icon: Icons.lock_outline_rounded,
-            subtitle: 'تفعيل وتغيير كلمة سر المدير للعمليات الحساسة',
-            keywords: const ['pin', 'باسورد', 'رقم سري', 'مدير', 'تأمين'],
-            onSelect: () => _handleItemTap(
-              'إعدادات النظام',
-              const SystemSettingsScreen(initialCategory: 'pos'),
-              false,
-              null,
+          ],
+          if (_featureEnabled(
+              _latestFeatures, FeatureKeys.managerPinProtection))
+            CommandPaletteItem(
+              id: 'set_manager_pin',
+              title: 'الرقم السري للمدير (Manager PIN)',
+              category: 'إعدادات سريعة',
+              icon: Icons.lock_outline_rounded,
+              subtitle: 'تفعيل وتغيير كلمة سر المدير للعمليات الحساسة',
+              keywords: const ['pin', 'باسورد', 'رقم سري', 'مدير', 'تأمين'],
+              onSelect: () => _handleItemTap(
+                'إعدادات النظام',
+                const SystemSettingsScreen(initialCategory: 'pos'),
+                false,
+                null,
+              ),
             ),
-          ),
           CommandPaletteItem(
             id: 'set_tax_discounts',
             title: 'إعدادات الضريبة والخصومات ونقطة البيع',

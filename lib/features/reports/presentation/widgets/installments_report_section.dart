@@ -85,8 +85,8 @@ class _InstallmentsReportViewState extends State<_InstallmentsReportView> {
         final summary = state.summary;
         if (summary == null) return const SizedBox.shrink();
 
-        // If installments feature is disabled AND there are no outstanding or overdue installments, hide completely
-        if (!_installmentsEnabled && summary.totalOutstanding == 0 && summary.overdueCount == 0) {
+        // Hide completely whenever installments feature is locked in FeatureGate
+        if (!_installmentsEnabled) {
           return const SizedBox.shrink();
         }
 

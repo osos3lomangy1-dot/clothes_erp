@@ -13,8 +13,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 
 class _FakeFeatureGate implements FeatureGate {
+  final bool installmentsEnabled;
+  _FakeFeatureGate({this.installmentsEnabled = true});
+
   @override
-  Future<bool> isEnabled(String key) async => true;
+  Future<bool> isEnabled(String key) async =>
+      key == FeatureKeys.installments ? installmentsEnabled : true;
+
+  @override
+  Stream<Map<String, bool>> watchFeatures() =>
+      Stream.value({FeatureKeys.installments: installmentsEnabled});
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -537,6 +546,57 @@ void main() {
         find.byKey(const Key('profit_mode_installments_chip')),
       );
       expect(chip.selected, isTrue);
+    },
+  );
+
+  testWidgets(
+    'PartnersScreen hides installment profit strip and details card when feature.installments is disabled in FeatureGate',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final sl = GetIt.instance;
+      await sl.reset();
+      addTearDown(sl.reset);
+
+      final disabledGate = _FakeFeatureGate(installmentsEnabled: false);
+      sl.registerSingleton<FeatureGate>(disabledGate);
+      final repo = PartnerRepositoryImpl(ds, disabledGate);
+      sl.registerSingleton<PartnerRepository>(repo);
+      sl.registerFactory<PartnersCubit>(() => PartnersCubit(repo));
+
+      await ds.savePartner(
+        PartnerEntity(
+          id: 'p_ui_2',
+          name: 'شريك بدون تقسيط',
+          percentage: 100,
+          capital: 500000,
+          createdAt: DateTime(2026, 12, 1),
+        ),
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Directionality(
+            textDirection: TextDirection.rtl,
+            child: PartnersScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('وضع ربح التقسيط:'), findsNothing);
+      expect(find.byKey(const Key('profit_mode_installments_chip')), findsNothing);
+      expect(find.byKey(const Key('profit_mode_conservative_chip')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('partners_tab_capital')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('store_capital_snapshot_card')), findsOneWidget);
+      expect(
+        find.text('تفاصيل أرباح وتحصيلات التقسيط في الفترة'),
+        findsNothing,
+      );
     },
   );
 }

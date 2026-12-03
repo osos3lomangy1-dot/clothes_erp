@@ -311,6 +311,9 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
   StreamSubscription<String?>? _creditSub;
   bool _installmentsEnabled = false;
   bool _suppliersEnabled = true;
+  bool _lowStockAlertsEnabled = true;
+  bool _shiftsEnabled = true;
+  bool _creditSalesEnabled = true;
   bool _creditEnabled = true;
 
   @override
@@ -322,25 +325,32 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
       }
     });
 
-    final featureGate = getIt<FeatureGate>();
-    _featureSub = featureGate.watchFeatures().listen((features) {
-      if (mounted) {
-        setState(() {
-          _installmentsEnabled = features[FeatureKeys.installments] ?? false;
-          _suppliersEnabled = features[FeatureKeys.suppliers] ?? true;
-        });
-      }
-    });
-    _creditSub = featureGate.watchMeta('payment.credit').listen((val) {
-      final enabled = val == null
-          ? true
-          : (val == '1' || val.toLowerCase() == 'true');
-      if (mounted) {
-        setState(() {
-          _creditEnabled = enabled;
-        });
-      }
-    });
+    if (getIt.isRegistered<FeatureGate>()) {
+      final featureGate = getIt<FeatureGate>();
+      _featureSub = featureGate.watchFeatures().listen((features) {
+        if (mounted) {
+          setState(() {
+            _installmentsEnabled =
+                features[FeatureKeys.installments] ?? false;
+            _suppliersEnabled = features[FeatureKeys.suppliers] ?? true;
+            _lowStockAlertsEnabled =
+                features[FeatureKeys.lowStockAlerts] ?? true;
+            _shiftsEnabled = features[FeatureKeys.shifts] ?? true;
+            _creditSalesEnabled = features[FeatureKeys.creditSales] ?? true;
+          });
+        }
+      });
+      _creditSub = featureGate.watchMeta('payment.credit').listen((val) {
+        final enabled = val == null
+            ? true
+            : (val == '1' || val.toLowerCase() == 'true');
+        if (mounted) {
+          setState(() {
+            _creditEnabled = enabled;
+          });
+        }
+      });
+    }
   }
 
   @override
@@ -629,7 +639,8 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
                   ),
 
                   // 5. Low Stock Alert Table
-                  if (stats.lowStockVariants.isNotEmpty) ...[
+                  if (_lowStockAlertsEnabled &&
+                      stats.lowStockVariants.isNotEmpty) ...[
                     const SizedBox(height: 28),
                     _buildLowStockSection(stats),
                   ],
@@ -700,42 +711,46 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
       subtitle: 'إجمالي رأس المال بالمخزن',
     );
 
+    final kpiCards = <Widget>[
+      cardTodaySales,
+      cardNetProfit,
+      if (_shiftsEnabled) cardLiveCash,
+      cardAvgTicket,
+      cardInventoryCapital,
+    ];
+
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth < 1150) {
-          return Column(
-            children: [
-              Row(
-                children: [
-                  Expanded(child: cardTodaySales),
-                  const SizedBox(width: 12),
-                  Expanded(child: cardNetProfit),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(child: cardLiveCash),
-                  const SizedBox(width: 12),
-                  Expanded(child: cardAvgTicket),
-                ],
-              ),
-              const SizedBox(height: 12),
-              cardInventoryCapital,
-            ],
-          );
+          final rows = <Widget>[];
+          for (var i = 0; i < kpiCards.length; i += 2) {
+            final chunk = kpiCards.sublist(
+              i,
+              (i + 2).clamp(0, kpiCards.length),
+            );
+            if (rows.isNotEmpty) rows.add(const SizedBox(height: 12));
+            if (chunk.length == 1) {
+              rows.add(chunk.first);
+            } else {
+              rows.add(
+                Row(
+                  children: [
+                    Expanded(child: chunk[0]),
+                    const SizedBox(width: 12),
+                    Expanded(child: chunk[1]),
+                  ],
+                ),
+              );
+            }
+          }
+          return Column(children: rows);
         }
         return Row(
           children: [
-            Expanded(child: cardTodaySales),
-            const SizedBox(width: 12),
-            Expanded(child: cardNetProfit),
-            const SizedBox(width: 12),
-            Expanded(child: cardLiveCash),
-            const SizedBox(width: 12),
-            Expanded(child: cardAvgTicket),
-            const SizedBox(width: 12),
-            Expanded(child: cardInventoryCapital),
+            for (int i = 0; i < kpiCards.length; i++) ...[
+              if (i > 0) const SizedBox(width: 12),
+              Expanded(child: kpiCards[i]),
+            ],
           ],
         );
       },
@@ -833,10 +848,8 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
           ),
         );
 
-        final showInstallments =
-            _installmentsEnabled ||
-            stats.overdueInstallmentsCount > 0 ||
-            stats.overdueInstallmentsAmount > 0;
+        final showLowStock = _lowStockAlertsEnabled;
+        final showInstallments = _installmentsEnabled;
         final alertInstallments = _MiniAlertCard(
           title: 'أقساط متأخرة',
           countText: '${stats.overdueInstallmentsCount} عقد',
@@ -853,7 +866,7 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
           ),
         );
 
-        final showSuppliers = _suppliersEnabled || stats.totalSupplierDebts > 0;
+        final showSuppliers = _suppliersEnabled;
         final alertSuppliers = _MiniAlertCard(
           title: 'مديونية الموردين',
           countText: '${Money(stats.totalSupplierDebts).toDisplay()} ج.م',
@@ -869,7 +882,8 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
         );
 
         final showCustomerCredit =
-            _creditEnabled || stats.totalCustomerCreditDebts > 0;
+            _creditSalesEnabled &&
+            (_creditEnabled || stats.totalCustomerCreditDebts > 0);
         final alertCustomerCredit = _MiniAlertCard(
           title: 'مديونيات العملاء الآجلة',
           countText: '${Money(stats.totalCustomerCreditDebts).toDisplay()} ج.م',
@@ -907,7 +921,7 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
         );
 
         final visibleCards = <Widget>[
-          alertStock,
+          if (showLowStock) alertStock,
           if (showInstallments) alertInstallments,
           if (showSuppliers) alertSuppliers,
           if (showCustomerCredit) alertCustomerCredit,
@@ -979,10 +993,7 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
     BuildContext context,
     DashboardStatsEntity stats,
   ) {
-    final showInstallments =
-        _installmentsEnabled ||
-        stats.monthInstallmentsCollected > 0 ||
-        stats.totalInstallmentsOutstanding > 0;
+    final showInstallments = _installmentsEnabled;
 
     final netPos = stats.netFinancialPositionPiasters;
     final netPosColor = netPos >= 0 ? AppColors.secondary : AppColors.error;

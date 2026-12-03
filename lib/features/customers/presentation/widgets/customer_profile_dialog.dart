@@ -58,6 +58,9 @@ class _CustomerProfileBodyState extends State<_CustomerProfileBody> {
   bool _loading = true;
   bool _installmentsEnabled = false;
   bool _creditEnabled = true;
+  bool _creditSalesEnabled = true;
+  bool _loyaltyEnabled = true;
+  bool _wholesaleEnabled = true;
   String? _error;
 
   CustomerLedgerService? get _service {
@@ -88,6 +91,9 @@ class _CustomerProfileBodyState extends State<_CustomerProfileBody> {
       final st = await svc.getCustomerStatement(widget.customer.id);
       bool instOn = false;
       bool creditOn = true;
+      bool creditSalesOn = true;
+      bool loyaltyOn = true;
+      bool wholesaleOn = true;
       try {
         if (getIt.isRegistered<FeatureGate>()) {
           final gate = getIt<FeatureGate>();
@@ -95,8 +101,12 @@ class _CustomerProfileBodyState extends State<_CustomerProfileBody> {
           final meta = await gate.getMeta('payment.installment');
           instOn = featureOn && (meta != '0');
 
+          creditSalesOn = await gate.isEnabled(FeatureKeys.creditSales);
           final creditMeta = await gate.getMeta('payment.credit');
           creditOn = creditMeta == null || creditMeta != '0';
+
+          loyaltyOn = await gate.isEnabled(FeatureKeys.loyalty);
+          wholesaleOn = await gate.isEnabled(FeatureKeys.wholesalePricing);
         }
       } catch (_) {}
 
@@ -105,6 +115,9 @@ class _CustomerProfileBodyState extends State<_CustomerProfileBody> {
         _statement = st;
         _installmentsEnabled = instOn;
         _creditEnabled = creditOn;
+        _creditSalesEnabled = creditSalesOn;
+        _loyaltyEnabled = loyaltyOn;
+        _wholesaleEnabled = wholesaleOn;
         _loading = false;
       });
     } catch (e) {
@@ -326,16 +339,18 @@ class _CustomerProfileBodyState extends State<_CustomerProfileBody> {
         else
           Builder(
             builder: (context) {
-              final hasActiveInstallment = _statement!.installments.any(
-                (inst) => inst.status == 'active' || inst.remainingPiasters > 0,
-              );
-              final showInstallments = _installmentsEnabled || hasActiveInstallment;
+              final showInstallments = _installmentsEnabled;
 
               final hasActiveCreditDebt = _statement!.summary.creditDebtPiasters > 0;
               final hasCreditPayments = _statement!.payments.isNotEmpty;
-              final showCredit = _creditEnabled || hasActiveCreditDebt || hasCreditPayments;
+              final showCredit = _creditSalesEnabled &&
+                  (_creditEnabled || hasActiveCreditDebt || hasCreditPayments);
+              final showLoyalty = _loyaltyEnabled;
 
-              final tabCount = 1 + (showInstallments ? 1 : 0) + (showCredit ? 1 : 0) + 1;
+              final tabCount = 1 +
+                  (showInstallments ? 1 : 0) +
+                  (showCredit ? 1 : 0) +
+                  (showLoyalty ? 1 : 0);
 
               return Expanded(
                 child: DefaultTabController(
@@ -377,15 +392,17 @@ class _CustomerProfileBodyState extends State<_CustomerProfileBody> {
                                 ),
                               ),
                             ],
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: _kpiBox(
-                                'نقاط الولاء',
-                                '${c.loyaltyPoints} نقطة',
-                                Icons.star_rounded,
-                                Colors.amber.shade800,
+                            if (showLoyalty) ...[
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: _kpiBox(
+                                  'نقاط الولاء',
+                                  '${c.loyaltyPoints} نقطة',
+                                  Icons.star_rounded,
+                                  Colors.amber.shade800,
+                                ),
                               ),
-                            ),
+                            ],
                           ],
                         ),
                       ),
@@ -491,9 +508,10 @@ class _CustomerProfileBodyState extends State<_CustomerProfileBody> {
                           Tab(
                             text: 'سداد الآجل (${_statement!.payments.length})',
                           ),
-                        Tab(
-                          text: 'نقاط الولاء (${_statement!.loyaltyLogs.length})',
-                        ),
+                        if (showLoyalty)
+                          Tab(
+                            text: 'نقاط الولاء (${_statement!.loyaltyLogs.length})',
+                          ),
                       ],
                     ),
                   ),
@@ -696,50 +714,51 @@ class _CustomerProfileBodyState extends State<_CustomerProfileBody> {
                                 },
                               ),
                         // Tab 4: Loyalty Ledger
-                        _statement!.loyaltyLogs.isEmpty
-                            ? _emptyTab('لا توجد حركات نقاط ولاء مسجلة بعد')
-                            : ListView.separated(
-                                padding: const EdgeInsets.all(14),
-                                itemCount: _statement!.loyaltyLogs.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(height: 8),
-                                itemBuilder: (_, i) {
-                                  final log = _statement!.loyaltyLogs[i];
-                                  final isGain = log.pointsDelta >= 0;
-                                  return Card(
-                                    margin: EdgeInsets.zero,
-                                    child: ListTile(
-                                      dense: true,
-                                      leading: Icon(
-                                        isGain
-                                            ? Icons.add_circle_outline_rounded
-                                            : Icons.remove_circle_outline_rounded,
-                                        color: isGain
-                                            ? Colors.green.shade700
-                                            : Colors.orange.shade800,
-                                      ),
-                                      title: Text(
-                                        log.reason,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      subtitle: Text(
-                                        dateFmt.format(log.createdAt.toLocal()),
-                                      ),
-                                      trailing: Text(
-                                        '${isGain ? '+' : ''}${log.pointsDelta} نقطة',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
+                        if (showLoyalty)
+                          _statement!.loyaltyLogs.isEmpty
+                              ? _emptyTab('لا توجد حركات نقاط ولاء مسجلة بعد')
+                              : ListView.separated(
+                                  padding: const EdgeInsets.all(14),
+                                  itemCount: _statement!.loyaltyLogs.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(height: 8),
+                                  itemBuilder: (_, i) {
+                                    final log = _statement!.loyaltyLogs[i];
+                                    final isGain = log.pointsDelta >= 0;
+                                    return Card(
+                                      margin: EdgeInsets.zero,
+                                      child: ListTile(
+                                        dense: true,
+                                        leading: Icon(
+                                          isGain
+                                              ? Icons.add_circle_outline_rounded
+                                              : Icons.remove_circle_outline_rounded,
                                           color: isGain
-                                              ? Colors.green.shade800
-                                              : Colors.orange.shade900,
+                                              ? Colors.green.shade700
+                                              : Colors.orange.shade800,
+                                        ),
+                                        title: Text(
+                                          log.reason,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        subtitle: Text(
+                                          dateFmt.format(log.createdAt.toLocal()),
+                                        ),
+                                        trailing: Text(
+                                          '${isGain ? '+' : ''}${log.pointsDelta} نقطة',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            color: isGain
+                                                ? Colors.green.shade800
+                                                : Colors.orange.shade900,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  );
-                                },
-                              ),
+                                    );
+                                  },
+                                ),
                       ],
                     ),
                   ),
@@ -955,7 +974,7 @@ class _CustomerProfileBodyState extends State<_CustomerProfileBody> {
   }
 
   Widget _typeChip(CustomerEntity c) {
-    final (label, bg, fg) = c.isWholesale
+    final (label, bg, fg) = (c.isWholesale && _wholesaleEnabled)
         ? ('تاجر جملة', Colors.purple.shade50, Colors.purple.shade800)
         : c.isVip
             ? ('عميل مميز VIP', Colors.amber.shade50, Colors.amber.shade900)

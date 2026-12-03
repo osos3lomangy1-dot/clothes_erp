@@ -160,13 +160,13 @@ void main() {
       expect(find.textContaining('التقسيط'), findsNothing);
       // Verify "متبقي الأقساط" KPI box is NOT displayed
       expect(find.text('متبقي الأقساط'), findsNothing);
-      // Verify other tabs are present
+      // Verify other enabled tabs are present (Loyalty is hidden while feature.loyalty == false)
       expect(find.text('الفواتير (0)'), findsOneWidget);
       expect(find.text('سداد الآجل (0)'), findsOneWidget);
-      expect(find.text('نقاط الولاء (0)'), findsOneWidget);
+      expect(find.text('نقاط الولاء (0)'), findsNothing);
     });
 
-    testWidgets('Installments tab & KPI remain visible when customer HAS an active installment even if feature is disabled',
+    testWidgets('Installments tab & KPI stay hidden when feature is disabled even if customer HAS active installment in DB',
         (tester) async {
       await featureGate.setFeatureEnabled(FeatureKeys.installments, false, userId: 'admin-1');
 
@@ -234,9 +234,9 @@ void main() {
       await tester.tap(find.text('Open Dialog'));
       await tester.pumpAndSettle();
 
-      // Because customer has an active installment, it MUST be visible so the merchant can collect!
-      expect(find.textContaining('التقسيط (1)'), findsOneWidget);
-      expect(find.text('متبقي الأقساط'), findsOneWidget);
+      // Locked feature in FeatureGate must stay completely hidden from UI while keeping DB records intact
+      expect(find.textContaining('التقسيط'), findsNothing);
+      expect(find.text('متبقي الأقساط'), findsNothing);
     });
 
     testWidgets('Credit banner & Tab are hidden when credit disabled and customer has NO active debt/payments',
@@ -447,7 +447,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     });
 
-    testWidgets('InstallmentsReportSection remains visible when feature is disabled BUT summary has outstanding debt',
+    testWidgets('InstallmentsReportSection stays hidden when feature is disabled even if summary has outstanding debt',
         (tester) async {
       tester.view.physicalSize = const Size(1200, 1000);
       tester.view.devicePixelRatio = 1.0;
@@ -479,11 +479,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Section must remain visible to allow collecting pending amounts!
-      expect(find.text('التقسيط'), findsOneWidget);
-      expect(find.text('إجمالي المتبقي'), findsOneWidget);
-      expect(find.text('750.00'), findsOneWidget);
-      expect(find.text('2'), findsOneWidget);
+      expect(find.text('التقسيط'), findsNothing);
+      expect(find.text('إجمالي المتبقي'), findsNothing);
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(milliseconds: 100));
@@ -543,7 +540,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     });
 
-    testWidgets('Overdue installments card is visible when overdue count > 0 even if feature is disabled',
+    testWidgets('Overdue installments and collection cards stay hidden when installments feature is disabled even with non-zero stats',
         (tester) async {
       tester.view.physicalSize = const Size(1200, 1000);
       tester.view.devicePixelRatio = 1.0;
@@ -568,6 +565,8 @@ void main() {
         lowStockCount: 2,
         overdueInstallmentsCount: 3,
         overdueInstallmentsAmount: 15000,
+        monthInstallmentsCollected: 25000,
+        totalInstallmentsOutstanding: 45000,
         totalCustomerCreditDebts: 0,
         totalSupplierDebts: 0,
       );
@@ -577,8 +576,49 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('نواقص المخزون'), findsOneWidget);
-      expect(find.text('أقساط متأخرة'), findsOneWidget);
-      expect(find.text('3 عقد'), findsOneWidget);
+      expect(find.text('أقساط متأخرة'), findsNothing);
+      expect(find.text('تحصيل الأقساط'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 100));
+    });
+
+    testWidgets('Disabled suppliers, lowStockAlerts, and shifts hide their respective dashboard cards',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final adminUser = UserModel(
+        id: 'admin-1',
+        name: 'Admin',
+        email: 'a@a.a',
+        role: 'admin',
+        isActive: true,
+        createdAt: DateTime(2026, 1, 1),
+      );
+
+      getIt.registerSingleton<RestSyncService>(_FakeRestSyncService());
+      await featureGate.setFeatureEnabled(FeatureKeys.suppliers, false, userId: 'admin-1');
+      await featureGate.setFeatureEnabled(FeatureKeys.lowStockAlerts, false, userId: 'admin-1');
+      await featureGate.setFeatureEnabled(FeatureKeys.shifts, false, userId: 'admin-1');
+
+      const stats = DashboardStatsEntity(
+        lowStockCount: 4,
+        liveDrawerCash: 120000,
+        totalSupplierDebts: 85000,
+      );
+      getIt.registerFactory<DashboardCubit>(() => DashboardCubit(_FakeDashboardStatsUseCase(stats)));
+
+      await tester.pumpWidget(buildDashboardWidget(adminUser));
+      await tester.pumpAndSettle();
+
+      expect(find.text('مديونية الموردين'), findsNothing);
+      expect(find.text('نواقص المخزون'), findsNothing);
+      expect(find.text('السيولة الحالية بالدرج'), findsNothing);
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(milliseconds: 100));

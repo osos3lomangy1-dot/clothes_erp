@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
+import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
 import '../../../../core/widgets/custom_date_range_dialog.dart';
 import '../cubits/partners_cubit.dart';
@@ -18,6 +20,8 @@ class PartnersScreen extends StatefulWidget {
 
 class _PartnersScreenState extends State<PartnersScreen> {
   DateTimeRange? _dateRange;
+  bool _installmentsEnabled = true;
+  StreamSubscription<Map<String, bool>>? _featuresSub;
 
   @override
   void initState() {
@@ -27,6 +31,27 @@ class _PartnersScreenState extends State<PartnersScreen> {
       start: DateTime(now.year, now.month, 1),
       end: DateTime(now.year, now.month, now.day, 23, 59, 59),
     );
+    if (getIt.isRegistered<FeatureGate>()) {
+      final gate = getIt<FeatureGate>();
+      _installmentsEnabled = false;
+      gate.isEnabled(FeatureKeys.installments).then((enabled) {
+        if (mounted && _installmentsEnabled != enabled) {
+          setState(() => _installmentsEnabled = enabled);
+        }
+      });
+      _featuresSub = gate.watchFeatures().listen((features) {
+        final enabled = features[FeatureKeys.installments] ?? false;
+        if (mounted && _installmentsEnabled != enabled) {
+          setState(() => _installmentsEnabled = enabled);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _featuresSub?.cancel();
+    super.dispose();
   }
 
   int get _daysInSelectedPeriod {
@@ -2625,13 +2650,14 @@ class _PartnersScreenState extends State<PartnersScreen> {
                               ),
 
                               // Compact 1-row Profit Mode Strip
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  0,
-                                  16,
-                                  10,
-                                ),
+                              if (_installmentsEnabled)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    0,
+                                    16,
+                                    10,
+                                  ),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 12,
@@ -3890,18 +3916,22 @@ class _PartnersScreenState extends State<PartnersScreen> {
                       '${Money(state.savedCapitalSnapshot!.cashTreasuryNet).toDisplay()} ج.م',
                       AppColors.secondary,
                     ),
+                    if (_installmentsEnabled) ...[
+                      _snapshotRow(
+                        '3. الأقساط المتبقية (السارية والمتأخرة)',
+                        '${Money(state.savedCapitalSnapshot!.activeInstallmentsRemaining).toDisplay()} ج.م',
+                        AppColors.success,
+                      ),
+                      _snapshotRow(
+                        '4. عقود القضايا المتعثرة (منفصلة)',
+                        '${Money(state.savedCapitalSnapshot!.legalCaseInstallmentsRemaining).toDisplay()} ج.م',
+                        AppColors.warning,
+                      ),
+                    ],
                     _snapshotRow(
-                      '3. الأقساط المتبقية (السارية والمتأخرة)',
-                      '${Money(state.savedCapitalSnapshot!.activeInstallmentsRemaining).toDisplay()} ج.م',
-                      AppColors.success,
-                    ),
-                    _snapshotRow(
-                      '4. عقود القضايا المتعثرة (منفصلة)',
-                      '${Money(state.savedCapitalSnapshot!.legalCaseInstallmentsRemaining).toDisplay()} ج.م',
-                      AppColors.warning,
-                    ),
-                    _snapshotRow(
-                      '5. ديون الموردين (تُخصم)',
+                      _installmentsEnabled
+                          ? '5. ديون الموردين (تُخصم)'
+                          : '3. ديون الموردين (تُخصم)',
                       '- ${Money(state.savedCapitalSnapshot!.suppliersBalance).toDisplay()} ج.م',
                       AppColors.error,
                     ),
@@ -3940,45 +3970,47 @@ class _PartnersScreenState extends State<PartnersScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          Card(
-            elevation: 0,
-            color: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: AppColors.outlineVariant),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'تفاصيل أرباح وتحصيلات التقسيط في الفترة',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                  const SizedBox(height: 10),
-                  _snapshotRow(
-                    'الوضع المفعّل حالياً',
-                    state.includeCollectedInstallments
-                        ? 'شامل الربح المحصّل من التقسيط الجديد'
-                        : 'كاش وبطاقة فقط (تحفظي)',
-                    AppColors.primary,
-                  ),
-                  _snapshotRow(
-                    'الربح المحصّل من عقود التقسيط الجديدة',
-                    '${Money(summary?.installmentCollectedProfit ?? 0).toDisplay()} ج.م',
-                    AppColors.success,
-                  ),
-                  _snapshotRow(
-                    'تحصيل أقساط قديمة (عائد رأس مال في الدرج — ليس ربحاً)',
-                    '${Money(summary?.legacyInstallmentCollections ?? 0).toDisplay()} ج.م',
-                    AppColors.secondary,
-                  ),
-                ],
+          if (_installmentsEnabled) ...[
+            const SizedBox(height: 12),
+            Card(
+              elevation: 0,
+              color: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: const BorderSide(color: AppColors.outlineVariant),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'تفاصيل أرباح وتحصيلات التقسيط في الفترة',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    const SizedBox(height: 10),
+                    _snapshotRow(
+                      'الوضع المفعّل حالياً',
+                      state.includeCollectedInstallments
+                          ? 'شامل الربح المحصّل من التقسيط الجديد'
+                          : 'كاش وبطاقة فقط (تحفظي)',
+                      AppColors.primary,
+                    ),
+                    _snapshotRow(
+                      'الربح المحصّل من عقود التقسيط الجديدة',
+                      '${Money(summary?.installmentCollectedProfit ?? 0).toDisplay()} ج.م',
+                      AppColors.success,
+                    ),
+                    _snapshotRow(
+                      'تحصيل أقساط قديمة (عائد رأس مال في الدرج — ليس ربحاً)',
+                      '${Money(summary?.legacyInstallmentCollections ?? 0).toDisplay()} ج.م',
+                      AppColors.secondary,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );

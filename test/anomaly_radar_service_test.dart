@@ -1,8 +1,21 @@
 import 'package:clothes_erp/core/database/app_database.dart';
+import 'package:clothes_erp/core/di/injection.dart';
+import 'package:clothes_erp/core/features/feature_gate.dart';
 import 'package:clothes_erp/core/services/anomaly_radar_service.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _StubDisabledFeatureGate implements FeatureGate {
+  final Map<String, bool> _map;
+  _StubDisabledFeatureGate(this._map);
+
+  @override
+  Future<Map<String, bool>> getFeatures() async => _map;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   late AppDatabase db;
@@ -323,6 +336,127 @@ void main() {
       expect(discAlert.items.first.title, contains('DISC01'));
       final retAlert = alerts.firstWhere((a) => a.type == AnomalyType.returnsAnomaly);
       expect(retAlert.items.first.title, contains('DISC01'));
+    },
+  );
+
+  test(
+    'suppresses installmentWaiver, shiftDifference, and inventoryAdjustment when disabled in FeatureGate',
+    () async {
+      final now = DateTime(2026, 12, 2, 12, 0);
+
+      await getIt.reset();
+      getIt.registerSingleton<FeatureGate>(
+        _StubDisabledFeatureGate({
+          FeatureKeys.installments: false,
+          FeatureKeys.shifts: false,
+          FeatureKeys.inventoryLogs: false,
+        }),
+      );
+      addTearDown(getIt.reset);
+
+      await db.into(db.users).insert(
+            UsersCompanion.insert(
+              id: 'u1',
+              branchId: 'b1',
+              username: 'cashier1',
+              displayName: 'كريم محمد',
+              passwordHash: 'h',
+              passwordSalt: 's',
+              role: 'cashier',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.customers).insert(
+            CustomersCompanion.insert(
+              id: 'c1',
+              branchId: 'b1',
+              name: 'أحمد علي',
+              phone: '01000000001',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.shifts).insert(
+            ShiftsCompanion.insert(
+              id: 'shift_closed_short',
+              branchId: 'b1',
+              cashierId: 'u1',
+              openingBalance: 10000,
+              openedAt: now.subtract(const Duration(hours: 8)),
+              closedAt: Value(now.subtract(const Duration(hours: 1))),
+              difference: const Value(-15000),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.inventoryLogs).insert(
+            InventoryLogsCompanion.insert(
+              id: 'log_1',
+              branchId: 'b1',
+              variantId: 'v1',
+              qtyDelta: -5,
+              type: 'adjustment',
+              refId: const Value('adj_1'),
+              refType: 'manual_adjustment',
+              userId: 'u1',
+              createdAt: now.subtract(const Duration(hours: 2)),
+            ),
+          );
+      await db.into(db.sales).insert(
+            SalesCompanion.insert(
+              id: 's_inst_1',
+              branchId: 'b1',
+              shortRef: 'INV01',
+              cashierId: 'u1',
+              customerId: const Value('c1'),
+              date: now.subtract(const Duration(days: 5)),
+              subtotal: 100000,
+              discountType: 'none',
+              total: 100000,
+              paymentMethod: 'installment',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.customerInstallments).insert(
+            CustomerInstallmentsCompanion.insert(
+              id: 'inst_1',
+              branchId: 'b1',
+              customerId: 'c1',
+              saleId: 's_inst_1',
+              planId: const Value('p1'),
+              totalPiasters: 100000,
+              principalPiasters: 100000,
+              interestBp: 0,
+              remainingPiasters: 50000,
+              durationMonths: 5,
+              monthlyAmountPiasters: 20000,
+              startDate: now.subtract(const Duration(days: 5)),
+              endDate: now.add(const Duration(days: 150)),
+              createdBy: 'u1',
+              createdAt: now.subtract(const Duration(days: 5)),
+              updatedAt: now.subtract(const Duration(days: 5)),
+            ),
+          );
+      await db.into(db.auditLogs).insert(
+            AuditLogsCompanion.insert(
+              id: 'aud_waiver_1',
+              branchId: 'b1',
+              userId: 'u1',
+              action: 'installment_waiver_discount',
+              entity: 'customer_installment',
+              entityId: 'inst_1',
+              oldValue: const Value('55000'),
+              newValue: const Value('50000'),
+              createdAt: now.subtract(const Duration(hours: 1)),
+            ),
+          );
+
+      final alerts = await radar.scanRecentAnomalies(days: 30, now: now);
+      expect(alerts.any((a) => a.type == AnomalyType.installmentWaiver), isFalse);
+      expect(alerts.any((a) => a.type == AnomalyType.shiftDifference), isFalse);
+      expect(alerts.any((a) => a.type == AnomalyType.inventoryAdjustment), isFalse);
     },
   );
 }

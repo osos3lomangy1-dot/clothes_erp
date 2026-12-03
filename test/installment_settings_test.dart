@@ -208,4 +208,33 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));
   });
+
+  testWidgets('SystemSettingsScreen search hides installment sub-entries when feature.installments is disabled', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await gate.setFeatureEnabled(FeatureKeys.installments, false, userId: admin.id);
+    await tester.pumpWidget(wrap(const SystemSettingsScreen()));
+    await tester.pumpAndSettle();
+
+    final searchField = find.byKey(const Key('settings_search_field'));
+    await tester.enterText(searchField, 'تقسيط');
+    await tester.pumpAndSettle();
+
+    // Sub-settings entries for locked feature must be hidden
+    expect(find.text('سلوك التقسيط التلقائي'), findsNothing);
+    expect(find.text('خطط التقسيط ونسب الفوائد'), findsNothing);
+
+    await tester.enterText(searchField, 'اقساط');
+    await tester.pumpAndSettle();
+
+    expect(find.text('سلوك التقسيط التلقائي'), findsNothing);
+    expect(find.text('خطط التقسيط ونسب الفوائد'), findsNothing);
+    // Master feature toggle in FeatureGate remains searchable so admin can re-enable it
+    expect(find.byKey(const Key('feature_switch_installments')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 100));
+  });
 }

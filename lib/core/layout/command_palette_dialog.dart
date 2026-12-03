@@ -5,6 +5,7 @@ import '../../features/installments/domain/facades/installments_facade.dart';
 import '../../features/installments/presentation/screens/installment_detail_screen.dart';
 import '../constants/app_colors.dart';
 import '../di/injection.dart';
+import '../features/feature_gate.dart';
 import '../utils/arabic_text_helper.dart';
 import '../utils/money.dart';
 
@@ -59,6 +60,11 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
   }
 
   Future<void> _loadInstallmentItems() async {
+    if (getIt.isRegistered<FeatureGate>()) {
+      final enabled =
+          await getIt<FeatureGate>().isEnabled(FeatureKeys.installments);
+      if (!enabled || !mounted) return;
+    }
     if (!getIt.isRegistered<InstallmentsFacade>()) return;
     try {
       final facade = getIt<InstallmentsFacade>();

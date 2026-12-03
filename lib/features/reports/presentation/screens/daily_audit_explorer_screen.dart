@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/di/injection.dart';
+import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
 import '../../../../core/widgets/custom_date_range_dialog.dart';
 import '../../data/services/daily_audit_service.dart';
@@ -39,10 +41,40 @@ class _DailyAuditExplorerScreenState extends State<DailyAuditExplorerScreen> {
   String _searchQuery = '';
   String _paymentFilter = 'all';
 
+  bool _expensesEnabled = true;
+  bool _installmentsEnabled = true;
+  bool _purchasesSuppliersEnabled = true;
+  bool _shiftsEnabled = true;
+  StreamSubscription<Map<String, bool>>? _featuresSub;
+
   @override
   void initState() {
     super.initState();
     final baseStart = widget.initialDate ?? DateTime.now();
+    if (getIt.isRegistered<FeatureGate>()) {
+      final gate = getIt<FeatureGate>();
+      _installmentsEnabled = false;
+      _featuresSub = gate.watchFeatures().listen((features) {
+        final exp = features[FeatureKeys.expenses] ?? true;
+        final inst = features[FeatureKeys.installments] ?? false;
+        final purSup =
+            (features[FeatureKeys.purchases] ?? true) &&
+            (features[FeatureKeys.suppliers] ?? true);
+        final shf = features[FeatureKeys.shifts] ?? true;
+        if (mounted &&
+            (_expensesEnabled != exp ||
+                _installmentsEnabled != inst ||
+                _purchasesSuppliersEnabled != purSup ||
+                _shiftsEnabled != shf)) {
+          setState(() {
+            _expensesEnabled = exp;
+            _installmentsEnabled = inst;
+            _purchasesSuppliersEnabled = purSup;
+            _shiftsEnabled = shf;
+          });
+        }
+      });
+    }
     final baseEnd = widget.initialEndDate ?? baseStart;
     _startDate = DateTime(baseStart.year, baseStart.month, baseStart.day);
     _endDate = DateTime(baseEnd.year, baseEnd.month, baseEnd.day);
@@ -53,6 +85,7 @@ class _DailyAuditExplorerScreenState extends State<DailyAuditExplorerScreen> {
 
   @override
   void dispose() {
+    _featuresSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -130,19 +163,28 @@ class _DailyAuditExplorerScreenState extends State<DailyAuditExplorerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final dynamicTabs = <({Tab tab, Widget Function(DailyAuditSnapshot) builder})>[
+      (tab: const Tab(text: 'الفواتير'), builder: _buildSalesTab),
+      (tab: const Tab(text: 'المرتجعات'), builder: _buildReturnsTab),
+      if (_expensesEnabled)
+        (tab: const Tab(text: 'المصروفات'), builder: _buildExpensesTab),
+      if (_installmentsEnabled)
+        (tab: const Tab(text: 'الأقساط'), builder: _buildInstallmentsTab),
+      if (_purchasesSuppliersEnabled)
+        (
+          tab: const Tab(text: 'المشتريات والموردين'),
+          builder: _buildPurchasesTab,
+        ),
+      if (_shiftsEnabled)
+        (tab: const Tab(text: 'الورديات والدرج'), builder: _buildShiftsTab),
+    ];
+
     final subTabs = TabBar(
       isScrollable: true,
       labelColor: AppColors.primary,
       unselectedLabelColor: Colors.grey,
       indicatorColor: AppColors.primary,
-      tabs: const [
-        Tab(text: 'الفواتير'),
-        Tab(text: 'المرتجعات'),
-        Tab(text: 'المصروفات'),
-        Tab(text: 'الأقساط'),
-        Tab(text: 'المشتريات والموردين'),
-        Tab(text: 'الورديات والدرج'),
-      ],
+      tabs: dynamicTabs.map((e) => e.tab).toList(),
     );
 
     final content = Column(
@@ -166,25 +208,20 @@ class _DailyAuditExplorerScreenState extends State<DailyAuditExplorerScreen> {
               : _error != null
               ? Center(child: Text('حدث خطأ: $_error'))
               : TabBarView(
-                  children: [
-                    _buildSalesTab(_snapshot!),
-                    _buildReturnsTab(_snapshot!),
-                    _buildExpensesTab(_snapshot!),
-                    _buildInstallmentsTab(_snapshot!),
-                    _buildPurchasesTab(_snapshot!),
-                    _buildShiftsTab(_snapshot!),
-                  ],
+                  children: dynamicTabs
+                      .map((e) => e.builder(_snapshot!))
+                      .toList(),
                 ),
         ),
       ],
     );
 
     if (widget.embedded) {
-      return DefaultTabController(length: 6, child: content);
+      return DefaultTabController(length: dynamicTabs.length, child: content);
     }
 
     return DefaultTabController(
-      length: 6,
+      length: dynamicTabs.length,
       child: Scaffold(
         backgroundColor: AppColors.surface,
         appBar: AppBar(
@@ -320,26 +357,30 @@ class _DailyAuditExplorerScreenState extends State<DailyAuditExplorerScreen> {
             _fmtMoney(s.totalReturnsAmount),
             AppColors.error,
           ),
-          _kpiChip(
-            'المصروفات (${s.expenses.length})',
-            _fmtMoney(s.totalExpensesAmount),
-            Colors.orange.shade700,
-          ),
-          _kpiChip(
-            'الأقساط (${s.installmentPayments.length})',
-            _fmtMoney(s.totalInstallmentsAmount),
-            Colors.teal,
-          ),
-          _kpiChip(
-            'المشتريات (${s.purchases.length})',
-            _fmtMoney(s.totalPurchasesAmount),
-            Colors.indigo,
-          ),
-          _kpiChip(
-            'الورديات (${s.shifts.length})',
-            '${s.shifts.length} وردية',
-            Colors.blueGrey,
-          ),
+          if (_expensesEnabled)
+            _kpiChip(
+              'المصروفات (${s.expenses.length})',
+              _fmtMoney(s.totalExpensesAmount),
+              Colors.orange.shade700,
+            ),
+          if (_installmentsEnabled)
+            _kpiChip(
+              'الأقساط (${s.installmentPayments.length})',
+              _fmtMoney(s.totalInstallmentsAmount),
+              Colors.teal,
+            ),
+          if (_purchasesSuppliersEnabled)
+            _kpiChip(
+              'المشتريات (${s.purchases.length})',
+              _fmtMoney(s.totalPurchasesAmount),
+              Colors.indigo,
+            ),
+          if (_shiftsEnabled)
+            _kpiChip(
+              'الورديات (${s.shifts.length})',
+              '${s.shifts.length} وردية',
+              Colors.blueGrey,
+            ),
         ],
       ),
     );

@@ -72,13 +72,20 @@ class _SettingsCategoryItem {
   final String label;
   final String subtitle;
   final IconData icon;
+  final List<String> anyFeatureKeys;
 
   const _SettingsCategoryItem({
     required this.key,
     required this.label,
     required this.subtitle,
     required this.icon,
+    this.anyFeatureKeys = const [],
   });
+
+  bool isVisibleForFeatures(Map<String, bool> features) {
+    if (anyFeatureKeys.isEmpty) return true;
+    return anyFeatureKeys.any((k) => features[k] ?? false);
+  }
 }
 
 class _SettingsSearchEntry {
@@ -87,6 +94,7 @@ class _SettingsSearchEntry {
   final String categoryKey;
   final IconData icon;
   final List<String> keywords;
+  final String? requiredFeatureKey;
 
   const _SettingsSearchEntry({
     required this.title,
@@ -94,6 +102,7 @@ class _SettingsSearchEntry {
     required this.categoryKey,
     required this.icon,
     this.keywords = const [],
+    this.requiredFeatureKey,
   });
 }
 
@@ -158,6 +167,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
       subtitle: 'وجهة الزيادة، الدفع الجزئي وحد الفكة، خصم السماح، واتساب التلقائي، الترتيب الافتراضي',
       categoryKey: 'pos',
       icon: Icons.auto_awesome_rounded,
+      requiredFeatureKey: FeatureKeys.installments,
       keywords: [
         'اقساط', 'تقسيط', 'قسط', 'تلقائي', 'اوتوماتيك', 'زيادة', 'وجهة الزيادة',
         'دفع جزئي', 'باقي', 'فكة', 'فكه', 'حد الفكة', 'سماح', 'جبر', 'خصم سماح',
@@ -169,6 +179,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
       subtitle: 'إعداد مدد الأقساط، نسب الفائدة، والمقدم الافتراضي',
       categoryKey: 'pos',
       icon: Icons.payments_rounded,
+      requiredFeatureKey: FeatureKeys.installments,
       keywords: [
         'اقساط', 'تقسيط', 'قسط', 'خطط', 'فوائد', 'فائدة', 'نسبة', 'مقدم',
         'اشهر', 'سداد مبكر', 'كفيل', 'ضامن', 'قسط شهري',
@@ -179,6 +190,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
       subtitle: 'تفعيل وتغيير الرقم السري لتأكيد عمليات التقسيط والخصومات الحساسة',
       categoryKey: 'pos',
       icon: Icons.lock_outline_rounded,
+      requiredFeatureKey: FeatureKeys.installments,
       keywords: [
         'pin', 'باسورد', 'كلمة سر', 'رقم سري', 'المدير', 'تأمين', 'قفل',
         'تقسيط', 'اقساط', 'سداد مبكر', 'الغاء عقد',
@@ -331,6 +343,11 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
       label: 'الخزينة والشركاء',
       subtitle: 'المصروفات، الشركاء، والتقارير المالية',
       icon: Icons.account_balance_wallet_rounded,
+      anyFeatureKeys: [
+        FeatureKeys.expenses,
+        FeatureKeys.reports,
+        FeatureKeys.partners,
+      ],
     ),
     _SettingsCategoryItem(
       key: 'printing',
@@ -645,6 +662,10 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
               );
               final installmentsEnabled =
                   state.features[FeatureKeys.installments] ?? false;
+              final creditSalesEnabled =
+                  state.features[FeatureKeys.creditSales] ?? true;
+              final lowStockAlertsEnabled =
+                  state.features[FeatureKeys.lowStockAlerts] ?? true;
               final userId = _userId(context);
 
               if (_searchQuery.isNotEmpty) {
@@ -708,7 +729,8 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
                         ),
                         children: [
                           for (final cat in _categories)
-                            _SidebarNavItem(
+                            if (cat.isVisibleForFeatures(state.features))
+                              _SidebarNavItem(
                               item: cat,
                               selected: currentCat == cat.key,
                               onTap: () =>
@@ -922,36 +944,38 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
                                     userId,
                                   ),
                                 ),
-                                Divider(
-                                  height: 1,
-                                  color: AppColors.outlineVariant,
-                                ),
-                                SwitchListTile(
-                                  key: const Key('payment_credit_toggle'),
-                                  contentPadding: EdgeInsets.zero,
-                                  title: const Text(
-                                    'آجل (البيع على الحساب)',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 14,
+                                if (creditSalesEnabled) ...[
+                                  Divider(
+                                    height: 1,
+                                    color: AppColors.outlineVariant,
+                                  ),
+                                  SwitchListTile(
+                                    key: const Key('payment_credit_toggle'),
+                                    contentPadding: EdgeInsets.zero,
+                                    title: const Text(
+                                      'آجل (البيع على الحساب)',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                    subtitle: const Text(
+                                      'تسجيل الفاتورة في ذمة العميل مع متابعة التحصيل لاحقاً',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Color(0xFF64748B),
+                                      ),
+                                    ),
+                                    activeThumbColor: AppColors.secondary, activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
+                                    value: state.creditPaymentEnabled,
+                                    onChanged: (v) => _setPaymentMethod(
+                                      context,
+                                      'payment.credit',
+                                      v,
+                                      userId,
                                     ),
                                   ),
-                                  subtitle: const Text(
-                                    'تسجيل الفاتورة في ذمة العميل مع متابعة التحصيل لاحقاً',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Color(0xFF64748B),
-                                    ),
-                                  ),
-                                  activeThumbColor: AppColors.secondary, activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
-                                  value: state.creditPaymentEnabled,
-                                  onChanged: (v) => _setPaymentMethod(
-                                    context,
-                                    'payment.credit',
-                                    v,
-                                    userId,
-                                  ),
-                                ),
+                                ],
                                 if (installmentsEnabled) ...[
                                   Divider(
                                     height: 1,
@@ -987,9 +1011,11 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
                               ],
                             ),
                           ),
-                          const SizedBox(height: 20),
-                          _sectionTitle('إعدادات الدفع الآجل (البيع على الحساب)'),
-                          _CreditSalesSettingsSection(userId: userId),
+                          if (creditSalesEnabled) ...[
+                            const SizedBox(height: 20),
+                            _sectionTitle('إعدادات الدفع الآجل (البيع على الحساب)'),
+                            _CreditSalesSettingsSection(userId: userId),
+                          ],
                           if (installmentsEnabled) ...[
                             const SizedBox(height: 20),
                             _sectionTitle('إعدادات التقسيط والأمان'),
@@ -1089,53 +1115,55 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
                               ],
                             ),
                           ),
-                          const SizedBox(height: 20),
-                          _sectionTitle('الرقابة المخزنية الذكية'),
-                          _cardWrapper(
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFEF3C7),
-                                    borderRadius: BorderRadius.circular(8),
+                          if (lowStockAlertsEnabled) ...[
+                            const SizedBox(height: 20),
+                            _sectionTitle('الرقابة المخزنية الذكية'),
+                            _cardWrapper(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFEF3C7),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Icon(
+                                      Icons.lightbulb_outline_rounded,
+                                      color: Color(0xFFD97706),
+                                      size: 22,
+                                    ),
                                   ),
-                                  child: const Icon(
-                                    Icons.lightbulb_outline_rounded,
-                                    color: Color(0xFFD97706),
-                                    size: 22,
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                                const Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'تنبيهات حد الطلب والجرد الدوري',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
-                                          color: Color(0xFF0F172A),
+                                  const SizedBox(width: 14),
+                                  const Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'تنبيهات حد الطلب والجرد الدوري',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 14,
+                                            color: Color(0xFF0F172A),
+                                          ),
                                         ),
-                                      ),
-                                      SizedBox(height: 4),
-                                      Text(
-                                        'يقوم النظام بمراقبة حد إعادة الطلب تلقائياً، وإشعارك عند اقتراب نفاذ أي مقاس أو لون لتفادي توقف المبيعات.',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: Color(0xFF64748B),
-                                          height: 1.4,
+                                        SizedBox(height: 4),
+                                        Text(
+                                          'يقوم النظام بمراقبة حد إعادة الطلب تلقائياً، وإشعارك عند اقتراب نفاذ أي مقاس أو لون لتفادي توقف المبيعات.',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: Color(0xFF64748B),
+                                            height: 1.4,
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
+                          ],
                         ],
 
                         // ─── 3. العملاء وفريق العمل (Staff) ───
@@ -1561,6 +1589,11 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
     final query = _searchQuery.trim();
 
     final matchedEntries = _settingsIndex
+        .where(
+          (entry) =>
+              entry.requiredFeatureKey == null ||
+              (state.features[entry.requiredFeatureKey!] ?? false),
+        )
         .map(
           (entry) => (
             entry: entry,
@@ -1585,6 +1618,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
     }).toList();
 
     final matchedCategories = _categories.where((cat) {
+      if (!cat.isVisibleForFeatures(state.features)) return false;
       return ArabicTextHelper.matchesFlexibleTokens(
         '${cat.label} ${cat.subtitle} ${cat.key}',
         query,
@@ -3401,6 +3435,14 @@ class _CashierPermissionsSettingsCardState
 
   @override
   Widget build(BuildContext context) {
+    final features = context.watch<SettingsCubit>().state.features;
+    final creditSalesEnabled = features[FeatureKeys.creditSales] ?? true;
+    final installmentsEnabled = features[FeatureKeys.installments] ?? false;
+    final expensesEnabled = features[FeatureKeys.expenses] ?? true;
+    final purchasesAndSuppliersEnabled =
+        (features[FeatureKeys.purchases] ?? true) &&
+        (features[FeatureKeys.suppliers] ?? true);
+
     return Card(
       elevation: 0,
       margin: EdgeInsets.zero,
@@ -3448,24 +3490,28 @@ class _CashierPermissionsSettingsCardState
               ],
             ),
             Divider(height: 24, color: AppColors.outlineVariant),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('السماح بالبيع الآجل (على الحساب)', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-              subtitle: const Text('تمكين الكاشير من اختيار الدفع الآجل وربط الفاتورة بمديونية العميل', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-              activeThumbColor: AppColors.secondary, activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
-              value: _config.allowCreditSale,
-              onChanged: (v) => _update(_config.copyWith(allowCreditSale: v)),
-            ),
-            Divider(height: 1, color: AppColors.outlineVariant),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('السماح ببيع الأقساط (عقود التقسيط)', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-              subtitle: const Text('تمكين الكاشير من إنشاء وجدولة عقود أقساط جديدة للعميل من شاشة البيع', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-              activeThumbColor: AppColors.secondary, activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
-              value: _config.allowInstallments,
-              onChanged: (v) => _update(_config.copyWith(allowInstallments: v)),
-            ),
-            Divider(height: 1, color: AppColors.outlineVariant),
+            if (creditSalesEnabled) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('السماح بالبيع الآجل (على الحساب)', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: const Text('تمكين الكاشير من اختيار الدفع الآجل وربط الفاتورة بمديونية العميل', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                activeThumbColor: AppColors.secondary, activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
+                value: _config.allowCreditSale,
+                onChanged: (v) => _update(_config.copyWith(allowCreditSale: v)),
+              ),
+              Divider(height: 1, color: AppColors.outlineVariant),
+            ],
+            if (installmentsEnabled) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('السماح ببيع الأقساط (عقود التقسيط)', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: const Text('تمكين الكاشير من إنشاء وجدولة عقود أقساط جديدة للعميل من شاشة البيع', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                activeThumbColor: AppColors.secondary, activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
+                value: _config.allowInstallments,
+                onChanged: (v) => _update(_config.copyWith(allowInstallments: v)),
+              ),
+              Divider(height: 1, color: AppColors.outlineVariant),
+            ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('السماح باستلام شحنات بضاعة للمخزن', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
@@ -3484,15 +3530,17 @@ class _CashierPermissionsSettingsCardState
               onChanged: (v) => _update(_config.copyWith(allowManageCustomers: v)),
             ),
             Divider(height: 1, color: AppColors.outlineVariant),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('السماح بتسجيل مصروفات نثرية من الدرج', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-              subtitle: const Text('تمكين الكاشير من إثبات مصاريف يومية صغيرة (بوفيه/نظافة) تخصم من الدرج', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-              activeThumbColor: AppColors.secondary, activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
-              value: _config.allowCashExpenses,
-              onChanged: (v) => _update(_config.copyWith(allowCashExpenses: v)),
-            ),
-            Divider(height: 1, color: AppColors.outlineVariant),
+            if (expensesEnabled) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('السماح بتسجيل مصروفات نثرية من الدرج', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: const Text('تمكين الكاشير من إثبات مصاريف يومية صغيرة (بوفيه/نظافة) تخصم من الدرج', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                activeThumbColor: AppColors.secondary, activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
+                value: _config.allowCashExpenses,
+                onChanged: (v) => _update(_config.copyWith(allowCashExpenses: v)),
+              ),
+              Divider(height: 1, color: AppColors.outlineVariant),
+            ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('السماح بالاطلاع على سجل الفواتير العامة', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
@@ -3511,16 +3559,18 @@ class _CashierPermissionsSettingsCardState
               onChanged: (v) => _update(_config.copyWith(allowManualDiscount: v)),
             ),
             Divider(height: 1, color: AppColors.outlineVariant),
-            SwitchListTile(
-              key: const Key('cashier_perm_allow_purchases'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('السماح بالاطلاع على فواتير المشتريات والتوريد', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-              subtitle: const Text('إتاحة شاشة المشتريات للكاشير لمتابعة فواتير وشحنات التوريد من الموردين', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-              activeThumbColor: AppColors.secondary, activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
-              value: _config.allowViewPurchases,
-              onChanged: (v) => _update(_config.copyWith(allowViewPurchases: v)),
-            ),
-            Divider(height: 1, color: AppColors.outlineVariant),
+            if (purchasesAndSuppliersEnabled) ...[
+              SwitchListTile(
+                key: const Key('cashier_perm_allow_purchases'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('السماح بالاطلاع على فواتير المشتريات والتوريد', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: const Text('إتاحة شاشة المشتريات للكاشير لمتابعة فواتير وشحنات التوريد من الموردين', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                activeThumbColor: AppColors.secondary, activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
+                value: _config.allowViewPurchases,
+                onChanged: (v) => _update(_config.copyWith(allowViewPurchases: v)),
+              ),
+              Divider(height: 1, color: AppColors.outlineVariant),
+            ],
             SwitchListTile(
               key: const Key('cashier_perm_prevent_below_cost'),
               contentPadding: EdgeInsets.zero,

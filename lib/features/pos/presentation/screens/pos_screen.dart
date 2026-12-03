@@ -153,6 +153,7 @@ class _PosViewState extends State<_PosView> {
   bool _deliveryEnabled = false;
   bool _preOrdersEnabled = false;
   bool _mobileImeiEnabled = false;
+  bool _holdBillsEnabled = true;
   String _sectorMode = RetailSector.apparel;
   StreamSubscription? _featuresSub;
   StreamSubscription<String?>? _sectorSub;
@@ -205,6 +206,11 @@ class _PosViewState extends State<_PosView> {
           setState(() => _mobileImeiEnabled = val);
         }
       });
+      gate.isEnabled(FeatureKeys.holdBills).then((val) {
+        if (mounted && _holdBillsEnabled != val) {
+          setState(() => _holdBillsEnabled = val);
+        }
+      });
       _sectorSub = ActivitySettingsService.listenSectorMode(gate, (mode) {
         if (mounted && _sectorMode != mode) {
           setState(() => _sectorMode = mode);
@@ -214,14 +220,17 @@ class _PosViewState extends State<_PosView> {
         final del = features[FeatureKeys.delivery] ?? false;
         final pre = features[FeatureKeys.preOrders] ?? false;
         final imei = features[FeatureKeys.mobileImeiUsed] ?? false;
+        final hold = features[FeatureKeys.holdBills] ?? true;
         if (mounted &&
             (_deliveryEnabled != del ||
                 _preOrdersEnabled != pre ||
-                _mobileImeiEnabled != imei)) {
+                _mobileImeiEnabled != imei ||
+                _holdBillsEnabled != hold)) {
           setState(() {
             _deliveryEnabled = del;
             _preOrdersEnabled = pre;
             _mobileImeiEnabled = imei;
+            _holdBillsEnabled = hold;
           });
         }
       });
@@ -1044,20 +1053,22 @@ class _PosViewState extends State<_PosView> {
                         icon: Icons.credit_card_rounded,
                         onTap: () => _cartPanelKey.currentState?.setPaymentMethod('card'),
                       ),
-                      const SizedBox(width: 8),
-                      _buildFooterHotkeyChip(
-                        key: const Key('pos_footer_hotkey_hold'),
-                        label: 'F10 تعليق',
-                        icon: Icons.pause_circle_outline_rounded,
-                        onTap: () => _cartPanelKey.currentState?.addNewBillTab(),
-                      ),
-                      const SizedBox(width: 8),
-                      _buildFooterHotkeyChip(
-                        key: const Key('pos_footer_hotkey_recall'),
-                        label: 'F11 استرجاع',
-                        icon: Icons.play_circle_outline_rounded,
-                        onTap: () => _cartPanelKey.currentState?.switchNextHeldBill(),
-                      ),
+                      if (_holdBillsEnabled) ...[
+                        const SizedBox(width: 8),
+                        _buildFooterHotkeyChip(
+                          key: const Key('pos_footer_hotkey_hold'),
+                          label: 'F10 تعليق',
+                          icon: Icons.pause_circle_outline_rounded,
+                          onTap: () => _cartPanelKey.currentState?.addNewBillTab(),
+                        ),
+                        const SizedBox(width: 8),
+                        _buildFooterHotkeyChip(
+                          key: const Key('pos_footer_hotkey_recall'),
+                          label: 'F11 استرجاع',
+                          icon: Icons.play_circle_outline_rounded,
+                          onTap: () => _cartPanelKey.currentState?.switchNextHeldBill(),
+                        ),
+                      ],
                       const SizedBox(width: 8),
                       _buildFooterHotkeyChip(
                         key: const Key('pos_footer_hotkey_discount'),
@@ -4836,6 +4847,10 @@ class _CartPanelState extends State<_CartPanel> {
       'cash'; // 'cash', 'card', 'split', 'installment', 'credit'
   bool _installmentAvailable = false;
   bool _creditAvailable = true;
+  bool _splitPaymentAvailable = true;
+  bool _holdBillsEnabled = true;
+  bool _wholesaleEnabled = true;
+  bool _promotionsEnabled = true;
   bool _deliveryAvailable = false;
   bool _isWholesaleMode = false;
   bool _managerPinProtectionEnabled = false;
@@ -5428,11 +5443,17 @@ class _CartPanelState extends State<_CartPanel> {
   }
 
   Future<void> _checkPaymentAvailability() async {
+    if (!getIt.isRegistered<FeatureGate>()) return;
     final gate = getIt<FeatureGate>();
     final featureOn = await gate.isEnabled(FeatureKeys.installments);
     final meta = await gate.getMeta('payment.installment');
     final deliveryOn = await gate.isEnabled(FeatureKeys.delivery);
     final managerPinOn = await gate.isEnabled(FeatureKeys.managerPinProtection);
+    final creditFeatureOn = await gate.isEnabled(FeatureKeys.creditSales);
+    final splitOn = await gate.isEnabled(FeatureKeys.splitPayment);
+    final holdOn = await gate.isEnabled(FeatureKeys.holdBills);
+    final wholesaleOn = await gate.isEnabled(FeatureKeys.wholesalePricing);
+    final promoOn = await gate.isEnabled(FeatureKeys.promotions);
     if (!mounted) return;
 
     final authState = context.read<AuthCubit>().state;
@@ -5446,13 +5467,18 @@ class _CartPanelState extends State<_CartPanel> {
     final installmentOn = featureOn && (meta != '0') && installmentAllowed;
 
     final creditMeta = await gate.getMeta('payment.credit');
-    final creditOn = (creditMeta == null || creditMeta != '0') && creditAllowed;
+    final creditOn =
+        creditFeatureOn && (creditMeta == null || creditMeta != '0') && creditAllowed;
 
     if (mounted) {
       setState(() {
         _managerPinProtectionEnabled = managerPinOn;
         _installmentAvailable = installmentOn;
         _creditAvailable = creditOn;
+        _splitPaymentAvailable = splitOn;
+        _holdBillsEnabled = holdOn;
+        _wholesaleEnabled = wholesaleOn;
+        _promotionsEnabled = promoOn;
         _deliveryAvailable = deliveryOn;
         if (!deliveryOn && _deliveryOrder != null) {
           _deliveryOrder = null;
@@ -5463,8 +5489,15 @@ class _CartPanelState extends State<_CartPanel> {
         if (!creditOn && _paymentMethod == 'credit') {
           _paymentMethod = 'cash';
         }
+        if (!splitOn && _paymentMethod == 'split') {
+          _paymentMethod = 'cash';
+        }
         if (!installmentOn && _paymentMethod == 'installment') {
           _paymentMethod = 'cash';
+        }
+        if (!wholesaleOn && _isWholesaleMode) {
+          _isWholesaleMode = false;
+          _toggleWholesalePrices(false);
         }
       });
     }
@@ -6278,8 +6311,9 @@ class _CartPanelState extends State<_CartPanel> {
                 child: Column(
                   children: [
                     // 1. Multi-Bill / Hold Tabs
-                    Container(
-                      height: 38,
+                    if (_holdBillsEnabled)
+                      Container(
+                        height: 38,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
                         vertical: 3,
@@ -6804,10 +6838,11 @@ class _CartPanelState extends State<_CartPanel> {
                               ],
                             ],
                           ),
-                          const SizedBox(height: 6),
-                          // Wholesale / Retail Toggle Bar (Full-Width Segmented Control)
-                          Container(
-                            height: 28,
+                          if (_wholesaleEnabled) ...[
+                            const SizedBox(height: 6),
+                            // Wholesale / Retail Toggle Bar (Full-Width Segmented Control)
+                            Container(
+                              height: 28,
                             padding: const EdgeInsets.all(2),
                             decoration: BoxDecoration(
                               color: AppColors.surfaceContainerLow,
@@ -6908,6 +6943,7 @@ class _CartPanelState extends State<_CartPanel> {
                               ],
                             ),
                           ),
+                          ],
                         ],
                       ),
                     ),
@@ -6970,7 +7006,8 @@ class _CartPanelState extends State<_CartPanel> {
                                               overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
-                                          if (state.customer!.isWholesale) ...[
+                                          if (_wholesaleEnabled &&
+                                              state.customer!.isWholesale) ...[
                                             const SizedBox(width: 4),
                                             Container(
                                               padding:
@@ -7376,7 +7413,8 @@ class _CartPanelState extends State<_CartPanel> {
                               SizedBox(height: isCompact ? 3 : 5),
 
                               // Promotions Discount
-                              if (state.promotionDiscountPiasters > 0) ...[
+                              if (_promotionsEnabled &&
+                                  state.promotionDiscountPiasters > 0) ...[
                                 Row(
                                   mainAxisAlignment:
                                       MainAxisAlignment.spaceBetween,
@@ -7814,17 +7852,19 @@ class _CartPanelState extends State<_CartPanel> {
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 5),
-                                  Expanded(
-                                    child: _buildPaymentBtn(
-                                      method: 'split',
-                                      label: 'مجزأ',
-                                      icon: Icons.call_split_rounded,
-                                      onTap: () => setState(
-                                        () => _paymentMethod = 'split',
+                                  if (_splitPaymentAvailable) ...[
+                                    const SizedBox(width: 5),
+                                    Expanded(
+                                      child: _buildPaymentBtn(
+                                        method: 'split',
+                                        label: 'مجزأ',
+                                        icon: Icons.call_split_rounded,
+                                        onTap: () => setState(
+                                          () => _paymentMethod = 'split',
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ],
                               ),
                               if (_installmentAvailable || _creditAvailable) ...[
