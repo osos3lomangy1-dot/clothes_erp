@@ -145,7 +145,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  testWidgets('sidebar entry remains visible when feature.installments is disabled but active contracts exist in DB', (tester) async {
+  testWidgets('sidebar entry stays hidden when feature.installments is disabled even if active contracts exist in DB', (tester) async {
     tester.view.physicalSize = const Size(1200, 1000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -176,11 +176,13 @@ void main() {
       ),
     );
 
-    // Feature is disabled, but active contract exists -> 'التقسيط' should remain visible
+    // Feature is disabled -> 'التقسيط' must stay hidden while DB rows remain intact
     await tester.pumpWidget(buildTestWidget());
     await tester.pumpAndSettle();
 
-    expect(find.text('التقسيط'), findsOneWidget);
+    expect(find.text('التقسيط'), findsNothing);
+    final rows = await db.select(db.customerInstallments).get();
+    expect(rows.length, 1);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));
