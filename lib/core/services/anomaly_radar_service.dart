@@ -6,21 +6,32 @@ import '../utils/money.dart';
 
 enum AnomalySeverity { info, warning, critical }
 
+enum AnomalyType {
+  shiftDifference,
+  inventoryAdjustment,
+  returnsAnomaly,
+  largeDiscount,
+  installmentWaiver,
+  general,
+}
+
 class AnomalyAlert extends Equatable {
   final AnomalySeverity severity;
+  final AnomalyType type;
   final String title;
   final String detail;
   final DateTime occurredAt;
 
   const AnomalyAlert({
     required this.severity,
+    this.type = AnomalyType.general,
     required this.title,
     required this.detail,
     required this.occurredAt,
   });
 
   @override
-  List<Object?> get props => [severity, title, detail, occurredAt];
+  List<Object?> get props => [severity, type, title, detail, occurredAt];
 }
 
 class AnomalyRadarService {
@@ -56,6 +67,7 @@ class AnomalyRadarService {
         AnomalyAlert(
           severity:
               absDiff >= 10000 ? AnomalySeverity.critical : AnomalySeverity.warning,
+          type: AnomalyType.shiftDifference,
           title: isShortage ? 'عجز عند إغلاق وردية' : 'زيادة عند إغلاق وردية',
           detail:
               '${isShortage ? 'عجز' : 'زيادة'} بمبلغ ${Money(absDiff).toDisplay()} ج.م في وردية #$shortId',
@@ -85,6 +97,7 @@ class AnomalyRadarService {
         AnomalyAlert(
           severity:
               totalUnits >= 10 ? AnomalySeverity.critical : AnomalySeverity.warning,
+          type: AnomalyType.inventoryAdjustment,
           title: 'تسويات مخزون بالنقص',
           detail:
               'تم تسجيل ${negAdjustments.length} عملية تسوية بنقص إجمالي $totalUnits قطعة خلال آخر $days يوماً',
@@ -122,6 +135,7 @@ class AnomalyRadarService {
         alerts.add(
           AnomalyAlert(
             severity: AnomalySeverity.critical,
+            type: AnomalyType.returnsAnomaly,
             title: 'نسبة مرتجعات مرتفعة',
             detail:
                 'بلغت المرتجعات ${Money(returnsTotal).toDisplay()} ج.م ($pct% من مبيعات الفترة)',
@@ -133,6 +147,7 @@ class AnomalyRadarService {
         alerts.add(
           AnomalyAlert(
             severity: AnomalySeverity.warning,
+            type: AnomalyType.returnsAnomaly,
             title: 'مرتجع بقيمة مرتفعة',
             detail:
                 'إجمالي مرتجعات الفترة ${Money(returnsTotal).toDisplay()} ج.م (${periodReturns.length} عملية)',
@@ -159,6 +174,7 @@ class AnomalyRadarService {
       alerts.add(
         AnomalyAlert(
           severity: AnomalySeverity.warning,
+          type: AnomalyType.largeDiscount,
           title: 'خصومات كبيرة (>= 25%)',
           detail:
               'تم منح خصم >= 25% في ${largeDiscounts.length} فاتورة بإجمالي ${Money(totalDisc).toDisplay()} ج.م',
@@ -181,6 +197,7 @@ class AnomalyRadarService {
       alerts.add(
         AnomalyAlert(
           severity: AnomalySeverity.info,
+          type: AnomalyType.installmentWaiver,
           title: 'خصومات سماح / إعفاء أقساط',
           detail:
               'تم تسجيل ${waiverLogs.length} عملية سماح/إعفاء في سجل المراجعة خلال آخر $days يوماً',

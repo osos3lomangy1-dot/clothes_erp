@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/services/anomaly_radar_service.dart';
-import '../../../../core/utils/money.dart';
 import '../../domain/entities/dashboard_stats_entity.dart';
 
 enum StoreHealthLevel { excellent, needsAttention, critical }
@@ -25,11 +24,19 @@ class StoreHealthEvaluation {
 class StoreHealthSummaryCard extends StatefulWidget {
   final DashboardStatsEntity stats;
   final List<AnomalyAlert>? anomaliesOverride;
+  final VoidCallback? onOpenInstallments;
+  final VoidCallback? onOpenInventory;
+  final VoidCallback? onOpenReports;
+  final VoidCallback? onOpenRadar;
 
   const StoreHealthSummaryCard({
     super.key,
     required this.stats,
     this.anomaliesOverride,
+    this.onOpenInstallments,
+    this.onOpenInventory,
+    this.onOpenReports,
+    this.onOpenRadar,
   });
 
   static StoreHealthEvaluation evaluate(
@@ -103,21 +110,28 @@ class _StoreHealthSummaryCardState extends State<StoreHealthSummaryCard> {
             const <AnomalyAlert>[];
         final eval = StoreHealthSummaryCard.evaluate(widget.stats, alerts);
 
+        final overdueCount = widget.stats.overdueInstallmentsCount;
+        final lowStockCount = widget.stats.lowStockCount;
+
         return Container(
           key: const Key('store_health_summary_card'),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           decoration: BoxDecoration(
-            color: AppColors.surface,
+            gradient: LinearGradient(
+              begin: AlignmentDirectional.centerStart,
+              end: AlignmentDirectional.centerEnd,
+              colors: [
+                eval.color.withValues(alpha: 0.05),
+                AppColors.surface,
+              ],
+            ),
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: eval.color.withValues(alpha: 0.35)),
+            border: Border.all(color: eval.color.withValues(alpha: 0.28)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              Row(
                 children: [
                   Container(
                     padding: const EdgeInsets.all(8),
@@ -125,13 +139,16 @@ class _StoreHealthSummaryCardState extends State<StoreHealthSummaryCard> {
                       color: eval.color.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Icon(eval.icon, size: 20, color: eval.color),
+                    child: Icon(eval.icon, size: 19, color: eval.color),
                   ),
-                  const Text(
-                    'مؤشر صحة المتجر اليوم',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14.5,
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'مؤشر صحة المتجر اليوم',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
                     ),
                   ),
                   Container(
@@ -141,15 +158,15 @@ class _StoreHealthSummaryCardState extends State<StoreHealthSummaryCard> {
                     ),
                     decoration: BoxDecoration(
                       color: eval.color.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(20),
                       border: Border.all(
-                        color: eval.color.withValues(alpha: 0.35),
+                        color: eval.color.withValues(alpha: 0.3),
                       ),
                     ),
                     child: Text(
                       eval.label,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 11.5,
                         fontWeight: FontWeight.bold,
                         color: eval.color,
                       ),
@@ -159,24 +176,45 @@ class _StoreHealthSummaryCardState extends State<StoreHealthSummaryCard> {
               ),
               const SizedBox(height: 12),
               Wrap(
-                spacing: 12,
+                spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _summaryPill(
+                  _InteractiveHealthChip(
+                    key: const Key('health_installments_chip'),
                     icon: Icons.payments_outlined,
-                    text:
-                        'مبيعات اليوم: ${Money(widget.stats.todaySales).toDisplay()} ج.م | صافي الربح: ${Money(widget.stats.todayEstimatedNetProfit).toDisplay()} ج.م',
+                    label: overdueCount > 0
+                        ? 'مراجعة الأقساط المتأخرة ($overdueCount)'
+                        : 'متابعة الأقساط والتحصيل',
+                    accentColor:
+                        overdueCount > 0 ? AppColors.error : AppColors.primary,
+                    onTap: widget.onOpenInstallments,
                   ),
-                  _summaryPill(
+                  _InteractiveHealthChip(
+                    key: const Key('health_inventory_chip'),
                     icon: Icons.inventory_2_outlined,
-                    text:
-                        'متأخرات الأقساط: ${widget.stats.overdueInstallmentsCount} | نواقص المخزون: ${widget.stats.lowStockCount}',
+                    label: lowStockCount > 0
+                        ? 'نواقص المخزون ($lowStockCount)'
+                        : 'مراجعة المخزون والأرصدة',
+                    accentColor:
+                        lowStockCount > 0 ? AppColors.warning : AppColors.primary,
+                    onTap: widget.onOpenInventory,
                   ),
-                  _summaryPill(
+                  _InteractiveHealthChip(
+                    key: const Key('health_reports_chip'),
+                    icon: Icons.analytics_outlined,
+                    label: 'تقارير المبيعات والأرباح',
+                    accentColor: AppColors.secondary,
+                    onTap: widget.onOpenReports,
+                  ),
+                  _InteractiveHealthChip(
+                    key: const Key('health_radar_chip'),
                     icon: Icons.radar_rounded,
-                    text: alerts.isEmpty
-                        ? 'رادار المراقبة: مستقر (0 تنبيهات)'
-                        : 'رادار المراقبة: ${alerts.length} تنبيه',
+                    label: alerts.isEmpty
+                        ? 'رادار المراقبة: مستقر (0)'
+                        : 'تنبيهات الرادار (${alerts.length})',
+                    accentColor:
+                        alerts.isEmpty ? AppColors.success : AppColors.warning,
+                    onTap: widget.onOpenRadar,
                   ),
                 ],
               ),
@@ -186,31 +224,82 @@ class _StoreHealthSummaryCardState extends State<StoreHealthSummaryCard> {
       },
     );
   }
+}
 
-  Widget _summaryPill({required IconData icon, required String text}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: AppColors.background,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppColors.outlineVariant),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 15, color: AppColors.primary),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AppColors.onSurface,
-              ),
-            ),
+class _InteractiveHealthChip extends StatefulWidget {
+  final IconData icon;
+  final String label;
+  final Color accentColor;
+  final VoidCallback? onTap;
+
+  const _InteractiveHealthChip({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.accentColor,
+    this.onTap,
+  });
+
+  @override
+  State<_InteractiveHealthChip> createState() => _InteractiveHealthChipState();
+}
+
+class _InteractiveHealthChipState extends State<_InteractiveHealthChip> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final clickable = widget.onTap != null;
+    final bgColor = _hovered && clickable
+        ? widget.accentColor.withValues(alpha: 0.1)
+        : AppColors.background;
+    final borderColor = _hovered && clickable
+        ? widget.accentColor.withValues(alpha: 0.5)
+        : AppColors.outlineVariant;
+
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: widget.onTap,
+        onHover: clickable ? (v) => setState(() => _hovered = v) : null,
+        borderRadius: BorderRadius.circular(10),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: borderColor),
           ),
-        ],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(widget.icon, size: 15, color: widget.accentColor),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.onSurface,
+                  ),
+                ),
+              ),
+              if (clickable) ...[
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  size: 11,
+                  color: _hovered
+                      ? widget.accentColor
+                      : AppColors.onSurfaceVariant,
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

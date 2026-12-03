@@ -1,5 +1,6 @@
 import 'package:clothes_erp/core/services/anomaly_radar_service.dart';
 import 'package:clothes_erp/features/dashboard/domain/entities/dashboard_stats_entity.dart';
+import 'package:clothes_erp/features/dashboard/presentation/widgets/anomaly_radar_card.dart';
 import 'package:clothes_erp/features/dashboard/presentation/widgets/store_health_summary_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,7 +20,7 @@ void main() {
     );
   }
 
-  testWidgets('1. renders excellent status when no issues or alerts exist (0 overflows)', (tester) async {
+  testWidgets('1. renders excellent status when no issues or alerts exist (0 overflows) and no KPI duplication', (tester) async {
     final errors = <FlutterErrorDetails>[];
     final prev = FlutterError.onError;
     FlutterError.onError = (d) {
@@ -46,19 +47,25 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('ممتاز (كل المؤشرات مستقرة)'), findsOneWidget);
-    expect(find.textContaining('5000.00'), findsOneWidget);
-    expect(find.textContaining('1500.00'), findsOneWidget);
-    expect(find.textContaining('مستقر (0 تنبيهات)'), findsOneWidget);
+    expect(find.text('متابعة الأقساط والتحصيل'), findsOneWidget);
+    expect(find.text('مراجعة المخزون والأرصدة'), findsOneWidget);
+    expect(find.text('تقارير المبيعات والأرباح'), findsOneWidget);
+    expect(find.text('رادار المراقبة: مستقر (0)'), findsOneWidget);
     expect(errors, isEmpty);
   });
 
-  testWidgets('2. renders needsAttention status when low stock, 1 overdue, or warning alert exists', (tester) async {
+  testWidgets('2. renders needsAttention status and triggers interactive chip callbacks on tap', (tester) async {
     const stats = DashboardStatsEntity(
       todaySales: 200000,
       todayEstimatedNetProfit: 60000,
       lowStockCount: 3,
       overdueInstallmentsCount: 1,
     );
+
+    var openedInstallments = false;
+    var openedInventory = false;
+    var openedReports = false;
+    var openedRadar = false;
 
     await tester.pumpWidget(
       wrapCard(
@@ -67,11 +74,16 @@ void main() {
           anomaliesOverride: [
             AnomalyAlert(
               severity: AnomalySeverity.warning,
+              type: AnomalyType.largeDiscount,
               title: 'خصومات كبيرة',
               detail: 'خصم 30%',
               occurredAt: DateTime(2026, 12, 2),
             ),
           ],
+          onOpenInstallments: () => openedInstallments = true,
+          onOpenInventory: () => openedInventory = true,
+          onOpenReports: () => openedReports = true,
+          onOpenRadar: () => openedRadar = true,
         ),
         width: 420,
       ),
@@ -79,8 +91,20 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('يحتاج متابعة'), findsOneWidget);
-    expect(find.textContaining('متأخرات الأقساط: 1 | نواقص المخزون: 3'), findsOneWidget);
-    expect(find.textContaining('1 تنبيه'), findsOneWidget);
+    expect(find.text('مراجعة الأقساط المتأخرة (1)'), findsOneWidget);
+    expect(find.text('نواقص المخزون (3)'), findsOneWidget);
+    expect(find.text('تنبيهات الرادار (1)'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('health_installments_chip')));
+    await tester.tap(find.byKey(const Key('health_inventory_chip')));
+    await tester.tap(find.byKey(const Key('health_reports_chip')));
+    await tester.tap(find.byKey(const Key('health_radar_chip')));
+    await tester.pumpAndSettle();
+
+    expect(openedInstallments, isTrue);
+    expect(openedInventory, isTrue);
+    expect(openedReports, isTrue);
+    expect(openedRadar, isTrue);
   });
 
   testWidgets('3. renders critical status when critical radar alert or multiple overdues exist', (tester) async {
@@ -98,6 +122,7 @@ void main() {
           anomaliesOverride: [
             AnomalyAlert(
               severity: AnomalySeverity.critical,
+              type: AnomalyType.shiftDifference,
               title: 'عجز عند إغلاق وردية',
               detail: 'عجز 150.00 ج.م',
               occurredAt: DateTime(2026, 12, 2),
@@ -110,5 +135,61 @@ void main() {
 
     expect(find.text('تنبيهات هامة'), findsOneWidget);
   });
-}
 
+  testWidgets('4. AnomalyRadarCard renders compact single-row card when 0 alerts exist', (tester) async {
+    await tester.pumpWidget(
+      wrapCard(
+        const AnomalyRadarCard(
+          anomaliesOverride: [],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('anomaly_radar_compact_row')), findsOneWidget);
+    expect(
+      find.text('الرادار الرقابي: الوضع مستقر — لا توجد تنبيهات'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('anomaly_alert_row_0')), findsNothing);
+  });
+
+  testWidgets('5. AnomalyRadarCard opens alert detail dialog on row tap and navigates by type', (tester) async {
+    AnomalyAlert? navigatedAlert;
+    final sampleAlert = AnomalyAlert(
+      severity: AnomalySeverity.critical,
+      type: AnomalyType.shiftDifference,
+      title: 'عجز عند إغلاق وردية',
+      detail: 'عجز بمبلغ 150.00 ج.م في وردية #S01',
+      occurredAt: DateTime(2026, 12, 3, 10, 30),
+    );
+
+    await tester.pumpWidget(
+      wrapCard(
+        AnomalyRadarCard(
+          anomaliesOverride: [sampleAlert],
+          onNavigateToType: (alert) => navigatedAlert = alert,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final row = find.byKey(const Key('anomaly_alert_row_0'));
+    expect(row, findsOneWidget);
+
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+
+    // Detail dialog appears with full detail + navigation CTA
+    expect(find.text('حرج'), findsOneWidget);
+    expect(find.text('عجز بمبلغ 150.00 ج.م في وردية #S01'), findsWidgets);
+    final navBtn = find.byKey(const Key('radar_alert_navigate_btn'));
+    expect(navBtn, findsOneWidget);
+
+    await tester.tap(navBtn);
+    await tester.pumpAndSettle();
+
+    expect(navigatedAlert, sampleAlert);
+    expect(find.byKey(const Key('radar_alert_navigate_btn')), findsNothing);
+  });
+}

@@ -6,7 +6,14 @@ import '../../../../core/di/injection.dart';
 import '../../../../core/services/anomaly_radar_service.dart';
 
 class AnomalyRadarCard extends StatefulWidget {
-  const AnomalyRadarCard({super.key});
+  final List<AnomalyAlert>? anomaliesOverride;
+  final void Function(AnomalyAlert alert)? onNavigateToType;
+
+  const AnomalyRadarCard({
+    super.key,
+    this.anomaliesOverride,
+    this.onNavigateToType,
+  });
 
   @override
   State<AnomalyRadarCard> createState() => _AnomalyRadarCardState();
@@ -22,6 +29,9 @@ class _AnomalyRadarCardState extends State<AnomalyRadarCard> {
   }
 
   Future<List<AnomalyAlert>> _load() {
+    if (widget.anomaliesOverride != null) {
+      return Future.value(widget.anomaliesOverride!);
+    }
     if (!getIt.isRegistered<AnomalyRadarService>()) {
       return Future.value(const []);
     }
@@ -34,15 +44,195 @@ class _AnomalyRadarCardState extends State<AnomalyRadarCard> {
     });
   }
 
+  String _explainAlertType(AnomalyAlert alert) {
+    return switch (alert.type) {
+      AnomalyType.shiftDifference =>
+        'رصد الرادار فرقاً مالياً عند تقفيل وردية. يُنصح بمراجعة سجل الورديات وجرد الدرج للتأكد من سبب العجز أو الزيادة.',
+      AnomalyType.inventoryAdjustment =>
+        'رصد الرادار تسويات مخزنية سالبة خلال الفترة. يُنصح بمراجعة سجل حركات المخزن أو إجراء جرد مخزني للتأكد من الأرصدة.',
+      AnomalyType.returnsAnomaly =>
+        'ارتفعت قيمة أو نسبة المرتجعات عن المعتاد. يُنصح بمراجعة سجل المرتجعات وأسباب الاسترجاع.',
+      AnomalyType.largeDiscount =>
+        'تم تسجيل فواتير بخصم 25% فأكثر. يُنصح بمراجعة تقارير المبيعات للتحقق من صلاحيات ومبررات الخصم.',
+      AnomalyType.installmentWaiver =>
+        'تم تسجيل عمليات سماح أو إعفاء في عقود التقسيط. يُنصح بمراجعة العقود وسجل الدفعات في شاشة التقسيط.',
+      AnomalyType.general =>
+        'مؤشر رقابي مرصود خلال آخر 30 يوماً يتطلب مراجعة سريعة من المدير.',
+    };
+  }
+
+  Future<void> _showAlertDetailsDialog(
+    BuildContext context,
+    AnomalyAlert alert,
+    Color accentColor,
+    IconData icon,
+  ) {
+    final dateStr = DateFormat('yyyy/MM/dd HH:mm').format(alert.occurredAt);
+    final severityText = switch (alert.severity) {
+      AnomalySeverity.critical => 'حرج',
+      AnomalySeverity.warning => 'تحذير',
+      AnomalySeverity.info => 'معلومة',
+    };
+
+    return showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: accentColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: accentColor, size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                alert.title,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: accentColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                severityText,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: accentColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: accentColor.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: accentColor.withValues(alpha: 0.2)),
+              ),
+              child: Text(
+                alert.detail,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _explainAlertType(alert),
+              style: TextStyle(
+                fontSize: 12.5,
+                color: AppColors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'التاريخ المسجل: $dateStr',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: AppColors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('إغلاق'),
+          ),
+          if (widget.onNavigateToType != null)
+            FilledButton.icon(
+              key: const Key('radar_alert_navigate_btn'),
+              onPressed: () {
+                Navigator.of(dialogCtx).pop();
+                widget.onNavigateToType!(alert);
+              },
+              icon: const Icon(Icons.open_in_new_rounded, size: 16),
+              label: const Text('الانتقال للشاشة المختصة'),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<List<AnomalyAlert>>(
       future: _future,
       builder: (context, snapshot) {
-        final alerts = snapshot.data ?? const <AnomalyAlert>[];
-        final isLoading = snapshot.connectionState == ConnectionState.waiting &&
+        final alerts = widget.anomaliesOverride ??
+            snapshot.data ??
+            const <AnomalyAlert>[];
+        final isLoading = widget.anomaliesOverride == null &&
+            snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData;
-        final hasAlerts = alerts.isNotEmpty;
+
+        if (!isLoading && alerts.isEmpty) {
+          return Container(
+            key: const Key('anomaly_radar_card'),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.success.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: AppColors.success.withValues(alpha: 0.25),
+              ),
+            ),
+            child: Row(
+              key: const Key('anomaly_radar_compact_row'),
+              children: [
+                const Icon(
+                  Icons.verified_user_rounded,
+                  size: 18,
+                  color: AppColors.success,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'الرادار الرقابي: الوضع مستقر — لا توجد تنبيهات',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Text(
+                  'آخر 30 يوماً',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  key: const Key('anomaly_radar_refresh_btn'),
+                  tooltip: 'تحديث الرادار',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _refresh,
+                  icon: const Icon(Icons.refresh_rounded, size: 17),
+                ),
+              ],
+            ),
+          );
+        }
 
         return Container(
           key: const Key('anomaly_radar_card'),
@@ -51,9 +241,9 @@ class _AnomalyRadarCardState extends State<AnomalyRadarCard> {
             color: AppColors.surface,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: hasAlerts
-                  ? AppColors.warning.withValues(alpha: 0.45)
-                  : AppColors.outlineVariant,
+              color: isLoading
+                  ? AppColors.outlineVariant
+                  : AppColors.warning.withValues(alpha: 0.4),
             ),
           ),
           child: Column(
@@ -64,16 +254,13 @@ class _AnomalyRadarCardState extends State<AnomalyRadarCard> {
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: (hasAlerts ? AppColors.warning : AppColors.success)
-                          .withValues(alpha: 0.12),
+                      color: AppColors.warning.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Icon(
-                      hasAlerts
-                          ? Icons.radar_rounded
-                          : Icons.verified_user_rounded,
-                      size: 20,
-                      color: hasAlerts ? AppColors.warning : AppColors.success,
+                    child: const Icon(
+                      Icons.radar_rounded,
+                      size: 19,
+                      color: AppColors.warning,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -89,9 +276,9 @@ class _AnomalyRadarCardState extends State<AnomalyRadarCard> {
                           ),
                         ),
                         Text(
-                          hasAlerts
-                              ? 'تم رصد ${alerts.length} مؤشر يتطلب مراجعة سريعة'
-                              : 'مراقبة فروقات الورديات، تسويات المخزون، المرتجعات، والخصومات',
+                          isLoading
+                              ? 'جارٍ فحص المؤشرات الرقابية...'
+                              : 'تم رصد ${alerts.length} تنبيه — اضغط على أي صف لعرض التفاصيل والانتقال',
                           style: TextStyle(
                             fontSize: 11.5,
                             color: AppColors.onSurfaceVariant,
@@ -101,6 +288,7 @@ class _AnomalyRadarCardState extends State<AnomalyRadarCard> {
                     ),
                   ),
                   IconButton(
+                    key: const Key('anomaly_radar_refresh_btn'),
                     tooltip: 'تحديث الرادار',
                     onPressed: _refresh,
                     icon: const Icon(Icons.refresh_rounded, size: 18),
@@ -110,7 +298,7 @@ class _AnomalyRadarCardState extends State<AnomalyRadarCard> {
               const SizedBox(height: 12),
               if (isLoading)
                 const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 10),
+                  padding: EdgeInsets.symmetric(vertical: 8),
                   child: Center(
                     child: SizedBox(
                       width: 20,
@@ -119,39 +307,11 @@ class _AnomalyRadarCardState extends State<AnomalyRadarCard> {
                     ),
                   ),
                 )
-              else if (alerts.isEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.success.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.check_circle_outline_rounded,
-                        size: 18,
-                        color: AppColors.success,
-                      ),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'الوضع طبيعي: لا توجد مؤشرات غير معتادة خلال آخر 30 يوماً',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                )
               else
                 Column(
-                  children: alerts.take(8).map((a) {
+                  children: alerts.take(8).toList().asMap().entries.map((entry) {
+                    final idx = entry.key;
+                    final a = entry.value;
                     final (Color c, IconData ic) = switch (a.severity) {
                       AnomalySeverity.critical => (
                           AppColors.error,
@@ -167,51 +327,13 @@ class _AnomalyRadarCardState extends State<AnomalyRadarCard> {
                         ),
                     };
                     final dateStr = DateFormat('yyyy/MM/dd').format(a.occurredAt);
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: c.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: c.withValues(alpha: 0.25)),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(ic, size: 18, color: c),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  a.title,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12.5,
-                                    color: c,
-                                  ),
-                                ),
-                                Text(
-                                  a.detail,
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            dateStr,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: AppColors.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
+                    return _InteractiveAlertRow(
+                      key: Key('anomaly_alert_row_$idx'),
+                      alert: a,
+                      accentColor: c,
+                      icon: ic,
+                      dateText: dateStr,
+                      onTap: () => _showAlertDetailsDialog(context, a, c, ic),
                     );
                   }).toList(),
                 ),
@@ -223,3 +345,96 @@ class _AnomalyRadarCardState extends State<AnomalyRadarCard> {
   }
 }
 
+class _InteractiveAlertRow extends StatefulWidget {
+  final AnomalyAlert alert;
+  final Color accentColor;
+  final IconData icon;
+  final String dateText;
+  final VoidCallback onTap;
+
+  const _InteractiveAlertRow({
+    super.key,
+    required this.alert,
+    required this.accentColor,
+    required this.icon,
+    required this.dateText,
+    required this.onTap,
+  });
+
+  @override
+  State<_InteractiveAlertRow> createState() => _InteractiveAlertRowState();
+}
+
+class _InteractiveAlertRowState extends State<_InteractiveAlertRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.accentColor;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          onTap: widget.onTap,
+          onHover: (v) => setState(() => _hovered = v),
+          borderRadius: BorderRadius.circular(10),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: c.withValues(alpha: _hovered ? 0.13 : 0.07),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: c.withValues(alpha: _hovered ? 0.55 : 0.22),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(widget.icon, size: 18, color: c),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.alert.title,
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12.5,
+                          color: c,
+                        ),
+                      ),
+                      Text(
+                        widget.alert.detail,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  widget.dateText,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  size: 12,
+                  color: _hovered ? c : AppColors.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

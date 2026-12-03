@@ -7,12 +7,14 @@ import '../../../../core/database/app_database.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/features/feature_gate.dart';
 import '../../../../core/layout/main_layout.dart';
+import '../../../../core/services/anomaly_radar_service.dart';
 import '../../../../core/services/app_update_service.dart';
 import '../../../../core/utils/money.dart';
 import '../../../customers/presentation/screens/customer_screen.dart';
 import '../../../employees/presentation/screens/employee_list_screen.dart';
 import '../../../installments/presentation/screens/installments_list_screen.dart';
 import '../../../inventory/presentation/screens/blind_receive_screen.dart';
+import '../../../inventory/presentation/screens/inventory_logs_screen.dart';
 import '../../../inventory/presentation/screens/inventory_screen.dart';
 import '../../../partners/presentation/screens/partners_screen.dart';
 import '../../../purchases/presentation/screens/purchases_screen.dart';
@@ -22,6 +24,7 @@ import '../../../reports/presentation/widgets/payment_method_pie_chart.dart';
 import '../../../reports/presentation/widgets/top_selling_products_widget.dart';
 import '../../../returns/presentation/screens/return_screen.dart';
 import '../../../settings/presentation/screens/excel_migration_screen.dart';
+import '../../../shifts/presentation/screens/shift_screen.dart';
 import '../cubits/dashboard_cubit.dart';
 import '../widgets/anomaly_radar_card.dart';
 import '../widgets/store_health_summary_card.dart';
@@ -303,6 +306,7 @@ class _AdminDashboardView extends StatefulWidget {
 }
 
 class _AdminDashboardViewState extends State<_AdminDashboardView> {
+  final GlobalKey _radarCardKey = GlobalKey();
   StreamSubscription<Map<String, bool>>? _featureSub;
   StreamSubscription<String?>? _creditSub;
   bool _installmentsEnabled = false;
@@ -516,7 +520,25 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
                   const SizedBox(height: 16),
 
                   // 0. Store Health Summary Card
-                  StoreHealthSummaryCard(stats: stats),
+                  StoreHealthSummaryCard(
+                    stats: stats,
+                    onOpenInstallments: () => _openDashboardTarget(
+                      context,
+                      title: 'التقسيط',
+                      screen: const InstallmentsListScreen(),
+                    ),
+                    onOpenInventory: () => _openDashboardTarget(
+                      context,
+                      title: 'المخزون',
+                      screen: const InventoryScreen(),
+                    ),
+                    onOpenReports: () => _openDashboardTarget(
+                      context,
+                      title: 'تقارير المبيعات',
+                      screen: const ReportsScreen(),
+                    ),
+                    onOpenRadar: _scrollToRadar,
+                  ),
                   const SizedBox(height: 16),
 
                   // 1. Executive Financial Row (4 Cards)
@@ -535,7 +557,13 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
                   const SizedBox(height: 16),
 
                   // 2c. Owner Anomaly Radar
-                  const AnomalyRadarCard(),
+                  KeyedSubtree(
+                    key: _radarCardKey,
+                    child: AnomalyRadarCard(
+                      onNavigateToType: (alert) =>
+                          _navigateForAnomalyType(context, alert),
+                    ),
+                  ),
 
                   const SizedBox(height: 24),
 
@@ -725,6 +753,58 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
         );
       },
     );
+  }
+
+  void _scrollToRadar() {
+    final ctx = _radarCardKey.currentContext;
+    if (ctx == null) return;
+    Scrollable.ensureVisible(
+      ctx,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
+      alignment: 0.2,
+    );
+  }
+
+  void _navigateForAnomalyType(BuildContext context, AnomalyAlert alert) {
+    switch (alert.type) {
+      case AnomalyType.shiftDifference:
+        _openDashboardTarget(
+          context,
+          title: 'الورديات وتصفية الدرج',
+          screen: const ShiftScreen(),
+        );
+        break;
+      case AnomalyType.inventoryAdjustment:
+        _openDashboardTarget(
+          context,
+          title: 'حركات المخزن',
+          screen: const InventoryLogsScreen(),
+        );
+        break;
+      case AnomalyType.returnsAnomaly:
+        _openDashboardTarget(
+          context,
+          title: 'المرتجعات',
+          screen: const ReturnScreen(),
+        );
+        break;
+      case AnomalyType.largeDiscount:
+      case AnomalyType.general:
+        _openDashboardTarget(
+          context,
+          title: 'تقارير المبيعات',
+          screen: const ReportsScreen(),
+        );
+        break;
+      case AnomalyType.installmentWaiver:
+        _openDashboardTarget(
+          context,
+          title: 'التقسيط',
+          screen: const InstallmentsListScreen(),
+        );
+        break;
+    }
   }
 
   void _openDashboardTarget(
