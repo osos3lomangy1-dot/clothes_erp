@@ -381,6 +381,35 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
             ],
           ),
           actions: [
+            BlocBuilder<DashboardCubit, DashboardState>(
+              builder: (headerCtx, headerState) {
+                final stats = headerState.stats ?? const DashboardStatsEntity();
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    StoreHealthSummaryCard(
+                      stats: stats,
+                      refreshTrigger: _radarRefreshTick,
+                    ),
+                    const SizedBox(width: 8),
+                    AnomalyRadarCard(
+                      refreshTrigger: _radarRefreshTick,
+                      onNavigateToType: (alert) =>
+                          _navigateForAnomalyType(context, alert),
+                      onOpenInstallmentContract: (contractId) =>
+                          _openDashboardTarget(
+                            context,
+                            title: 'تفاصيل العقد',
+                            screen: InstallmentDetailScreen(
+                              contractId: contractId,
+                            ),
+                          ),
+                    ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(width: 4),
             Builder(
               builder: (innerCtx) {
                 final screenWidth = MediaQuery.sizeOf(innerCtx).width;
@@ -520,32 +549,6 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
                   const QuickSetupGuideCard(),
                   const SizedBox(height: 16),
 
-                  // 0. Store Health Summary Card
-                  StoreHealthSummaryCard(
-                    stats: stats,
-                    refreshTrigger: _radarRefreshTick,
-                    onOpenInstallments: () => _openDashboardTarget(
-                      context,
-                      title: 'التقسيط',
-                      screen: InstallmentsListScreen(
-                        initialOverdueOnly: stats.overdueInstallmentsCount > 0,
-                      ),
-                    ),
-                    onOpenInventory: () => _openDashboardTarget(
-                      context,
-                      title: 'المخزون',
-                      screen: InventoryScreen(
-                        initialLowStockOnly: stats.lowStockCount > 0,
-                      ),
-                    ),
-                    onOpenReports: () => _openDashboardTarget(
-                      context,
-                      title: 'تقارير المبيعات',
-                      screen: const ReportsScreen(initialTabIndex: 0),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
                   // 1. Executive Financial Row (4 Cards)
                   _buildExecutiveKpiRow(context, stats),
 
@@ -558,23 +561,6 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
 
                   // 2b. Owner & Data Analyst Row (Cash Position, Installment Collections, Dead Stock)
                   _buildOwnerInvestorRow(context, stats),
-
-                  const SizedBox(height: 16),
-
-                  // 2c. Owner Anomaly Radar
-                  AnomalyRadarCard(
-                    refreshTrigger: _radarRefreshTick,
-                    onNavigateToType: (alert) =>
-                        _navigateForAnomalyType(context, alert),
-                    onOpenInstallmentContract: (contractId) =>
-                        _openDashboardTarget(
-                          context,
-                          title: 'تفاصيل العقد',
-                          screen: InstallmentDetailScreen(
-                            contractId: contractId,
-                          ),
-                        ),
-                  ),
 
                   const SizedBox(height: 24),
 
@@ -867,12 +853,9 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
           subtext:
               '${Money(stats.overdueInstallmentsAmount).toDisplay()} ج.م متأخرة',
           icon: Icons.payments_rounded,
-          color: stats.overdueInstallmentsCount > 0
-              ? AppColors.error
-              : AppColors.onSurfaceVariant,
-          bgColor: stats.overdueInstallmentsCount > 0
-              ? AppColors.errorContainer
-              : AppColors.surfaceContainer,
+          color: AppColors.primary,
+          bgColor: AppColors.surfaceContainerLowest,
+          hasAlertDot: stats.overdueInstallmentsCount > 0,
           onTap: () => _openDashboardTarget(
             context,
             title: 'التقسيط',
@@ -1301,6 +1284,7 @@ class _MiniAlertCard extends StatelessWidget {
   final IconData icon;
   final Color color;
   final Color bgColor;
+  final bool hasAlertDot;
   final VoidCallback? onTap;
 
   const _MiniAlertCard({
@@ -1310,6 +1294,7 @@ class _MiniAlertCard extends StatelessWidget {
     required this.icon,
     required this.color,
     required this.bgColor,
+    this.hasAlertDot = false,
     this.onTap,
   });
 
@@ -1325,7 +1310,11 @@ class _MiniAlertCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: color.withValues(alpha: 0.2)),
+            border: Border.all(
+              color: hasAlertDot
+                  ? AppColors.outlineVariant
+                  : color.withValues(alpha: 0.2),
+            ),
           ),
           child: Row(
             children: [
@@ -1335,14 +1324,31 @@ class _MiniAlertCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.grey.shade700,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      overflow: TextOverflow.ellipsis,
+                    Row(
+                      children: [
+                        if (hasAlertDot) ...[
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              color: AppColors.error,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                        ],
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey.shade700,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Text(

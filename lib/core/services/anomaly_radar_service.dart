@@ -354,54 +354,76 @@ class AnomalyRadarService {
                 ..where((c) => c.id.isIn(contractIds)))
               .get();
       final contractById = {for (final c in contractRows) c.id: c};
-      final custIds = contractRows.map((c) => c.customerId).toSet().toList();
-      final custRows = custIds.isEmpty
-          ? const <Customer>[]
-          : await (_db.select(_db.customers)
-                ..where((c) => c.id.isIn(custIds)))
-              .get();
-      final custNameById = {for (final c in custRows) c.id: c.name};
-
-      final sortedWaivers = List<AuditLog>.from(waiverLogs)
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      final waiverItems = sortedWaivers.map((w) {
+      final activeWaivers = waiverLogs.where((w) {
         final contract = contractById[w.entityId];
-        final custName =
-            contract != null ? custNameById[contract.customerId] : null;
-        final oldRem = int.tryParse(w.oldValue ?? '');
-        final newRem = int.tryParse(w.newValue ?? '');
-        final waivedPiasters =
-            (oldRem != null && newRem != null && oldRem > newRem)
-                ? (oldRem - newRem)
-                : null;
-        final shortContractId = w.entityId.length > 8
-            ? w.entityId.substring(0, 8).toUpperCase()
-            : w.entityId;
-        final amountText = waivedPiasters != null
-            ? 'قيمة السماح: ${Money(waivedPiasters).toDisplay()} ج.م'
-            : 'خصم سماح / إعفاء قسط';
-        return AnomalyEvidenceItem(
-          title: custName ?? 'عقد تقسيط #$shortContractId',
-          subtitle: '$amountText · عقد #$shortContractId',
-          occurredAt: w.createdAt,
-          targetId: w.entityId,
-        );
+        if (contract == null ||
+            contract.deletedAt != null ||
+            contract.remainingPiasters <= 0 ||
+            contract.status == 'completed' ||
+            contract.status == 'cancelled' ||
+            contract.status == 'written_off') {
+          return false;
+        }
+        // Exclude initial/creation waivers recorded within 5 minutes of contract creation
+        if (w.createdAt.difference(contract.createdAt).abs().inMinutes < 5) {
+          return false;
+        }
+        return true;
       }).toList();
 
-      final latestWaiverAt = waiverLogs
-          .map((a) => a.createdAt)
-          .reduce((a, b) => a.isAfter(b) ? a : b);
-      alerts.add(
-        AnomalyAlert(
-          severity: AnomalySeverity.info,
-          type: AnomalyType.installmentWaiver,
-          title: 'خصومات سماح / إعفاء أقساط',
-          detail:
-              'تم تسجيل ${waiverLogs.length} عملية سماح/إعفاء في سجل المراجعة خلال آخر $days يوماً',
-          occurredAt: latestWaiverAt,
-          items: waiverItems,
-        ),
-      );
+      if (activeWaivers.isNotEmpty) {
+        final custIds = activeWaivers
+            .map((w) => contractById[w.entityId]!.customerId)
+            .toSet()
+            .toList();
+        final custRows = custIds.isEmpty
+            ? const <Customer>[]
+            : await (_db.select(_db.customers)
+                  ..where((c) => c.id.isIn(custIds)))
+                .get();
+        final custNameById = {for (final c in custRows) c.id: c.name};
+
+        final sortedWaivers = List<AuditLog>.from(activeWaivers)
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        final waiverItems = sortedWaivers.map((w) {
+          final contract = contractById[w.entityId]!;
+          final custName = custNameById[contract.customerId] ?? 'عميل';
+          final staffName = userNamesById[w.userId] ?? w.userId;
+          final oldRem = int.tryParse(w.oldValue ?? '');
+          final newRem = int.tryParse(w.newValue ?? '');
+          final waivedPiasters =
+              (oldRem != null && newRem != null && oldRem > newRem)
+                  ? (oldRem - newRem)
+                  : null;
+          final shortContractId = w.entityId.length > 8
+              ? w.entityId.substring(0, 8).toUpperCase()
+              : w.entityId;
+          final amountText = waivedPiasters != null
+              ? 'قيمة السماح: ${Money(waivedPiasters).toDisplay()} ج.م'
+              : 'خصم سماح / إعفاء قسط';
+          return AnomalyEvidenceItem(
+            title: custName,
+            subtitle: '$amountText · الموظف: $staffName · عقد #$shortContractId',
+            occurredAt: w.createdAt,
+            targetId: w.entityId,
+          );
+        }).toList();
+
+        final latestWaiverAt = activeWaivers
+            .map((a) => a.createdAt)
+            .reduce((a, b) => a.isAfter(b) ? a : b);
+        alerts.add(
+          AnomalyAlert(
+            severity: AnomalySeverity.info,
+            type: AnomalyType.installmentWaiver,
+            title: 'خصومات سماح / إعفاء أقساط',
+            detail:
+                'تم تسجيل ${activeWaivers.length} عملية سماح/إعفاء على عقود سارية خلال آخر $days يوماً',
+            occurredAt: latestWaiverAt,
+            items: waiverItems,
+          ),
+        );
+      }
     }
 
     alerts.sort((a, b) {

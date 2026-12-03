@@ -24,10 +24,12 @@ class StoreHealthEvaluation {
   });
 }
 
+/// Compact calm 2-color header status badge for overall store health.
 class StoreHealthSummaryCard extends StatefulWidget {
   final DashboardStatsEntity stats;
   final List<AnomalyAlert>? anomaliesOverride;
   final int refreshTrigger;
+  final bool compact;
   final VoidCallback? onOpenInstallments;
   final VoidCallback? onOpenInventory;
   final VoidCallback? onOpenReports;
@@ -37,6 +39,7 @@ class StoreHealthSummaryCard extends StatefulWidget {
     required this.stats,
     this.anomaliesOverride,
     this.refreshTrigger = 0,
+    this.compact = true,
     this.onOpenInstallments,
     this.onOpenInventory,
     this.onOpenReports,
@@ -149,204 +152,57 @@ class _StoreHealthSummaryCardState extends State<StoreHealthSummaryCard> {
             snapshot.data ??
             const <AnomalyAlert>[];
         final eval = StoreHealthSummaryCard.evaluate(widget.stats, alerts);
+        final badgeText = switch (eval.level) {
+          StoreHealthLevel.excellent => 'صحة المتجر: مستقر',
+          StoreHealthLevel.needsAttention => 'صحة المتجر: يحتاج متابعة',
+          StoreHealthLevel.critical => 'صحة المتجر: تنبيهات هامة',
+        };
 
-        final overdueCount = widget.stats.overdueInstallmentsCount;
-        final lowStockCount = widget.stats.lowStockCount;
-
-        return Container(
-          key: const Key('store_health_summary_card'),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          decoration: BoxDecoration(
-            color: AppColors.surfaceContainerLowest,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppColors.outlineVariant),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
+        return Tooltip(
+          message:
+              '${eval.label} · متأخرات: ${widget.stats.overdueInstallmentsCount} · نواقص: ${widget.stats.lowStockCount}',
+          child: Container(
+            key: const Key('store_health_summary_card'),
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: AppColors.outlineVariant),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(eval.icon, size: 15, color: AppColors.primary),
+                if (eval.level != StoreHealthLevel.excellent) ...[
+                  const SizedBox(width: 5),
                   Container(
-                    padding: const EdgeInsets.all(8),
+                    key: eval.level == StoreHealthLevel.critical
+                        ? const Key('health_critical_dot')
+                        : const Key('health_attention_dot'),
+                    width: 6,
+                    height: 6,
                     decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(eval.icon, size: 19, color: AppColors.primary),
-                  ),
-                  const SizedBox(width: 10),
-                  const Expanded(
-                    child: Text(
-                      'مؤشر صحة المتجر اليوم',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                        color: AppColors.onSurface,
-                      ),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceContainerLowest,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppColors.outlineVariant),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (eval.level == StoreHealthLevel.critical) ...[
-                          Container(
-                            key: const Key('health_critical_dot'),
-                            width: 7,
-                            height: 7,
-                            decoration: const BoxDecoration(
-                              color: AppColors.error,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        Text(
-                          eval.label,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.onSurface,
-                          ),
-                        ),
-                      ],
+                      color: eval.level == StoreHealthLevel.critical
+                          ? AppColors.error
+                          : AppColors.warning,
+                      shape: BoxShape.circle,
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _InteractiveHealthChip(
-                    key: const Key('health_installments_chip'),
-                    icon: Icons.payments_outlined,
-                    label: overdueCount > 0
-                        ? 'مراجعة الأقساط المتأخرة ($overdueCount)'
-                        : 'متابعة الأقساط والتحصيل',
-                    hasAttentionDot: overdueCount > 0,
-                    onTap: widget.onOpenInstallments,
-                  ),
-                  _InteractiveHealthChip(
-                    key: const Key('health_inventory_chip'),
-                    icon: Icons.inventory_2_outlined,
-                    label: lowStockCount > 0
-                        ? 'نواقص المخزون ($lowStockCount)'
-                        : 'مراجعة المخزون والأرصدة',
-                    hasAttentionDot: lowStockCount > 0,
-                    onTap: widget.onOpenInventory,
-                  ),
-                  _InteractiveHealthChip(
-                    key: const Key('health_reports_chip'),
-                    icon: Icons.analytics_outlined,
-                    label: 'تقارير المبيعات والأرباح',
-                    onTap: widget.onOpenReports,
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _InteractiveHealthChip extends StatefulWidget {
-  final IconData icon;
-  final String label;
-  final bool hasAttentionDot;
-  final VoidCallback? onTap;
-
-  const _InteractiveHealthChip({
-    super.key,
-    required this.icon,
-    required this.label,
-    this.hasAttentionDot = false,
-    this.onTap,
-  });
-
-  @override
-  State<_InteractiveHealthChip> createState() => _InteractiveHealthChipState();
-}
-
-class _InteractiveHealthChipState extends State<_InteractiveHealthChip> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final clickable = widget.onTap != null;
-    final bgColor = _hovered && clickable
-        ? AppColors.primary.withValues(alpha: 0.06)
-        : AppColors.surfaceContainerLowest;
-    final borderColor =
-        _hovered && clickable ? AppColors.primary : AppColors.outlineVariant;
-
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        onTap: widget.onTap,
-        onHover: clickable ? (v) => setState(() => _hovered = v) : null,
-        borderRadius: BorderRadius.circular(10),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-          decoration: BoxDecoration(
-            color: bgColor,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: borderColor),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(widget.icon, size: 15, color: AppColors.primary),
-              if (widget.hasAttentionDot) ...[
-                const SizedBox(width: 5),
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: const BoxDecoration(
-                    color: AppColors.error,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ],
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  widget.label,
+                const SizedBox(width: 6),
+                Text(
+                  badgeText,
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: AppColors.onSurface,
                   ),
                 ),
-              ),
-              if (clickable) ...[
-                const SizedBox(width: 6),
-                Icon(
-                  Icons.arrow_forward_ios_rounded,
-                  size: 11,
-                  color: _hovered
-                      ? AppColors.primary
-                      : AppColors.onSurfaceVariant,
-                ),
               ],
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

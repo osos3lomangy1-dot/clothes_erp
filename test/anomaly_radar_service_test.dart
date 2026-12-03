@@ -115,8 +115,49 @@ void main() {
               startDate: now.subtract(const Duration(days: 10)),
               endDate: now.add(const Duration(days: 80)),
               createdBy: 'u1',
-              createdAt: now,
+              createdAt: now.subtract(const Duration(days: 10)),
+              updatedAt: now.subtract(const Duration(days: 10)),
+            ),
+          );
+      // Completed/closed contract whose waiver should be EXCLUDED
+      await db.into(db.customerInstallments).insert(
+            CustomerInstallmentsCompanion.insert(
+              id: 'inst_closed',
+              branchId: 'b1',
+              saleId: 'sale_inst_1',
+              customerId: 'cust_w1',
+              totalPiasters: 30000,
+              principalPiasters: 30000,
+              interestBp: 0,
+              monthlyAmountPiasters: 10000,
+              remainingPiasters: 0,
+              durationMonths: 3,
+              startDate: now.subtract(const Duration(days: 10)),
+              endDate: now.add(const Duration(days: 80)),
+              status: const Value('completed'),
+              createdBy: 'u1',
+              createdAt: now.subtract(const Duration(days: 10)),
               updatedAt: now,
+            ),
+          );
+      // Active contract with initial-creation waiver (< 5 min from createdAt) -> EXCLUDED
+      await db.into(db.customerInstallments).insert(
+            CustomerInstallmentsCompanion.insert(
+              id: 'inst_init',
+              branchId: 'b1',
+              saleId: 'sale_inst_1',
+              customerId: 'cust_w1',
+              totalPiasters: 30000,
+              principalPiasters: 30000,
+              interestBp: 0,
+              monthlyAmountPiasters: 10000,
+              remainingPiasters: 28000,
+              durationMonths: 3,
+              startDate: now.subtract(const Duration(days: 3)),
+              endDate: now.add(const Duration(days: 87)),
+              createdBy: 'u1',
+              createdAt: now.subtract(const Duration(days: 3)),
+              updatedAt: now.subtract(const Duration(days: 3)),
             ),
           );
 
@@ -186,7 +227,7 @@ void main() {
             ),
           );
 
-      // 5. Installment waiver in audit_logs
+      // 5. Installment waivers in audit_logs (active mid-contract vs excluded closed & initial waivers)
       await db.into(db.auditLogs).insert(
             AuditLogsCompanion.insert(
               id: 'aud_waiver_1',
@@ -198,6 +239,34 @@ void main() {
               oldValue: const Value('30000'),
               newValue: const Value('25000'),
               createdAt: now.subtract(const Duration(days: 1)),
+            ),
+          );
+      await db.into(db.auditLogs).insert(
+            AuditLogsCompanion.insert(
+              id: 'aud_waiver_closed',
+              branchId: 'b1',
+              userId: 'u1',
+              action: 'installment_waiver_discount',
+              entity: 'customer_installment',
+              entityId: 'inst_closed',
+              oldValue: const Value('10000'),
+              newValue: const Value('0'),
+              createdAt: now.subtract(const Duration(days: 1)),
+            ),
+          );
+      await db.into(db.auditLogs).insert(
+            AuditLogsCompanion.insert(
+              id: 'aud_waiver_init',
+              branchId: 'b1',
+              userId: 'u1',
+              action: 'installment_waiver_discount',
+              entity: 'customer_installment',
+              entityId: 'inst_init',
+              oldValue: const Value('30000'),
+              newValue: const Value('28000'),
+              createdAt: now.subtract(const Duration(days: 3)).add(
+                const Duration(minutes: 2),
+              ),
             ),
           );
 
@@ -238,18 +307,14 @@ void main() {
         ),
         isTrue,
       );
-      expect(
-        alerts.any(
-          (a) =>
-              a.severity == AnomalySeverity.info &&
-              a.title.contains('سماح') &&
-              a.items.isNotEmpty &&
-              a.items.first.title == 'أحمد علي' &&
-              a.items.first.subtitle.contains('50.00') &&
-              a.items.first.targetId == 'inst_1',
-        ),
-        isTrue,
-      );
+      final waiverAlert =
+          alerts.firstWhere((a) => a.type == AnomalyType.installmentWaiver);
+      expect(waiverAlert.severity, AnomalySeverity.info);
+      expect(waiverAlert.items.length, 1);
+      expect(waiverAlert.items.first.title, 'أحمد علي');
+      expect(waiverAlert.items.first.subtitle, contains('50.00'));
+      expect(waiverAlert.items.first.subtitle, contains('كريم محمد'));
+      expect(waiverAlert.items.first.targetId, 'inst_1');
       final shiftAlert = alerts.firstWhere((a) => a.type == AnomalyType.shiftDifference);
       expect(shiftAlert.items.first.title, contains('كريم محمد'));
       final adjAlert = alerts.firstWhere((a) => a.type == AnomalyType.inventoryAdjustment);

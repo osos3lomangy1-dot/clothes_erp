@@ -48,7 +48,7 @@ void main() {
   });
 
   testWidgets(
-    '1. StoreHealthSummaryCard uses calm 2-color palette, hides duplicate radar chip & reload button, and has 0 overflows',
+    '1. StoreHealthSummaryCard renders compact 2-color header badge without duplicate KPI boxes (0 overflows)',
     (tester) async {
       final errors = <FlutterErrorDetails>[];
       final prev = FlutterError.onError;
@@ -75,15 +75,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('ممتاز (كل المؤشرات مستقرة)'), findsOneWidget);
-      expect(find.text('متابعة الأقساط والتحصيل'), findsOneWidget);
-      expect(find.text('مراجعة المخزون والأرصدة'), findsOneWidget);
-      expect(find.text('تقارير المبيعات والأرباح'), findsOneWidget);
-      // No duplicate radar chip inside StoreHealthSummaryCard
+      expect(find.text('صحة المتجر: مستقر'), findsOneWidget);
       expect(find.byKey(const Key('health_radar_chip')), findsNothing);
-      expect(find.byKey(const Key('anomaly_radar_refresh_btn')), findsNothing);
+      expect(find.byKey(const Key('health_installments_chip')), findsNothing);
 
-      // Verify calm neutral surfaceContainerLowest + outlineVariant base decoration
       final cardContainer = tester.widget<Container>(
         find.byKey(const Key('store_health_summary_card')),
       );
@@ -98,18 +93,12 @@ void main() {
   );
 
   testWidgets(
-    '2. StoreHealthSummaryCard triggers deep-link callbacks for installments, inventory, and reports',
+    '2. StoreHealthSummaryCard renders attention badge with small dot when low stock or overdue exists',
     (tester) async {
       const stats = DashboardStatsEntity(
-        todaySales: 200000,
-        todayEstimatedNetProfit: 60000,
         lowStockCount: 3,
         overdueInstallmentsCount: 1,
       );
-
-      var openedInstallments = false;
-      var openedInventory = false;
-      var openedReports = false;
 
       await tester.pumpWidget(
         wrapCard(
@@ -124,34 +113,19 @@ void main() {
                 occurredAt: DateTime(2026, 12, 2),
               ),
             ],
-            onOpenInstallments: () => openedInstallments = true,
-            onOpenInventory: () => openedInventory = true,
-            onOpenReports: () => openedReports = true,
           ),
           width: 420,
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('يحتاج متابعة'), findsOneWidget);
-      expect(find.text('مراجعة الأقساط المتأخرة (1)'), findsOneWidget);
-      expect(find.text('نواقص المخزون (3)'), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('health_installments_chip')));
-      await tester.tap(find.byKey(const Key('health_inventory_chip')));
-      await tester.tap(find.byKey(const Key('health_reports_chip')));
-      await tester.pumpAndSettle();
-
-      expect(openedInstallments, isTrue);
-      expect(openedInventory, isTrue);
-      expect(openedReports, isTrue);
+      expect(find.text('صحة المتجر: يحتاج متابعة'), findsOneWidget);
+      expect(find.byKey(const Key('health_attention_dot')), findsOneWidget);
     },
   );
 
-  testWidgets('3. renders critical status with small critical dot only', (tester) async {
+  testWidgets('3. StoreHealthSummaryCard renders critical badge with critical dot only', (tester) async {
     const stats = DashboardStatsEntity(
-      todaySales: 100000,
-      todayEstimatedNetProfit: 20000,
       lowStockCount: 2,
       overdueInstallmentsCount: 3,
     );
@@ -174,11 +148,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('تنبيهات هامة'), findsOneWidget);
+    expect(find.text('صحة المتجر: تنبيهات هامة'), findsOneWidget);
     expect(find.byKey(const Key('health_critical_dot')), findsOneWidget);
   });
 
-  testWidgets('4. AnomalyRadarCard renders compact single-row card when 0 alerts exist and has NO reload button', (tester) async {
+  testWidgets('4. AnomalyRadarCard renders compact header badge at 0 alerts and opens clean status dialog on tap', (tester) async {
     await tester.pumpWidget(
       wrapCard(
         const AnomalyRadarCard(
@@ -189,16 +163,21 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('anomaly_radar_compact_row')), findsOneWidget);
-    expect(
-      find.text('الرادار الرقابي: الوضع مستقر — لا توجد تنبيهات'),
-      findsOneWidget,
-    );
-    expect(find.byKey(const Key('anomaly_alert_row_0')), findsNothing);
+    expect(find.text('رادار: سليم'), findsOneWidget);
     expect(find.byKey(const Key('anomaly_radar_refresh_btn')), findsNothing);
     expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+
+    await tester.tap(find.byKey(const Key('anomaly_radar_header_badge')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('anomaly_radar_dialog')), findsOneWidget);
+    expect(
+      find.text('الرادار الرقابي: الوضع مستقر — لا توجد تنبيهات خلال آخر 30 يوماً.'),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('5. AnomalyRadarCard opens alert detail dialog on row tap and navigates by type (no reload button)', (tester) async {
+  testWidgets('5. AnomalyRadarCard header badge shows count, opens radar dialog, and routes by type', (tester) async {
     AnomalyAlert? navigatedAlert;
     final sampleAlert = AnomalyAlert(
       severity: AnomalySeverity.critical,
@@ -206,6 +185,14 @@ void main() {
       title: 'عجز عند إغلاق وردية',
       detail: 'عجز بمبلغ 150.00 ج.م في وردية #S01',
       occurredAt: DateTime(2026, 12, 3, 10, 30),
+      items: [
+        AnomalyEvidenceItem(
+          title: 'وردية #S01 — كريم',
+          subtitle: 'عجز بمبلغ 150.00 ج.م',
+          occurredAt: DateTime(2026, 12, 3, 10, 30),
+          targetId: 'S01',
+        ),
+      ],
     );
 
     await tester.pumpWidget(
@@ -218,28 +205,27 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('anomaly_radar_refresh_btn')), findsNothing);
-    expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+    expect(find.text('رادار المراقبة (1)'), findsOneWidget);
+    expect(find.byKey(const Key('anomaly_radar_dot')), findsOneWidget);
 
-    final row = find.byKey(const Key('anomaly_alert_row_0'));
-    expect(row, findsOneWidget);
-
-    await tester.tap(row);
+    await tester.tap(find.byKey(const Key('anomaly_radar_header_badge')));
     await tester.pumpAndSettle();
 
-    expect(find.text('حرج'), findsOneWidget);
-    expect(find.text('عجز بمبلغ 150.00 ج.م في وردية #S01'), findsWidgets);
-    final navBtn = find.byKey(const Key('radar_alert_navigate_btn'));
+    expect(find.byKey(const Key('anomaly_radar_dialog')), findsOneWidget);
+    expect(find.byKey(const Key('anomaly_alert_row_0')), findsOneWidget);
+    expect(find.text('وردية #S01 — كريم'), findsOneWidget);
+
+    final navBtn = find.byKey(const Key('radar_alert_navigate_btn_0'));
     expect(navBtn, findsOneWidget);
 
     await tester.tap(navBtn);
     await tester.pumpAndSettle();
 
     expect(navigatedAlert, sampleAlert);
-    expect(find.byKey(const Key('radar_alert_navigate_btn')), findsNothing);
+    expect(find.byKey(const Key('anomaly_radar_dialog')), findsNothing);
   });
 
-  testWidgets('6. AnomalyRadarCard and StoreHealthSummaryCard auto-refresh on DB updates without reload button', (tester) async {
+  testWidgets('6. Header badges auto-refresh on DB updates without reload button', (tester) async {
     await sl.reset();
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(() async {
@@ -252,10 +238,10 @@ void main() {
     const stats = DashboardStatsEntity();
     await tester.pumpWidget(
       wrapCard(
-        const Column(
+        const Row(
           children: [
             StoreHealthSummaryCard(stats: stats),
-            SizedBox(height: 12),
+            SizedBox(width: 8),
             AnomalyRadarCard(),
           ],
         ),
@@ -263,11 +249,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Initially clean -> compact radar row & excellent store health
-    expect(find.byKey(const Key('anomaly_radar_compact_row')), findsOneWidget);
-    expect(find.text('ممتاز (كل المؤشرات مستقرة)'), findsOneWidget);
+    expect(find.text('رادار: سليم'), findsOneWidget);
+    expect(find.text('صحة المتجر: مستقر'), findsOneWidget);
 
-    // Insert a closed shift with a 150 EGP shortage -> DB watcher auto-refreshes both cards
     final now = DateTime.now();
     await tester.runAsync(() async {
       await db.into(db.users).insert(
@@ -301,15 +285,12 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     });
 
-    // Advance fake async timer past 250ms debounce, then wait for real SQLite query completion
     await tester.pump(const Duration(milliseconds: 300));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('anomaly_radar_compact_row')), findsNothing);
-    expect(find.byKey(const Key('anomaly_alert_row_0')), findsOneWidget);
-    expect(find.text('عجز عند إغلاق وردية'), findsOneWidget);
-    expect(find.text('تنبيهات هامة'), findsOneWidget);
+    expect(find.text('رادار المراقبة (1)'), findsOneWidget);
+    expect(find.text('صحة المتجر: تنبيهات هامة'), findsOneWidget);
   });
 
   testWidgets('7. InventoryScreen(initialLowStockOnly: true) pre-filters directly to low stock items', (tester) async {
@@ -363,18 +344,18 @@ void main() {
     expect(find.textContaining('تيشيرت متوفر'), findsNothing);
   });
 
-  testWidgets('8. AnomalyRadarCard dialog lists alert.items and opens exact installment contract on waiver item tap', (tester) async {
+  testWidgets('8. AnomalyRadarCard dialog lists alert.items with staff/customer and opens contract directly on waiver tap', (tester) async {
     String? openedContractId;
     final waiverAlert = AnomalyAlert(
       severity: AnomalySeverity.info,
       type: AnomalyType.installmentWaiver,
       title: 'خصومات سماح / إعفاء أقساط',
-      detail: 'تم تسجيل 1 عملية سماح/إعفاء في سجل المراجعة',
+      detail: 'تم تسجيل 1 عملية سماح/إعفاء على عقود سارية خلال آخر 30 يوماً',
       occurredAt: DateTime(2026, 12, 3),
       items: [
         AnomalyEvidenceItem(
           title: 'أحمد محمود',
-          subtitle: 'قيمة السماح: 50.00 ج.م · عقد #INST99',
+          subtitle: 'قيمة السماح: 50.00 ج.م · الموظف: طارق · عقد #INST99',
           occurredAt: DateTime(2026, 12, 3),
           targetId: 'inst_contract_99',
         ),
@@ -391,14 +372,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('anomaly_alert_row_0')));
+    await tester.tap(find.byKey(const Key('anomaly_radar_header_badge')));
     await tester.pumpAndSettle();
 
-    expect(find.text('العمليات المرصودة:'), findsOneWidget);
     expect(find.text('أحمد محمود'), findsOneWidget);
-    expect(find.text('قيمة السماح: 50.00 ج.م · عقد #INST99'), findsOneWidget);
+    expect(
+      find.text('قيمة السماح: 50.00 ج.م · الموظف: طارق · عقد #INST99'),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.byKey(const Key('radar_evidence_item_0')));
+    await tester.tap(find.byKey(const Key('radar_evidence_item_0_0')));
     await tester.pumpAndSettle();
 
     expect(openedContractId, 'inst_contract_99');
