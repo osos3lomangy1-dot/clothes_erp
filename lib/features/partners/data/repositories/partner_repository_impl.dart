@@ -48,10 +48,72 @@ class PartnerRepositoryImpl implements PartnerRepository {
   }
 
   @override
-  Future<Either<Failure, ProfitSummary>> getProfitSummary({DateTime? from, DateTime? to}) async {
+  Future<Either<Failure, ProfitSummary>> getProfitSummary({
+    DateTime? from,
+    DateTime? to,
+    bool includeCollectedInstallments = false,
+  }) async {
     try {
-      final summary = await localDataSource.getProfitSummary(from: from, to: to);
+      final summary = await localDataSource.getProfitSummary(
+        from: from,
+        to: to,
+        includeCollectedInstallments: includeCollectedInstallments,
+      );
       return Right(summary);
+    } catch (e) {
+      return Left(CacheFailure(e.toString()));
+    }
+  }
+
+  @override
+  Future<Either<Failure, StoreCapitalSnapshot>> computeStoreCapitalSnapshot() async {
+    try {
+      final snapshot = await localDataSource.computeStoreCapitalSnapshot();
+      return Right(snapshot);
+    } catch (e) {
+      return Left(CacheFailure(e.toString()));
+    }
+  }
+
+  @override
+  Future<Either<Failure, void>> saveCapitalSnapshot(
+    StoreCapitalSnapshot snapshot,
+  ) async {
+    try {
+      await localDataSource.saveCapitalSnapshot(snapshot);
+      return const Right(null);
+    } catch (e) {
+      return Left(CacheFailure(e.toString()));
+    }
+  }
+
+  @override
+  Future<Either<Failure, StoreCapitalSnapshot?>> getSavedCapitalSnapshot() async {
+    try {
+      final snapshot = await localDataSource.getSavedCapitalSnapshot();
+      return Right(snapshot);
+    } catch (e) {
+      return Left(CacheFailure(e.toString()));
+    }
+  }
+
+  @override
+  Future<Either<Failure, bool>> getIncludeInstallmentProfitSetting() async {
+    try {
+      final val = await localDataSource.getIncludeInstallmentProfitSetting();
+      return Right(val);
+    } catch (e) {
+      return Left(CacheFailure(e.toString()));
+    }
+  }
+
+  @override
+  Future<Either<Failure, void>> setIncludeInstallmentProfitSetting(
+    bool value,
+  ) async {
+    try {
+      await localDataSource.setIncludeInstallmentProfitSetting(value);
+      return const Right(null);
     } catch (e) {
       return Left(CacheFailure(e.toString()));
     }

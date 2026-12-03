@@ -13,6 +13,8 @@ class ProfitSummary {
   final int grossProfit;
   final int totalExpenses;
   final int netProfit;
+  final int installmentCollectedProfit;
+  final int legacyInstallmentCollections;
 
   const ProfitSummary({
     required this.totalRevenue,
@@ -20,14 +22,78 @@ class ProfitSummary {
     required this.grossProfit,
     required this.totalExpenses,
     required this.netProfit,
+    this.installmentCollectedProfit = 0,
+    this.legacyInstallmentCollections = 0,
   });
+}
+
+class StoreCapitalSnapshot {
+  final int inventoryCostValue;
+  final int activeInstallmentsRemaining;
+  final int legalCaseInstallmentsRemaining;
+  final int cashTreasuryNet;
+  final int suppliersBalance;
+  final DateTime computedAt;
+  final bool includeLegalCases;
+
+  const StoreCapitalSnapshot({
+    required this.inventoryCostValue,
+    required this.activeInstallmentsRemaining,
+    required this.legalCaseInstallmentsRemaining,
+    required this.cashTreasuryNet,
+    required this.suppliersBalance,
+    required this.computedAt,
+    this.includeLegalCases = false,
+  });
+
+  int totalCapital({bool? withLegalCases}) {
+    final useLegal = withLegalCases ?? includeLegalCases;
+    return inventoryCostValue +
+        activeInstallmentsRemaining +
+        (useLegal ? legalCaseInstallmentsRemaining : 0) +
+        cashTreasuryNet -
+        suppliersBalance;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'inventoryCostValue': inventoryCostValue,
+        'activeInstallmentsRemaining': activeInstallmentsRemaining,
+        'legalCaseInstallmentsRemaining': legalCaseInstallmentsRemaining,
+        'cashTreasuryNet': cashTreasuryNet,
+        'suppliersBalance': suppliersBalance,
+        'computedAt': computedAt.toIso8601String(),
+        'includeLegalCases': includeLegalCases,
+      };
+
+  factory StoreCapitalSnapshot.fromJson(Map<String, dynamic> json) =>
+      StoreCapitalSnapshot(
+        inventoryCostValue: (json['inventoryCostValue'] as num?)?.toInt() ?? 0,
+        activeInstallmentsRemaining:
+            (json['activeInstallmentsRemaining'] as num?)?.toInt() ?? 0,
+        legalCaseInstallmentsRemaining:
+            (json['legalCaseInstallmentsRemaining'] as num?)?.toInt() ?? 0,
+        cashTreasuryNet: (json['cashTreasuryNet'] as num?)?.toInt() ?? 0,
+        suppliersBalance: (json['suppliersBalance'] as num?)?.toInt() ?? 0,
+        computedAt: DateTime.tryParse(json['computedAt'] as String? ?? '') ??
+            DateTime.now(),
+        includeLegalCases: json['includeLegalCases'] as bool? ?? false,
+      );
 }
 
 abstract class PartnersLocalDataSource {
   Future<List<PartnerEntity>> getPartners();
   Future<void> savePartner(PartnerEntity partner);
   Future<void> deletePartner(String id);
-  Future<ProfitSummary> getProfitSummary({DateTime? from, DateTime? to});
+  Future<ProfitSummary> getProfitSummary({
+    DateTime? from,
+    DateTime? to,
+    bool includeCollectedInstallments = false,
+  });
+  Future<StoreCapitalSnapshot> computeStoreCapitalSnapshot();
+  Future<void> saveCapitalSnapshot(StoreCapitalSnapshot snapshot);
+  Future<StoreCapitalSnapshot?> getSavedCapitalSnapshot();
+  Future<bool> getIncludeInstallmentProfitSetting();
+  Future<void> setIncludeInstallmentProfitSetting(bool value);
 }
 
 @LazySingleton(as: PartnersLocalDataSource)
@@ -36,6 +102,9 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
   final AccountingPeriodLockService? _periodLock;
   final _uuid = const Uuid();
   static const String _storageKey = 'partners_registry';
+  static const String capitalSnapshotMetaKey = 'partners.capital_snapshot';
+  static const String includeInstallmentProfitMetaKey =
+      'partners.include_installment_profit';
 
   PartnersLocalDataSourceImpl(this._db, [this._periodLock]);
 
@@ -119,7 +188,11 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
   }
 
   @override
-  Future<ProfitSummary> getProfitSummary({DateTime? from, DateTime? to}) async {
+  Future<ProfitSummary> getProfitSummary({
+    DateTime? from,
+    DateTime? to,
+    bool includeCollectedInstallments = false,
+  }) async {
     // 1. Sales Revenue (exclude deleted, cancelled, and unrealized installment sales)
     var salesQ = _db.select(_db.sales)
       ..where((s) => s.deletedAt.isNull() & s.status.isNotValue('cancelled'));
@@ -209,7 +282,122 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
     final expenses = await expQ.get();
     final totalExpenses = expenses.fold<int>(0, (sum, e) => sum + e.amount);
 
-    final netProfit = grossProfit - totalExpenses;
+    final baseNetProfit = grossProfit - totalExpenses;
+
+    int installmentCollectedProfit = 0;
+    int legacyInstallmentCollections = 0;
+
+    if (installmentContracts.isNotEmpty) {
+      final instSaleIdsList = installmentSaleIds.toList();
+      final instSales = instSaleIdsList.isEmpty
+          ? <Sale>[]
+          : await (_db.select(_db.sales)
+                ..where((s) =>
+                    s.id.isIn(instSaleIdsList) &
+                    s.deletedAt.isNull() &
+                    s.status.isNotValue('cancelled')))
+              .get();
+      final instSaleMap = <String, Sale>{for (final s in instSales) s.id: s};
+
+      final instSaleItems = instSaleIdsList.isEmpty
+          ? <SaleItem>[]
+          : await (_db.select(_db.saleItems)
+                ..where((si) => si.saleId.isIn(instSaleIdsList)))
+              .get();
+      final instSaleItemsBySale = <String, List<SaleItem>>{};
+      for (final si in instSaleItems) {
+        instSaleItemsBySale.putIfAbsent(si.saleId, () => []).add(si);
+      }
+
+      final contractIds = installmentContracts.map((c) => c.id).toList();
+      final allInstPayments = contractIds.isEmpty
+          ? <InstallmentPayment>[]
+          : await (_db.select(_db.installmentPayments)
+                ..where((p) =>
+                    p.customerInstallmentId.isIn(contractIds) &
+                    p.deletedAt.isNull()))
+              .get();
+      final paymentsByContract = <String, List<InstallmentPayment>>{};
+      for (final p in allInstPayments) {
+        paymentsByContract
+            .putIfAbsent(p.customerInstallmentId, () => [])
+            .add(p);
+      }
+
+      bool inRange(DateTime dt) {
+        if (from != null && dt.isBefore(from)) return false;
+        if (to != null && dt.isAfter(to)) return false;
+        return true;
+      }
+
+      for (final ci in installmentContracts) {
+        if (ci.status == 'cancelled') continue;
+        final sale = instSaleMap[ci.saleId];
+        final saleItems = instSaleItemsBySale[ci.saleId] ?? const <SaleItem>[];
+        final isLegacy =
+            ci.saleId.toUpperCase().contains('MIGRATION') ||
+            sale == null ||
+            saleItems.isEmpty;
+        final payments =
+            paymentsByContract[ci.id] ?? const <InstallmentPayment>[];
+        final periodPayments = payments
+            .where((p) => inRange(p.paidAt))
+            .fold<int>(0, (sum, p) => sum + p.amountPiasters);
+
+        if (isLegacy) {
+          legacyInstallmentCollections += periodPayments;
+          continue;
+        }
+
+        if (!includeCollectedInstallments) continue;
+
+        final itemsCost = saleItems.fold<int>(
+          0,
+          (sum, si) => sum + (si.costSnapshot * si.qty),
+        );
+        final totalObligation = ci.totalPiasters;
+        final downPaymentInPeriod =
+            inRange(sale.date) ? ci.downPaymentPiasters : 0;
+        final periodCollectedCash = downPaymentInPeriod + periodPayments;
+        final totalCollectedAllTime =
+            ci.downPaymentPiasters +
+            payments.fold<int>(0, (sum, p) => sum + p.amountPiasters);
+
+        if (ci.status == 'written_off' ||
+            ci.status == 'cancelled_bad_debt') {
+          if (totalCollectedAllTime < itemsCost) {
+            if ((from == null && to == null) ||
+                inRange(ci.updatedAt) ||
+                periodCollectedCash > 0) {
+              installmentCollectedProfit -= (itemsCost - totalCollectedAllTime);
+            }
+          } else if (periodCollectedCash > 0 && totalObligation > 0) {
+            final contractProfit = totalObligation - itemsCost;
+            final ratio =
+                (periodCollectedCash / totalObligation).clamp(0.0, 1.0);
+            installmentCollectedProfit += (contractProfit * ratio).round();
+          }
+        } else if (ci.status == 'legal_case') {
+          if (periodCollectedCash > 0 && totalObligation > 0) {
+            final contractProfit = totalObligation - itemsCost;
+            final ratio =
+                (periodCollectedCash / totalObligation).clamp(0.0, 1.0);
+            installmentCollectedProfit += (contractProfit * ratio).round();
+          }
+        } else {
+          if (periodCollectedCash > 0 && totalObligation > 0) {
+            final contractProfit = totalObligation - itemsCost;
+            final ratio =
+                (periodCollectedCash / totalObligation).clamp(0.0, 1.0);
+            installmentCollectedProfit += (contractProfit * ratio).round();
+          }
+        }
+      }
+    }
+
+    final effectiveInstallmentProfit =
+        includeCollectedInstallments ? installmentCollectedProfit : 0;
+    final netProfit = baseNetProfit + effectiveInstallmentProfit;
 
     return ProfitSummary(
       totalRevenue: totalRevenue,
@@ -217,6 +405,110 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
       grossProfit: grossProfit,
       totalExpenses: totalExpenses,
       netProfit: netProfit,
+      installmentCollectedProfit: effectiveInstallmentProfit,
+      legacyInstallmentCollections: legacyInstallmentCollections,
     );
+  }
+
+  @override
+  Future<StoreCapitalSnapshot> computeStoreCapitalSnapshot() async {
+    final variants = await (_db.select(_db.productVariants)
+          ..where((v) => v.deletedAt.isNull() & v.quantity.isBiggerThanValue(0)))
+        .get();
+    final inventoryCostValue = variants.fold<int>(
+      0,
+      (sum, v) => sum + (v.quantity * v.costPrice),
+    );
+
+    final contracts = await (_db.select(_db.customerInstallments)
+          ..where((ci) => ci.deletedAt.isNull()))
+        .get();
+    int activeInstallmentsRemaining = 0;
+    int legalCaseInstallmentsRemaining = 0;
+    for (final ci in contracts) {
+      if (ci.remainingPiasters <= 0) continue;
+      if (ci.status == 'cancelled' ||
+          ci.status == 'written_off' ||
+          ci.status == 'cancelled_bad_debt' ||
+          ci.status == 'completed') {
+        continue;
+      }
+      if (ci.status == 'legal_case') {
+        legalCaseInstallmentsRemaining += ci.remainingPiasters;
+      } else {
+        activeInstallmentsRemaining += ci.remainingPiasters;
+      }
+    }
+
+    final movements = await (_db.select(_db.cashMovements)
+          ..where((m) => m.deletedAt.isNull()))
+        .get();
+    int cashTreasuryNet = 0;
+    for (final m in movements) {
+      if (m.direction == 'in') {
+        cashTreasuryNet += m.amountPiasters;
+      } else if (m.direction == 'out') {
+        cashTreasuryNet -= m.amountPiasters;
+      }
+    }
+
+    final suppliers = await (_db.select(_db.suppliers)
+          ..where((s) => s.deletedAt.isNull()))
+        .get();
+    final suppliersBalance =
+        suppliers.fold<int>(0, (sum, s) => sum + s.balance);
+
+    return StoreCapitalSnapshot(
+      inventoryCostValue: inventoryCostValue,
+      activeInstallmentsRemaining: activeInstallmentsRemaining,
+      legalCaseInstallmentsRemaining: legalCaseInstallmentsRemaining,
+      cashTreasuryNet: cashTreasuryNet,
+      suppliersBalance: suppliersBalance,
+      computedAt: DateTime.now(),
+    );
+  }
+
+  @override
+  Future<void> saveCapitalSnapshot(StoreCapitalSnapshot snapshot) async {
+    await _db.into(_db.appMeta).insertOnConflictUpdate(
+          AppMetaCompanion.insert(
+            key: capitalSnapshotMetaKey,
+            value: jsonEncode(snapshot.toJson()),
+            updatedAt: DateTime.now(),
+          ),
+        );
+  }
+
+  @override
+  Future<StoreCapitalSnapshot?> getSavedCapitalSnapshot() async {
+    final row = await (_db.select(_db.appMeta)
+          ..where((t) => t.key.equals(capitalSnapshotMetaKey)))
+        .getSingleOrNull();
+    if (row == null || row.value.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(row.value) as Map<String, dynamic>;
+      return StoreCapitalSnapshot.fromJson(decoded);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> getIncludeInstallmentProfitSetting() async {
+    final row = await (_db.select(_db.appMeta)
+          ..where((t) => t.key.equals(includeInstallmentProfitMetaKey)))
+        .getSingleOrNull();
+    return row?.value == 'true';
+  }
+
+  @override
+  Future<void> setIncludeInstallmentProfitSetting(bool value) async {
+    await _db.into(_db.appMeta).insertOnConflictUpdate(
+          AppMetaCompanion.insert(
+            key: includeInstallmentProfitMetaKey,
+            value: value ? 'true' : 'false',
+            updatedAt: DateTime.now(),
+          ),
+        );
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:injectable/injectable.dart';
 import 'package:uuid/uuid.dart';
+import '../../data/datasources/partners_local_data_source.dart';
 import '../../domain/entities/partner_entity.dart';
 import '../../domain/repositories/partner_repository.dart';
 import 'partners_state.dart';
@@ -12,7 +13,11 @@ class PartnersCubit extends Cubit<PartnersState> {
 
   PartnersCubit(this._repository) : super(const PartnersState());
 
-  Future<void> loadData({DateTime? from, DateTime? to}) async {
+  Future<void> loadData({
+    DateTime? from,
+    DateTime? to,
+    bool? includeCollectedInstallments,
+  }) async {
     emit(
       state.copyWith(
         status: PartnersStatus.loading,
@@ -24,11 +29,25 @@ class PartnersCubit extends Cubit<PartnersState> {
     final effectiveFrom = from ?? state.fromDate;
     final effectiveTo = to ?? state.toDate;
 
+    bool effectiveIncludeInstallments;
+    if (includeCollectedInstallments != null) {
+      effectiveIncludeInstallments = includeCollectedInstallments;
+    } else if (state.status == PartnersStatus.initial ||
+        state.profitSummary == null) {
+      final settingRes = await _repository.getIncludeInstallmentProfitSetting();
+      effectiveIncludeInstallments = settingRes.getOrElse(() => false);
+    } else {
+      effectiveIncludeInstallments = state.includeCollectedInstallments;
+    }
+
     final partnersRes = await _repository.getPartners();
     final profitRes = await _repository.getProfitSummary(
       from: effectiveFrom,
       to: effectiveTo,
+      includeCollectedInstallments: effectiveIncludeInstallments,
     );
+    final snapshotRes = await _repository.getSavedCapitalSnapshot();
+    final savedSnapshot = snapshotRes.getOrElse(() => null);
 
     if (isClosed) return;
 
@@ -64,6 +83,8 @@ class PartnersCubit extends Cubit<PartnersState> {
                   profitSummary: summary,
                   fromDate: effectiveFrom,
                   toDate: effectiveTo,
+                  includeCollectedInstallments: effectiveIncludeInstallments,
+                  savedCapitalSnapshot: savedSnapshot,
                 ),
               );
             }
@@ -71,6 +92,26 @@ class PartnersCubit extends Cubit<PartnersState> {
         );
       },
     );
+  }
+
+  Future<void> toggleIncludeCollectedInstallments(bool value) async {
+    await _repository.setIncludeInstallmentProfitSetting(value);
+    await loadData(includeCollectedInstallments: value);
+  }
+
+  Future<StoreCapitalSnapshot?> computeStoreCapitalSnapshot() async {
+    final res = await _repository.computeStoreCapitalSnapshot();
+    return res.fold((_) => null, (snapshot) => snapshot);
+  }
+
+  Future<bool> saveCapitalSnapshot(StoreCapitalSnapshot snapshot) async {
+    final res = await _repository.saveCapitalSnapshot(snapshot);
+    return res.fold((_) => false, (_) {
+      if (!isClosed) {
+        emit(state.copyWith(savedCapitalSnapshot: snapshot));
+      }
+      return true;
+    });
   }
 
   Future<bool> savePartner(PartnerEntity partner) async {

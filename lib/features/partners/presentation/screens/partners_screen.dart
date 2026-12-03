@@ -6,6 +6,7 @@ import '../../../../core/utils/money.dart';
 import '../../../../core/widgets/custom_date_range_dialog.dart';
 import '../cubits/partners_cubit.dart';
 import '../cubits/partners_state.dart';
+import '../../data/datasources/partners_local_data_source.dart';
 import '../../domain/entities/partner_entity.dart';
 
 class PartnersScreen extends StatefulWidget {
@@ -2587,6 +2588,123 @@ class _PartnersScreenState extends State<PartnersScreen> {
                       ),
                     ),
 
+                    // Profit Mode Toggle & Installment Collections Info
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.outlineVariant),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                ChoiceChip(
+                                  label: const Text(
+                                    'كاش وبطاقة فقط (تحفظي)',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  selected: !state.includeCollectedInstallments,
+                                  selectedColor: AppColors.primary.withValues(
+                                    alpha: 0.14,
+                                  ),
+                                  onSelected: (selected) {
+                                    if (selected &&
+                                        state.includeCollectedInstallments) {
+                                      context
+                                          .read<PartnersCubit>()
+                                          .toggleIncludeCollectedInstallments(
+                                            false,
+                                          );
+                                    }
+                                  },
+                                ),
+                                ChoiceChip(
+                                  label: const Text(
+                                    'شامل الربح المحصّل من التقسيط الجديد',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  selected: state.includeCollectedInstallments,
+                                  selectedColor: AppColors.success.withValues(
+                                    alpha: 0.14,
+                                  ),
+                                  onSelected: (selected) {
+                                    if (selected &&
+                                        !state.includeCollectedInstallments) {
+                                      context
+                                          .read<PartnersCubit>()
+                                          .toggleIncludeCollectedInstallments(
+                                            true,
+                                          );
+                                    }
+                                  },
+                                ),
+                                if (state.includeCollectedInstallments)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.success.withValues(
+                                        alpha: 0.1,
+                                      ),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      '+ الربح المحصّل من التقسيط الجديد: ${Money(summary?.installmentCollectedProfit ?? 0).toDisplay()} ج.م',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.success,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              state.includeCollectedInstallments
+                                  ? 'يُضاف لصافي الربح فقط الجزء المحصّل نقداً من ربح عقود التقسيط الجديدة، مع خصم خسارة العقود المعدومة إن وجدت.'
+                                  : 'الوضع التحفظي يحسب مبيعات الكاش والبطاقة والصيانة المسلمة فقط دون إدخال أرباح التقسيط قبل تحصيلها.',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppColors.onSurfaceVariant,
+                              ),
+                            ),
+                            if ((summary?.legacyInstallmentCollections ?? 0) > 0)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Text(
+                                  'تحصيل أقساط قديمة (عائد رأس مال في الدرج — ليس ربحاً): ${Money(summary!.legacyInstallmentCollections).toDisplay()} ج.م',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.secondary,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+
                     // Capital Summary & Auto-Balance Bar
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16.0),
@@ -2625,6 +2743,51 @@ class _PartnersScreenState extends State<PartnersScreen> {
                                 ),
                               ],
                             ),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.primary,
+                                side: BorderSide(color: AppColors.primary),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              onPressed: () =>
+                                  _openStoreCapitalSnapshotDialog(context, state),
+                              icon: const Icon(
+                                Icons.calculate_outlined,
+                                size: 18,
+                              ),
+                              label: const Text(
+                                'احسب قيمة المحل اليوم من المخزون والأقساط',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            if (state.savedCapitalSnapshot != null)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primary.withValues(alpha: 0.08),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  'آخر تقييم معتمد (${state.savedCapitalSnapshot!.computedAt.toLocal().toString().split(' ')[0]}): ${Money(state.savedCapitalSnapshot!.totalCapital()).toDisplay()} ج.م',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                              ),
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
@@ -3737,6 +3900,224 @@ class _PartnersScreenState extends State<PartnersScreen> {
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openStoreCapitalSnapshotDialog(
+    BuildContext context,
+    PartnersState state,
+  ) async {
+    final cubit = context.read<PartnersCubit>();
+    final snapshot = await cubit.computeStoreCapitalSnapshot();
+    if (!context.mounted || snapshot == null) return;
+
+    var includeLegalCases = state.savedCapitalSnapshot?.includeLegalCases ?? false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final totalValue =
+              snapshot.totalCapital(withLegalCases: includeLegalCases);
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.store_mall_directory_rounded, color: AppColors.primary),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'تقييم قيمة المحل اليوم (لقطة رأس المال)',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 520,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _snapshotRow(
+                      '1. قيمة المخزون بالتكلفة',
+                      '${Money(snapshot.inventoryCostValue).toDisplay()} ج.م',
+                      AppColors.primary,
+                    ),
+                    _snapshotRow(
+                      '2. المتبقي من الأقساط السارية والمتأخرة',
+                      '${Money(snapshot.activeInstallmentsRemaining).toDisplay()} ج.م',
+                      AppColors.success,
+                    ),
+                    _snapshotRow(
+                      '3. صافي حركات الخزينة',
+                      '${Money(snapshot.cashTreasuryNet).toDisplay()} ج.م',
+                      AppColors.secondary,
+                    ),
+                    _snapshotRow(
+                      '4. المستحق للموردين (يُخصم)',
+                      '- ${Money(snapshot.suppliersBalance).toDisplay()} ج.م',
+                      AppColors.error,
+                    ),
+                    const Divider(height: 16),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'ضم عقود القضايا المتعثرة',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'متبقي عقود القضايا: ${Money(snapshot.legalCaseInstallmentsRemaining).toDisplay()} ج.م (العقود المعدومة مستبعدة دائماً)',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.onSurfaceVariant,
+                        ),
+                      ),
+                      value: includeLegalCases,
+                      activeTrackColor: AppColors.primary,
+                      onChanged: (v) =>
+                          setDialogState(() => includeLegalCases = v),
+                    ),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AppColors.primary.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'صافي قيمة المحل المقدّرة اليوم',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                          ),
+                          Text(
+                            '${Money(totalValue).toDisplay()} ج.م',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (state.partners.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      const Text(
+                        'توزيع القيمة على الشركاء (حسب نسبة رأس المال):',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      ...state.partners.map((p) {
+                        final sharePct = p.capitalPercentage ?? p.percentage;
+                        final partnerShare =
+                            (totalValue * (sharePct / 100.0)).round();
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 3),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                '${p.name} (${sharePct.toStringAsFixed(1)}%)',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              Text(
+                                '${Money(partnerShare).toDisplay()} ج.م',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('إغلاق'),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () async {
+                  final saved = StoreCapitalSnapshot(
+                    inventoryCostValue: snapshot.inventoryCostValue,
+                    activeInstallmentsRemaining:
+                        snapshot.activeInstallmentsRemaining,
+                    legalCaseInstallmentsRemaining:
+                        snapshot.legalCaseInstallmentsRemaining,
+                    cashTreasuryNet: snapshot.cashTreasuryNet,
+                    suppliersBalance: snapshot.suppliersBalance,
+                    computedAt: DateTime.now(),
+                    includeLegalCases: includeLegalCases,
+                  );
+                  await cubit.saveCapitalSnapshot(saved);
+                  if (ctx.mounted) {
+                    Navigator.of(ctx).pop();
+                  }
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: const Text('تم حفظ لقطة تقييم رأس المال بالتاريخ'),
+                        backgroundColor: AppColors.success,
+                      ),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.save_rounded, size: 18),
+                label: const Text('اعتماد وحفظ اللقطة'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _snapshotRow(String label, String value, Color color) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 13,
+              color: color,
+            ),
           ),
         ],
       ),

@@ -11,6 +11,8 @@ class PartnersState extends Equatable {
   final String? errorMessage;
   final DateTime? fromDate;
   final DateTime? toDate;
+  final bool includeCollectedInstallments;
+  final StoreCapitalSnapshot? savedCapitalSnapshot;
 
   const PartnersState({
     this.status = PartnersStatus.initial,
@@ -19,6 +21,8 @@ class PartnersState extends Equatable {
     this.errorMessage,
     this.fromDate,
     this.toDate,
+    this.includeCollectedInstallments = false,
+    this.savedCapitalSnapshot,
   });
 
   double get totalPercentage => partners.fold<double>(0.0, (sum, p) => sum + p.percentage);
@@ -36,6 +40,8 @@ class PartnersState extends Equatable {
     String? errorMessage,
     DateTime? fromDate,
     DateTime? toDate,
+    bool? includeCollectedInstallments,
+    StoreCapitalSnapshot? savedCapitalSnapshot,
   }) {
     return PartnersState(
       status: status ?? this.status,
@@ -44,9 +50,21 @@ class PartnersState extends Equatable {
       errorMessage: errorMessage ?? this.errorMessage,
       fromDate: fromDate ?? this.fromDate,
       toDate: toDate ?? this.toDate,
+      includeCollectedInstallments:
+          includeCollectedInstallments ?? this.includeCollectedInstallments,
+      savedCapitalSnapshot: savedCapitalSnapshot ?? this.savedCapitalSnapshot,
     );
   }
 
   @override
-  List<Object?> get props => [status, partners, profitSummary, errorMessage, fromDate, toDate];
+  List<Object?> get props => [
+        status,
+        partners,
+        profitSummary,
+        errorMessage,
+        fromDate,
+        toDate,
+        includeCollectedInstallments,
+        savedCapitalSnapshot,
+      ];
 }
