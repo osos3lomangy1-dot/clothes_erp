@@ -19,8 +19,8 @@ class AppBrandingConfig {
 
   static const AppBrandingConfig defaults = AppBrandingConfig(
     appName: 'بيعة',
-    primaryColor: Color(0xFF0A2E5C),
-    secondaryColor: Color(0xFF1FB5A8),
+    primaryColor: Color(0xFF263238),
+    secondaryColor: Color(0xFF455A64),
     fontFamily: 'Cairo',
     fontScale: 1.0,
   );
@@ -103,8 +103,8 @@ class AppBranding {
   static const List<AppColorPreset> presets = [
     AppColorPreset(
       name: 'بيعة (الافتراضي)',
-      primary: Color(0xFF0A2E5C),
-      secondary: Color(0xFF1FB5A8),
+      primary: Color(0xFF263238),
+      secondary: Color(0xFF455A64),
     ),
     AppColorPreset(
       name: 'بنفسجي ملكي',
@@ -127,9 +127,9 @@ class AppBranding {
       secondary: Color(0xFFAD1457),
     ),
     AppColorPreset(
-      name: 'رمادي فحمي أنيق',
-      primary: Color(0xFF263238),
-      secondary: Color(0xFF455A64),
+      name: 'كحلي فيروزي كلاسيك',
+      primary: Color(0xFF0A2E5C),
+      secondary: Color(0xFF1FB5A8),
     ),
     AppColorPreset(
       name: 'كحلي ليلي',

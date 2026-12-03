@@ -128,7 +128,21 @@ void main() {
       // Reset to defaults via API
       await AppBranding.resetToDefaults(gate, userId: adminUser.id);
       expect(AppBranding.current.appName, equals(AppBrandingConfig.defaults.appName));
-      expect(AppColors.primary, equals(AppBrandingConfig.defaults.primaryColor));
+      expect(AppBrandingConfig.defaults.primaryColor, equals(const Color(0xFF263238)));
+      expect(AppBrandingConfig.defaults.secondaryColor, equals(const Color(0xFF455A64)));
+      expect(AppColors.primary, equals(const Color(0xFF263238)));
+      expect(AppColors.primaryContainer, equals(const Color(0xFF455A64)));
+      expect(AppBranding.presets.first.name, equals('بيعة (الافتراضي)'));
+      expect(AppBranding.presets.first.primary, equals(const Color(0xFF263238)));
+      expect(
+        AppBranding.presets.any(
+          (p) =>
+              p.name == 'كحلي فيروزي كلاسيك' &&
+              p.primary == const Color(0xFF0A2E5C) &&
+              p.secondary == const Color(0xFF1FB5A8),
+        ),
+        isTrue,
+      );
     });
   });
 

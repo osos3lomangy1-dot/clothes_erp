@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 class AppColors {
   // Brand Dynamic Accent (10% Usage)
-  static Color primary = const Color(0xFF6366F1); // Indigo / Modern Accent
-  static Color primaryContainer = const Color(0xFF818CF8);
+  static Color primary = const Color(0xFF263238); // Calm Charcoal Default
+  static Color primaryContainer = const Color(0xFF455A64);
   static const Color onPrimary = Color(0xFFFFFFFF);
   static const Color onPrimaryContainer = Color(0xFFFFFFFF);
 
