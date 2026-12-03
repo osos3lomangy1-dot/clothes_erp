@@ -647,6 +647,7 @@ class InstallmentsFacadeImpl
     final existingGuarantorPhone = existing?['guarantorPhone'];
     final existingProductDescription = existing?['productDescription'];
     final existingFirstDueDate = existing?['firstDueDate'];
+    final existingStatusOverride = existing?['statusOverride'];
     notes[contractId] = {
       'delivered': delivered,
       'deliveredAt': deliveredAt?.toIso8601String(),
@@ -660,12 +661,43 @@ class InstallmentsFacadeImpl
       'guarantorPhone': ?existingGuarantorPhone,
       'productDescription': ?existingProductDescription,
       'firstDueDate': ?existingFirstDueDate,
+      'statusOverride': ?existingStatusOverride,
     };
     final payload = <String, dynamic>{
       'v': _promissoryNotesSchemaVersion,
       ...notes,
     };
     final now = DateTime.now();
+    await _db.into(_db.appMeta).insertOnConflictUpdate(
+      AppMetaCompanion.insert(
+        key: _promissoryNotesStorageKey,
+        value: jsonEncode(payload),
+        updatedAt: now,
+      ),
+    );
+  }
+
+  Future<void> _writeStatusOverrideInMeta(
+    String contractId,
+    String? statusOverride,
+    DateTime now,
+  ) async {
+    final notes = await _loadPromissoryNotes();
+    final existing = Map<String, dynamic>.from(notes[contractId] ?? const {});
+    if (statusOverride == null) {
+      existing.remove('statusOverride');
+    } else {
+      existing['statusOverride'] = statusOverride;
+    }
+    if (existing.isEmpty) {
+      notes.remove(contractId);
+    } else {
+      notes[contractId] = existing;
+    }
+    final payload = <String, dynamic>{
+      'v': _promissoryNotesSchemaVersion,
+      ...notes,
+    };
     await _db.into(_db.appMeta).insertOnConflictUpdate(
       AppMetaCompanion.insert(
         key: _promissoryNotesStorageKey,
@@ -698,7 +730,10 @@ class InstallmentsFacadeImpl
     if (customerId != null) {
       query = query..where((t) => t.customerId.equals(customerId));
     }
-    if (status != null) {
+    if (status != null &&
+        status != 'legal_case' &&
+        status != 'written_off' &&
+        status != 'active') {
       query = query..where((t) => t.status.equals(status));
     }
     if (fromDate != null) {
@@ -709,7 +744,11 @@ class InstallmentsFacadeImpl
     }
     final rows = await (query..orderBy([(t) => OrderingTerm.desc(t.createdAt)])).get();
     final notes = await _loadPromissoryNotes();
-    return Right(rows.map((r) => _mapContract(r, notes)).toList());
+    final mapped = rows.map((r) => _mapContract(r, notes));
+    final result = status == null
+        ? mapped.toList()
+        : mapped.where((c) => c.status == status).toList();
+    return Right(result);
   }
 
   @override
@@ -906,9 +945,15 @@ class InstallmentsFacadeImpl
         writeFn: () async {
           await (_db.update(_db.customerInstallments)..where((t) => t.id.equals(contractId))).write(
             CustomerInstallmentsCompanion(
-              status: Value(newStatus),
+              // Keep DB column within SQLite CHECK(status IN ('active','completed','overdue','cancelled'))
+              status: const Value('active'),
               updatedAt: Value(now),
             ),
+          );
+          await _writeStatusOverrideInMeta(
+            contractId,
+            isLegalCase ? 'legal_case' : null,
+            now,
           );
         },
         branchId: branchId,
@@ -964,13 +1009,15 @@ class InstallmentsFacadeImpl
 
       await _txWriter.write(
         writeFn: () async {
-          // 1. Mark contract as written off
+          // 1. Mark contract as written off (use 'cancelled' to satisfy SQLite CHECK constraint;
+          // statusOverride preserves 'written_off' cleanly without altering schema).
           await (_db.update(_db.customerInstallments)..where((t) => t.id.equals(contractId))).write(
             CustomerInstallmentsCompanion(
-              status: const Value('written_off'),
+              status: const Value('cancelled'),
               updatedAt: Value(now),
             ),
           );
+          await _writeStatusOverrideInMeta(contractId, 'written_off', now);
 
           // 2. Blacklist customer
           await (_db.update(_db.customers)..where((t) => t.id.equals(contract.customerId))).write(
@@ -2631,6 +2678,13 @@ class InstallmentsFacadeImpl
     final rawFirstDue = noteInfo?['firstDueDate'] as String?;
     final DateTime? firstDueDate =
         rawFirstDue != null ? DateTime.tryParse(rawFirstDue) : null;
+    final String? statusOverride = noteInfo?['statusOverride'] as String?;
+    final String effectiveStatus =
+        (row.status == 'legal_case' || row.status == 'written_off')
+            ? row.status
+            : (statusOverride == 'legal_case' || statusOverride == 'written_off')
+                ? statusOverride!
+                : row.status;
 
     return CustomerInstallmentEntity(
       id: row.id,
@@ -2647,7 +2701,7 @@ class InstallmentsFacadeImpl
       durationMonths: row.durationMonths,
       startDate: row.startDate,
       endDate: row.endDate,
-      status: row.status,
+      status: effectiveStatus,
       createdBy: row.createdBy,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,

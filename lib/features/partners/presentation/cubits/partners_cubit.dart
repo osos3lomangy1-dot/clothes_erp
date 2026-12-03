@@ -152,6 +152,34 @@ class PartnersCubit extends Cubit<PartnersState> {
     );
   }
 
+  PartnerEntity? _findPartnerOrEmitError(String partnerId) {
+    final idx = state.partners.indexWhere((p) => p.id == partnerId);
+    if (idx < 0) {
+      if (!isClosed) {
+        emit(
+          state.copyWith(
+            status: PartnersStatus.error,
+            errorMessage: 'الشريك غير موجود',
+          ),
+        );
+      }
+      return null;
+    }
+    return state.partners[idx];
+  }
+
+  bool _rejectInvalidAmount(String message) {
+    if (!isClosed) {
+      emit(
+        state.copyWith(
+          status: PartnersStatus.error,
+          errorMessage: message,
+        ),
+      );
+    }
+    return false;
+  }
+
   /// Record a withdrawal / payout to a partner (e.g. paying out profits or returning capital)
   Future<bool> recordWithdrawal({
     required String partnerId,
@@ -159,10 +187,18 @@ class PartnersCubit extends Cubit<PartnersState> {
     required String type, // 'profit' or 'capital'
     String? note,
   }) async {
-    final partner = state.partners.firstWhere(
-      (p) => p.id == partnerId,
-      orElse: () => throw Exception('الشريك غير موجود'),
-    );
+    if (amount <= 0) {
+      return _rejectInvalidAmount('مبلغ السحب يجب أن يكون أكبر من الصفر');
+    }
+    final partner = _findPartnerOrEmitError(partnerId);
+    if (partner == null) return false;
+
+    if (type == 'deposit_refund' && amount > partner.remainingDeposited) {
+      return _rejectInvalidAmount('المبلغ يتجاوز رصيد تمويل الجيب المتبقي');
+    }
+    if (type == 'capital' && amount > partner.currentCapital) {
+      return _rejectInvalidAmount('المبلغ يتجاوز رأس المال الحالي المتاح للشريك');
+    }
 
     final withdrawal = PartnerWithdrawal(
       id: _uuid.v4(),
@@ -185,10 +221,11 @@ class PartnersCubit extends Cubit<PartnersState> {
     required String category, // 'goods', 'expenses', 'cash'
     String? note,
   }) async {
-    final partner = state.partners.firstWhere(
-      (p) => p.id == partnerId,
-      orElse: () => throw Exception('الشريك غير موجود'),
-    );
+    if (amount <= 0) {
+      return _rejectInvalidAmount('مبلغ التمويل / الإيداع يجب أن يكون أكبر من الصفر');
+    }
+    final partner = _findPartnerOrEmitError(partnerId);
+    if (partner == null) return false;
 
     final deposit = PartnerDeposit(
       id: _uuid.v4(),
@@ -210,10 +247,11 @@ class PartnersCubit extends Cubit<PartnersState> {
     required int amount,
     String? note,
   }) async {
-    final partner = state.partners.firstWhere(
-      (p) => p.id == partnerId,
-      orElse: () => throw Exception('الشريك غير موجود'),
-    );
+    if (amount <= 0) {
+      return _rejectInvalidAmount('مبلغ إعادة الاستثمار يجب أن يكون أكبر من الصفر');
+    }
+    final partner = _findPartnerOrEmitError(partnerId);
+    if (partner == null) return false;
 
     final withdrawal = PartnerWithdrawal(
       id: _uuid.v4(),
@@ -237,10 +275,14 @@ class PartnersCubit extends Cubit<PartnersState> {
     required int amount,
     String? note,
   }) async {
-    final partner = state.partners.firstWhere(
-      (p) => p.id == partnerId,
-      orElse: () => throw Exception('الشريك غير موجود'),
-    );
+    if (amount <= 0) {
+      return _rejectInvalidAmount('مبلغ الاسترداد يجب أن يكون أكبر من الصفر');
+    }
+    final partner = _findPartnerOrEmitError(partnerId);
+    if (partner == null) return false;
+    if (amount > partner.remainingDeposited) {
+      return _rejectInvalidAmount('المبلغ يتجاوز رصيد تمويل الجيب المتبقي');
+    }
 
     final withdrawal = PartnerWithdrawal(
       id: _uuid.v4(),
@@ -262,10 +304,14 @@ class PartnersCubit extends Cubit<PartnersState> {
     required int amount,
     String? note,
   }) async {
-    final partner = state.partners.firstWhere(
-      (p) => p.id == partnerId,
-      orElse: () => throw Exception('الشريك غير موجود'),
-    );
+    if (amount <= 0) {
+      return _rejectInvalidAmount('المبلغ المحول لرأس المال يجب أن يكون أكبر من الصفر');
+    }
+    final partner = _findPartnerOrEmitError(partnerId);
+    if (partner == null) return false;
+    if (amount > partner.remainingDeposited) {
+      return _rejectInvalidAmount('المبلغ يتجاوز رصيد تمويل الجيب المتبقي');
+    }
 
     final withdrawal = PartnerWithdrawal(
       id: _uuid.v4(),

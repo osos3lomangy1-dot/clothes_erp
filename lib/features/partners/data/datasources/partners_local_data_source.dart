@@ -147,11 +147,38 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
 
   @override
   Future<void> savePartner(PartnerEntity partner) async {
+    if (partner.name.trim().isEmpty) {
+      throw ArgumentError('اسم الشريك مطلوب');
+    }
+    if (partner.capital < 0) {
+      throw ArgumentError('رأس المال لا يمكن أن يكون سالباً');
+    }
+    if (partner.profitMode == 'fixed_roi') {
+      if (partner.roiPercentage <= 0) {
+        throw ArgumentError('معدل العائد السنوي يجب أن يكون أكبر من الصفر');
+      }
+    } else {
+      if (partner.percentage <= 0 || partner.percentage > 100.0) {
+        throw ArgumentError('نسبة الشريك يجب أن تكون أكبر من 0% ولا تتجاوز 100%');
+      }
+    }
+
     final current = await getPartners();
     final id = partner.id.isNotEmpty ? partner.id : _uuid.v4();
     final toSave = partner.copyWith(id: id);
 
     final idx = current.indexWhere((p) => p.id == id);
+    if (toSave.profitMode != 'fixed_roi') {
+      final otherTotalPercentage = current
+          .where((p) => p.id != id && p.profitMode != 'fixed_roi')
+          .fold<double>(0.0, (sum, p) => sum + p.percentage);
+      if (otherTotalPercentage + toSave.percentage > 100.001) {
+        final available = (100.0 - otherTotalPercentage).clamp(0.0, 100.0);
+        throw ArgumentError(
+          'مجموع نسب الشركاء لا يمكن أن يتجاوز 100% (المتاح: ${available.toStringAsFixed(1)}%)',
+        );
+      }
+    }
     final lock = _lock;
     if (lock != null) {
       final oldIds = idx >= 0
@@ -330,8 +357,14 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
         return true;
       }
 
+      final statusOverrides = await _loadInstallmentStatusOverrides();
+
       for (final ci in installmentContracts) {
-        if (ci.status == 'cancelled') continue;
+        final effectiveStatus =
+            (ci.status == 'legal_case' || ci.status == 'written_off')
+                ? ci.status
+                : (statusOverrides[ci.id] ?? ci.status);
+        if (effectiveStatus == 'cancelled') continue;
         final sale = instSaleMap[ci.saleId];
         final saleItems = instSaleItemsBySale[ci.saleId] ?? const <SaleItem>[];
         final isLegacy =
@@ -363,8 +396,8 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
             ci.downPaymentPiasters +
             payments.fold<int>(0, (sum, p) => sum + p.amountPiasters);
 
-        if (ci.status == 'written_off' ||
-            ci.status == 'cancelled_bad_debt') {
+        if (effectiveStatus == 'written_off' ||
+            effectiveStatus == 'cancelled_bad_debt') {
           if (totalCollectedAllTime < itemsCost) {
             if ((from == null && to == null) ||
                 inRange(ci.updatedAt) ||
@@ -377,7 +410,7 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
                 (periodCollectedCash / totalObligation).clamp(0.0, 1.0);
             installmentCollectedProfit += (contractProfit * ratio).round();
           }
-        } else if (ci.status == 'legal_case') {
+        } else if (effectiveStatus == 'legal_case') {
           if (periodCollectedCash > 0 && totalObligation > 0) {
             final contractProfit = totalObligation - itemsCost;
             final ratio =
@@ -410,6 +443,29 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
     );
   }
 
+  Future<Map<String, String>> _loadInstallmentStatusOverrides() async {
+    final row = await (_db.select(_db.appMeta)
+          ..where((t) => t.key.equals('installment_promissory_notes')))
+        .getSingleOrNull();
+    if (row == null || row.value.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(row.value);
+      if (decoded is! Map) return const {};
+      final result = <String, String>{};
+      for (final entry in decoded.entries) {
+        if (entry.value is Map) {
+          final override = (entry.value as Map)['statusOverride'];
+          if (override is String && override.isNotEmpty) {
+            result[entry.key.toString()] = override;
+          }
+        }
+      }
+      return result;
+    } catch (_) {
+      return const {};
+    }
+  }
+
   @override
   Future<StoreCapitalSnapshot> computeStoreCapitalSnapshot() async {
     final variants = await (_db.select(_db.productVariants)
@@ -423,17 +479,22 @@ class PartnersLocalDataSourceImpl implements PartnersLocalDataSource {
     final contracts = await (_db.select(_db.customerInstallments)
           ..where((ci) => ci.deletedAt.isNull()))
         .get();
+    final statusOverrides = await _loadInstallmentStatusOverrides();
     int activeInstallmentsRemaining = 0;
     int legalCaseInstallmentsRemaining = 0;
     for (final ci in contracts) {
       if (ci.remainingPiasters <= 0) continue;
-      if (ci.status == 'cancelled' ||
-          ci.status == 'written_off' ||
-          ci.status == 'cancelled_bad_debt' ||
-          ci.status == 'completed') {
+      final effectiveStatus =
+          (ci.status == 'legal_case' || ci.status == 'written_off')
+              ? ci.status
+              : (statusOverrides[ci.id] ?? ci.status);
+      if (effectiveStatus == 'cancelled' ||
+          effectiveStatus == 'written_off' ||
+          effectiveStatus == 'cancelled_bad_debt' ||
+          effectiveStatus == 'completed') {
         continue;
       }
-      if (ci.status == 'legal_case') {
+      if (effectiveStatus == 'legal_case') {
         legalCaseInstallmentsRemaining += ci.remainingPiasters;
       } else {
         activeInstallmentsRemaining += ci.remainingPiasters;

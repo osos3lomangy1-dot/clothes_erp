@@ -440,6 +440,7 @@ void main() {
 
     testWidgets('renders distinct badges for capital share and profit share when configured', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 800));
+      await ds.deletePartner('p_ui_1');
 
       // Save a partner with 40% capital share and 60% profit share
       await ds.savePartner(PartnerEntity(
