@@ -2384,8 +2384,10 @@ class _PartnersScreenState extends State<PartnersScreen> {
             ..loadData(from: _dateRange?.start, to: _dateRange?.end),
       child: Builder(
         builder: (context) {
-          return Scaffold(
-            backgroundColor: AppColors.surface,
+          return DefaultTabController(
+            length: 2,
+            child: Scaffold(
+              backgroundColor: AppColors.surface,
             appBar: AppBar(
               backgroundColor: Colors.white,
               elevation: 0,
@@ -2537,289 +2539,193 @@ class _PartnersScreenState extends State<PartnersScreen> {
                       ),
                     ),
                     const Divider(height: 1),
-
-                    // Profit and Shares Metrics
-                    Padding(
-                      padding: const EdgeInsets.all(16.0),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _buildMetricCard(
-                              title: 'إجمالي المبيعات',
-                              value:
-                                  '${Money(summary?.totalRevenue ?? 0).toDisplay()} ج.م',
-                              icon: Icons.monetization_on_rounded,
-                              color: Colors.green.shade700,
-                            ),
+                    Container(
+                      color: Colors.white,
+                      child: TabBar(
+                        labelColor: AppColors.primary,
+                        unselectedLabelColor: AppColors.onSurfaceVariant,
+                        indicatorColor: AppColors.primary,
+                        labelStyle: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13.5,
+                        ),
+                        tabs: const [
+                          Tab(
+                            key: Key('partners_tab_distribution'),
+                            text: 'الشركاء وتوزيع الأرباح',
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildMetricCard(
-                              title: 'تكلفة البضاعة',
-                              value:
-                                  '${Money(summary?.totalCost ?? 0).toDisplay()} ج.م',
-                              icon: Icons.inventory_2_outlined,
-                              color: Colors.orange.shade800,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildMetricCard(
-                              title: 'المصروفات التشغيلية',
-                              value:
-                                  '${Money(summary?.totalExpenses ?? 0).toDisplay()} ج.م',
-                              icon: Icons.outbox_rounded,
-                              color: AppColors.error,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildMetricCard(
-                              title: 'صافي الربح القابل للتوزيع',
-                              value: '${Money(netProfit).toDisplay()} ج.م',
-                              icon: Icons.account_balance_wallet_rounded,
-                              color: netProfit >= 0
-                                  ? AppColors.primary
-                                  : AppColors.error,
-                              isHighlighted: true,
-                            ),
+                          Tab(
+                            key: Key('partners_tab_capital'),
+                            text: 'رأس مال المحل والتفاصيل',
                           ),
                         ],
                       ),
                     ),
-
-                    // Profit Mode Toggle & Installment Collections Info
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.outlineVariant),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                ChoiceChip(
-                                  label: const Text(
-                                    'كاش وبطاقة فقط (تحفظي)',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  selected: !state.includeCollectedInstallments,
-                                  selectedColor: AppColors.primary.withValues(
-                                    alpha: 0.14,
-                                  ),
-                                  onSelected: (selected) {
-                                    if (selected &&
-                                        state.includeCollectedInstallments) {
-                                      context
-                                          .read<PartnersCubit>()
-                                          .toggleIncludeCollectedInstallments(
-                                            false,
-                                          );
-                                    }
-                                  },
-                                ),
-                                ChoiceChip(
-                                  label: const Text(
-                                    'شامل الربح المحصّل من التقسيط الجديد',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  selected: state.includeCollectedInstallments,
-                                  selectedColor: AppColors.success.withValues(
-                                    alpha: 0.14,
-                                  ),
-                                  onSelected: (selected) {
-                                    if (selected &&
-                                        !state.includeCollectedInstallments) {
-                                      context
-                                          .read<PartnersCubit>()
-                                          .toggleIncludeCollectedInstallments(
-                                            true,
-                                          );
-                                    }
-                                  },
-                                ),
-                                if (state.includeCollectedInstallments)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.success.withValues(
-                                        alpha: 0.1,
-                                      ),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      '+ الربح المحصّل من التقسيط الجديد: ${Money(summary?.installmentCollectedProfit ?? 0).toDisplay()} ج.م',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppColors.success,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              state.includeCollectedInstallments
-                                  ? 'يُضاف لصافي الربح فقط الجزء المحصّل نقداً من ربح عقود التقسيط الجديدة، مع خصم خسارة العقود المعدومة إن وجدت.'
-                                  : 'الوضع التحفظي يحسب مبيعات الكاش والبطاقة والصيانة المسلمة فقط دون إدخال أرباح التقسيط قبل تحصيلها.',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: AppColors.onSurfaceVariant,
-                              ),
-                            ),
-                            if ((summary?.legacyInstallmentCollections ?? 0) > 0)
+                    const Divider(height: 1),
+                    Expanded(
+                      child: TabBarView(
+                        children: [
+                          // ─── Tab 1: الشركاء وتوزيع الأرباح ───
+                          Column(
+                            children: [
                               Padding(
-                                padding: const EdgeInsets.only(top: 6),
-                                child: Text(
-                                  'تحصيل أقساط قديمة (عائد رأس مال في الدرج — ليس ربحاً): ${Money(summary!.legacyInstallmentCollections).toDisplay()} ج.م',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.secondary,
-                                  ),
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  14,
+                                  16,
+                                  10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: _buildMetricCard(
+                                        title: 'إجمالي المبيعات',
+                                        value:
+                                            '${Money(summary?.totalRevenue ?? 0).toDisplay()} ج.م',
+                                        icon: Icons.monetization_on_rounded,
+                                        color: Colors.green.shade700,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: _buildMetricCard(
+                                        title: 'تكلفة البضاعة',
+                                        value:
+                                            '${Money(summary?.totalCost ?? 0).toDisplay()} ج.م',
+                                        icon: Icons.inventory_2_outlined,
+                                        color: Colors.orange.shade800,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: _buildMetricCard(
+                                        title: 'المصروفات التشغيلية',
+                                        value:
+                                            '${Money(summary?.totalExpenses ?? 0).toDisplay()} ج.م',
+                                        icon: Icons.outbox_rounded,
+                                        color: AppColors.error,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: _buildMetricCard(
+                                        title: 'صافي الربح القابل للتوزيع',
+                                        value:
+                                            '${Money(netProfit).toDisplay()} ج.م',
+                                        icon: Icons
+                                            .account_balance_wallet_rounded,
+                                        color: netProfit >= 0
+                                            ? AppColors.primary
+                                            : AppColors.error,
+                                        isHighlighted: true,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                          ],
-                        ),
-                      ),
-                    ),
 
-                    // Capital Summary & Auto-Balance Bar
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.outlineVariant),
-                        ),
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 12,
-                          runSpacing: 8,
-                          children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.pie_chart_outline_rounded,
-                                  color: AppColors.primary,
-                                  size: 20,
+                              // Compact 1-row Profit Mode Strip
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  0,
+                                  16,
+                                  10,
                                 ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  'إجمالي رأس المال المسجل: ${Money(state.totalCapital).toDisplay()} ج.م',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13,
-                                    color: AppColors.onSurface,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: AppColors.outlineVariant,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Text(
+                                        'وضع ربح التقسيط:',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.onSurface,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      ChoiceChip(
+                                        key: const Key(
+                                          'profit_mode_conservative_chip',
+                                        ),
+                                        label: const Text(
+                                          'كاش وبطاقة فقط',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        selected:
+                                            !state.includeCollectedInstallments,
+                                        selectedColor: AppColors.primary
+                                            .withValues(alpha: 0.14),
+                                        onSelected: (selected) {
+                                          if (selected &&
+                                              state
+                                                  .includeCollectedInstallments) {
+                                            context
+                                                .read<PartnersCubit>()
+                                                .toggleIncludeCollectedInstallments(
+                                                  false,
+                                                );
+                                          }
+                                        },
+                                      ),
+                                      const SizedBox(width: 8),
+                                      ChoiceChip(
+                                        key: const Key(
+                                          'profit_mode_installments_chip',
+                                        ),
+                                        label: const Text(
+                                          'شامل الربح المحصّل من التقسيط',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        selected:
+                                            state.includeCollectedInstallments,
+                                        selectedColor: AppColors.success
+                                            .withValues(alpha: 0.14),
+                                        onSelected: (selected) {
+                                          if (selected &&
+                                              !state
+                                                  .includeCollectedInstallments) {
+                                            context
+                                                .read<PartnersCubit>()
+                                                .toggleIncludeCollectedInstallments(
+                                                  true,
+                                                );
+                                          }
+                                        },
+                                      ),
+                                      const Spacer(),
+                                      if (state.includeCollectedInstallments)
+                                        Text(
+                                          '+ ${Money(summary?.installmentCollectedProfit ?? 0).toDisplay()} ج.م',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.success,
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
-                              ],
-                            ),
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: AppColors.primary,
-                                side: BorderSide(color: AppColors.primary),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
                               ),
-                              onPressed: () =>
-                                  _openStoreCapitalSnapshotDialog(context, state),
-                              icon: const Icon(
-                                Icons.calculate_outlined,
-                                size: 18,
-                              ),
-                              label: const Text(
-                                'احسب قيمة المحل اليوم من المخزون والأقساط',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            if (state.savedCapitalSnapshot != null)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.primary.withValues(alpha: 0.08),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  'آخر تقييم معتمد (${state.savedCapitalSnapshot!.computedAt.toLocal().toString().split(' ')[0]}): ${Money(state.savedCapitalSnapshot!.totalCapital()).toDisplay()} ج.م',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: AppColors.primary,
-                                  ),
-                                ),
-                              ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F9),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: AppColors.outlineVariant,
-                                ),
-                              ),
-                              child: Text(
-                                'توزيع الحصص: ${state.totalPercentage.toStringAsFixed(1)}% من 100%',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color:
-                                      (state.totalPercentage >= 99.9 &&
-                                          state.totalPercentage <= 100.1)
-                                      ? AppColors.success
-                                      : AppColors.warning,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
 
-                    // Partners List
+                              // Partners List
                     Expanded(
                       child: state.status == PartnersStatus.loading
                           ? const Center(child: CircularProgressIndicator())
@@ -3142,37 +3048,90 @@ class _PartnersScreenState extends State<PartnersScreen> {
                                               ],
                                             ),
                                           ),
-                                          IconButton(
-                                            icon: Icon(
-                                              Icons.edit_outlined,
-                                              color: AppColors.primary,
-                                              size: 20,
-                                            ),
-                                            tooltip: 'تعديل الشريك',
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            onPressed: () => _openPartnerDialog(
-                                              context,
-                                              partner: partner,
-                                              currentTotalPercentage:
-                                                  state.totalPercentage,
-                                              existingPartners: state.partners,
+                                      // 2. Partner Actions Menu (⋮)
+                                      PopupMenuButton<String>(
+                                        key: Key(
+                                          'partner_actions_menu_${partner.id}',
+                                        ),
+                                        icon: const Icon(
+                                          Icons.more_vert_rounded,
+                                        ),
+                                        tooltip: 'خيارات الشريك',
+                                        onSelected: (action) {
+                                          switch (action) {
+                                            case 'edit':
+                                              _openPartnerDialog(
+                                                context,
+                                                partner: partner,
+                                                currentTotalPercentage:
+                                                    state.totalPercentage,
+                                                existingPartners:
+                                                    state.partners,
+                                              );
+                                              break;
+                                            case 'history':
+                                              _showFinancialHistoryDialog(
+                                                context,
+                                                partner,
+                                              );
+                                              break;
+                                            case 'delete':
+                                              _confirmDelete(context, partner);
+                                              break;
+                                          }
+                                        },
+                                        itemBuilder: (_) => const [
+                                          PopupMenuItem<String>(
+                                            value: 'edit',
+                                            child: ListTile(
+                                              dense: true,
+                                              contentPadding: EdgeInsets.zero,
+                                              leading: Icon(
+                                                Icons.edit_outlined,
+                                                size: 18,
+                                              ),
+                                              title: Text(
+                                                'تعديل بيانات الشريك',
+                                                style: TextStyle(fontSize: 13),
+                                              ),
                                             ),
                                           ),
-                                          IconButton(
-                                            icon: const Icon(
-                                              Icons.delete_outline_rounded,
-                                              color: AppColors.error,
-                                              size: 20,
-                                            ),
-                                            tooltip: 'حذف الشريك',
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            onPressed: () => _confirmDelete(
-                                              context,
-                                              partner,
+                                          PopupMenuItem<String>(
+                                            value: 'history',
+                                            child: ListTile(
+                                              dense: true,
+                                              contentPadding: EdgeInsets.zero,
+                                              leading: Icon(
+                                                Icons.history_rounded,
+                                                size: 18,
+                                              ),
+                                              title: Text(
+                                                'عرض سجل الحركات',
+                                                style: TextStyle(fontSize: 13),
+                                              ),
                                             ),
                                           ),
+                                          PopupMenuItem<String>(
+                                            value: 'delete',
+                                            child: ListTile(
+                                              dense: true,
+                                              contentPadding: EdgeInsets.zero,
+                                              leading: Icon(
+                                                Icons.delete_outline_rounded,
+                                                size: 18,
+                                                color: AppColors.error,
+                                              ),
+                                              title: Text(
+                                                'حذف الشريك',
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  color: AppColors.error,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                         ],
                                       ),
                                       const SizedBox(height: 10),
@@ -3706,19 +3665,17 @@ class _PartnersScreenState extends State<PartnersScreen> {
                                                     BorderRadius.circular(8),
                                               ),
                                             ),
-                                            onPressed: () =>
-                                                _openWithdrawalDialog(
-                                                  context,
-                                                  partner,
-                                                  partnerShare,
-                                                ),
+                                            onPressed: () => _openDepositDialog(
+                                              context,
+                                              partner,
+                                            ),
                                             icon: const Icon(
-                                              Icons.payments_outlined,
+                                              Icons.add_card_rounded,
                                               color: Colors.white,
                                               size: 16,
                                             ),
                                             label: const Text(
-                                              'صرف أرباح ومسحوبات',
+                                              'إيداع / تمويل',
                                               style: TextStyle(
                                                 color: Colors.white,
                                                 fontSize: 11,
@@ -3729,9 +3686,9 @@ class _PartnersScreenState extends State<PartnersScreen> {
                                           OutlinedButton.icon(
                                             style: OutlinedButton.styleFrom(
                                               foregroundColor:
-                                                  AppColors.onSurface,
-                                              side: const BorderSide(
-                                                color: AppColors.outlineVariant,
+                                                  AppColors.primary,
+                                              side: BorderSide(
+                                                color: AppColors.primary,
                                               ),
                                               padding:
                                                   const EdgeInsets.symmetric(
@@ -3743,16 +3700,18 @@ class _PartnersScreenState extends State<PartnersScreen> {
                                                     BorderRadius.circular(8),
                                               ),
                                             ),
-                                            onPressed: () => _openDepositDialog(
-                                              context,
-                                              partner,
-                                            ),
+                                            onPressed: () =>
+                                                _openWithdrawalDialog(
+                                                  context,
+                                                  partner,
+                                                  partnerShare,
+                                                ),
                                             icon: const Icon(
-                                              Icons.add_card_rounded,
+                                              Icons.payments_outlined,
                                               size: 16,
                                             ),
                                             label: const Text(
-                                              'تمويل ودفع من الجيب',
+                                              'سحب أرباح',
                                               style: TextStyle(
                                                 fontSize: 11,
                                                 fontWeight: FontWeight.bold,
@@ -3802,48 +3761,225 @@ class _PartnersScreenState extends State<PartnersScreen> {
                                                 ),
                                               ),
                                             ),
-                                          TextButton.icon(
-                                            style: TextButton.styleFrom(
-                                              foregroundColor:
-                                                  AppColors.onSurfaceVariant,
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 12,
-                                                    vertical: 10,
-                                                  ),
-                                              shape: RoundedRectangleBorder(
-                                                borderRadius:
-                                                    BorderRadius.circular(8),
-                                              ),
-                                            ),
-                                            onPressed: () =>
-                                                _showFinancialHistoryDialog(
-                                                  context,
-                                                  partner,
-                                                ),
-                                            icon: const Icon(
-                                              Icons.history_rounded,
-                                              size: 16,
-                                            ),
-                                            label: const Text(
-                                              'سجل الحركات',
-                                              style: TextStyle(fontSize: 11),
-                                            ),
-                                          ),
                                         ],
                                       ),
-                                    ],
-                                  ),
-                                );
-                              },
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
                             ),
+                            ],
+                          ),
+
+                          // ─── Tab 2: رأس مال المحل والتفاصيل ───
+                          _buildCapitalAndDetailsTab(context, state),
+                        ],
+                      ),
                     ),
                   ],
                 );
               },
             ),
+            ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildCapitalAndDetailsTab(
+    BuildContext context,
+    PartnersState state,
+  ) {
+    final summary = state.profitSummary;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Card(
+            key: const Key('store_capital_snapshot_card'),
+            elevation: 0,
+            color: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: const BorderSide(color: AppColors.outlineVariant),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.store_mall_directory_rounded,
+                            color: AppColors.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          const Text(
+                            'صورة رأس مال المحل الإجمالي',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ],
+                      ),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.primary,
+                          side: BorderSide(color: AppColors.primary),
+                        ),
+                        onPressed: () =>
+                            _openStoreCapitalSnapshotDialog(context, state),
+                        icon: const Icon(Icons.calculate_outlined, size: 18),
+                        label: const Text(
+                          'احسب قيمة المحل اليوم من المخزون والأقساط',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      Chip(
+                        label: Text(
+                          'إجمالي رأس المال المسجل: ${Money(state.totalCapital).toDisplay()} ج.م',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      Chip(
+                        label: Text(
+                          'توزيع الحصص: ${state.totalPercentage.toStringAsFixed(1)}% من 100%',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color:
+                                (state.totalPercentage >= 99.9 &&
+                                    state.totalPercentage <= 100.1)
+                                ? AppColors.success
+                                : AppColors.warning,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (state.savedCapitalSnapshot != null) ...[
+                    const Divider(height: 20),
+                    _snapshotRow(
+                      '1. البضاعة (قيمة المخزون بالتكلفة)',
+                      '${Money(state.savedCapitalSnapshot!.inventoryCostValue).toDisplay()} ج.م',
+                      AppColors.primary,
+                    ),
+                    _snapshotRow(
+                      '2. الخزينة (صافي حركات الخزينة)',
+                      '${Money(state.savedCapitalSnapshot!.cashTreasuryNet).toDisplay()} ج.م',
+                      AppColors.secondary,
+                    ),
+                    _snapshotRow(
+                      '3. الأقساط المتبقية (السارية والمتأخرة)',
+                      '${Money(state.savedCapitalSnapshot!.activeInstallmentsRemaining).toDisplay()} ج.م',
+                      AppColors.success,
+                    ),
+                    _snapshotRow(
+                      '4. عقود القضايا المتعثرة (منفصلة)',
+                      '${Money(state.savedCapitalSnapshot!.legalCaseInstallmentsRemaining).toDisplay()} ج.م',
+                      AppColors.warning,
+                    ),
+                    _snapshotRow(
+                      '5. ديون الموردين (تُخصم)',
+                      '- ${Money(state.savedCapitalSnapshot!.suppliersBalance).toDisplay()} ج.م',
+                      AppColors.error,
+                    ),
+                    const Divider(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'الصافي المعتمد (${state.savedCapitalSnapshot!.computedAt.toLocal().toString().split(' ')[0]})',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                        ),
+                        Text(
+                          '${Money(state.savedCapitalSnapshot!.totalCapital()).toDisplay()} ج.م',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      'اضغط «احسب قيمة المحل اليوم من المخزون والأقساط» لحساب البضاعة والخزينة والأقساط وديون الموردين واعتماد اللقطة.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            elevation: 0,
+            color: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: const BorderSide(color: AppColors.outlineVariant),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'تفاصيل أرباح وتحصيلات التقسيط في الفترة',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                  const SizedBox(height: 10),
+                  _snapshotRow(
+                    'الوضع المفعّل حالياً',
+                    state.includeCollectedInstallments
+                        ? 'شامل الربح المحصّل من التقسيط الجديد'
+                        : 'كاش وبطاقة فقط (تحفظي)',
+                    AppColors.primary,
+                  ),
+                  _snapshotRow(
+                    'الربح المحصّل من عقود التقسيط الجديدة',
+                    '${Money(summary?.installmentCollectedProfit ?? 0).toDisplay()} ج.م',
+                    AppColors.success,
+                  ),
+                  _snapshotRow(
+                    'تحصيل أقساط قديمة (عائد رأس مال في الدرج — ليس ربحاً)',
+                    '${Money(summary?.legacyInstallmentCollections ?? 0).toDisplay()} ج.م',
+                    AppColors.secondary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

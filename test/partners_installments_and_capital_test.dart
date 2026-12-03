@@ -1,8 +1,23 @@
 import 'package:clothes_erp/core/database/app_database.dart';
+import 'package:clothes_erp/core/features/feature_gate.dart';
 import 'package:clothes_erp/features/partners/data/datasources/partners_local_data_source.dart';
+import 'package:clothes_erp/features/partners/data/repositories/partner_repository_impl.dart';
+import 'package:clothes_erp/features/partners/domain/entities/partner_entity.dart';
+import 'package:clothes_erp/features/partners/domain/repositories/partner_repository.dart';
+import 'package:clothes_erp/features/partners/presentation/cubits/partners_cubit.dart';
+import 'package:clothes_erp/features/partners/presentation/screens/partners_screen.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+
+class _FakeFeatureGate implements FeatureGate {
+  @override
+  Future<bool> isEnabled(String key) async => true;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   late AppDatabase db;
@@ -451,6 +466,77 @@ void main() {
       final loaded = await ds.getSavedCapitalSnapshot();
       expect(loaded, isNotNull);
       expect(loaded!.totalCapital(withLegalCases: false), 38000);
+    },
+  );
+
+  testWidgets(
+    'PartnersScreen renders 2 tabs, moves capital snapshot card to Tab 2, and persists includeCollectedInstallments preference',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final sl = GetIt.instance;
+      await sl.reset();
+      addTearDown(sl.reset);
+
+      final repo = PartnerRepositoryImpl(ds, _FakeFeatureGate());
+      sl.registerSingleton<PartnerRepository>(repo);
+      sl.registerFactory<PartnersCubit>(() => PartnersCubit(repo));
+
+      await ds.savePartner(
+        PartnerEntity(
+          id: 'p_ui_1',
+          name: 'شريك الاختبار',
+          percentage: 50,
+          capital: 1000000,
+          createdAt: DateTime(2026, 12, 1),
+        ),
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Directionality(
+            textDirection: TextDirection.rtl,
+            child: PartnersScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Both tabs exist; Tab 1 is visible and capital card is in Tab 2
+      expect(find.byKey(const Key('partners_tab_distribution')), findsOneWidget);
+      expect(find.byKey(const Key('partners_tab_capital')), findsOneWidget);
+      expect(find.text('شريك الاختبار'), findsOneWidget);
+      expect(find.byKey(const Key('partner_actions_menu_p_ui_1')), findsOneWidget);
+      expect(find.byKey(const Key('store_capital_snapshot_card')), findsNothing);
+
+      // Toggle profit mode to includeCollectedInstallments = true & verify persistence
+      await tester.tap(find.byKey(const Key('profit_mode_installments_chip')));
+      await tester.pumpAndSettle();
+      expect(await ds.getIncludeInstallmentProfitSetting(), isTrue);
+
+      // Switch to Tab 2 and verify store capital snapshot card is shown
+      await tester.tap(find.byKey(const Key('partners_tab_capital')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('store_capital_snapshot_card')), findsOneWidget);
+      expect(find.text('صورة رأس مال المحل الإجمالي'), findsOneWidget);
+
+      // Re-mount fresh PartnersScreen & PartnersCubit -> persisted preference loads as true
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          home: const Directionality(
+            textDirection: TextDirection.rtl,
+            child: PartnersScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final chip = tester.widget<ChoiceChip>(
+        find.byKey(const Key('profit_mode_installments_chip')),
+      );
+      expect(chip.selected, isTrue);
     },
   );
 }
