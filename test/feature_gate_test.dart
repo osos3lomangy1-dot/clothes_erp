@@ -279,5 +279,39 @@ void main() {
       expect(rows.isNotEmpty, true);
       expect(rows.last.operation, 'upsert');
     });
+
+    test('all non-core features have non-empty clear descriptions', () {
+      final nonCore = FeatureKeys.definitions.where((d) => !d.coreAlwaysEnabled).toList();
+      expect(nonCore, isNotEmpty);
+      for (final def in nonCore) {
+        expect(
+          def.description.trim().isNotEmpty,
+          isTrue,
+          reason: 'Feature ${def.key} must have a non-empty Arabic description',
+        );
+      }
+      for (final key in const [
+        FeatureKeys.blindShiftClosing,
+        FeatureKeys.splitPayment,
+        FeatureKeys.holdBills,
+        FeatureKeys.lowStockAlerts,
+        FeatureKeys.whatsappDirect,
+        FeatureKeys.consolidatedBatches,
+        FeatureKeys.productTimestamps,
+        FeatureKeys.telegramBot,
+        FeatureKeys.installments,
+        FeatureKeys.partners,
+        FeatureKeys.creditSales,
+        FeatureKeys.wholesalePricing,
+        FeatureKeys.loyalty,
+        FeatureKeys.promotions,
+        FeatureKeys.preOrders,
+        FeatureKeys.delivery,
+      ]) {
+        final def = FeatureKeys.byKey[key];
+        expect(def, isNotNull);
+        expect(def!.description.trim().isNotEmpty, isTrue);
+      }
+    });
   });
 }

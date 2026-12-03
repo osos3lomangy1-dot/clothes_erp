@@ -344,5 +344,64 @@ void main() {
       expect(find.byKey(const Key('settings_reset_defaults_btn')), findsNothing);
       expect(find.byKey(const Key('settings_shortcuts_help_btn')), findsNothing);
     });
+
+    testWidgets('9. Displays FeatureDefinition descriptions and Quick Setup Wizard button/dialog', (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(buildTestScreen());
+      await tester.pumpAndSettle();
+
+      // Module 0 is expanded by default and renders canonical FeatureGate description
+      expect(
+        find.text(FeatureKeys.byKey[FeatureKeys.wholesalePricing]!.description),
+        findsOneWidget,
+      );
+
+      // Search matches feature description and shows it in results
+      await tester.enterText(find.byKey(const Key('settings_search_field')), 'تلاعب');
+      await tester.pumpAndSettle();
+      expect(
+        find.text(FeatureKeys.byKey[FeatureKeys.blindShiftClosing]!.description),
+        findsWidgets,
+      );
+      await tester.tap(find.byKey(const Key('settings_clear_search_btn')));
+      await tester.pumpAndSettle();
+
+      // Quick Setup Wizard button is visible in Features Hub
+      final wizardBtn = find.byKey(const Key('open_quick_setup_wizard_btn'));
+      expect(wizardBtn, findsOneWidget);
+      await tester.tap(wizardBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('معالج تهيئة المتجر السريع'), findsWidgets);
+      expect(find.text('أ) المزايا التجارية والأقسام'), findsOneWidget);
+      expect(find.text('ب) المزايا الداخلية والرقابية'), findsOneWidget);
+      expect(
+        find.text(FeatureKeys.byKey[FeatureKeys.partners]!.description),
+        findsOneWidget,
+      );
+
+      // Toggle partners and blindShiftClosing in wizard dialog and save
+      final partnersSwitch = find.byKey(const Key('wizard_feature_partners'));
+      await tester.ensureVisible(partnersSwitch);
+      await tester.tap(partnersSwitch);
+      await tester.pump();
+
+      final blindSwitch = find.byKey(const Key('wizard_feature_blindShiftClosing'));
+      await tester.ensureVisible(blindSwitch);
+      await tester.tap(blindSwitch);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('quick_setup_wizard_save_btn')));
+      await tester.pumpAndSettle();
+
+      expect(settingsCubit.state.features[FeatureKeys.partners], isTrue);
+      expect(settingsCubit.state.features[FeatureKeys.blindShiftClosing], isTrue);
+    });
   });
 }

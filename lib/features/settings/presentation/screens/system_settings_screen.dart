@@ -769,6 +769,8 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
 
                         // ─── لوحة التحكم الشاملة في المزايا (Master Modular Feature Hub) ───
                         if (currentCat == 'features') ...[
+                          _buildQuickSetupWizardBanner(state, userId),
+                          const SizedBox(height: 14),
                           _buildIndustryPresetsStrip(state, userId),
                           const SizedBox(height: 20),
                           _buildMasterFeatureModules(state, userId),
@@ -1612,7 +1614,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
     final matchedFeatures = FeatureKeys.definitions.where((def) {
       final breadcrumb = _getFeatureModuleBreadcrumb(def.key);
       return ArabicTextHelper.matchesFlexibleTokens(
-        '${def.label} ${def.key} $breadcrumb',
+        '${def.label} ${def.description} ${def.key} $breadcrumb',
         query,
       );
     }).toList();
@@ -1767,6 +1769,17 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
                                 color: Color(0xFF0F172A),
                               ),
                             ),
+                            if (def.description.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                def.description,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: Color(0xFF475569),
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 2),
                             Text(
                               'رمز الميزة: ${def.key}${def.coreAlwaysEnabled ? " (ميزة أساسية)" : ""}',
@@ -2193,6 +2206,128 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
     );
   }
 
+  String _featureDescription(String featureKey, [String fallback = '']) {
+    final desc = FeatureKeys.byKey[featureKey]?.description ?? '';
+    return desc.isNotEmpty ? desc : fallback;
+  }
+
+  Widget _buildQuickSetupWizardBanner(SettingsState state, String userId) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.outlineVariant),
+            ),
+            child: Icon(Icons.auto_fix_high_rounded, size: 20, color: AppColors.primary),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'مراجعة سريعة لقالب النشاط والمزايا التجارية والداخلية',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                SizedBox(height: 2),
+                Text(
+                  'أعد ضبط الأقسام التجارية والرقابية بشرح مفصل دون المساس ببيانات العملاء أو الفواتير أو الحسابات.',
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          OutlinedButton.icon(
+            key: const Key('open_quick_setup_wizard_btn'),
+            onPressed: () => _openQuickSetupWizardDialog(context, state, userId),
+            icon: Icon(Icons.tune_rounded, size: 17, color: AppColors.primary),
+            label: Text(
+              'معالج تهيئة المتجر السريع',
+              style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.primary),
+            ),
+            style: OutlinedButton.styleFrom(
+              side: BorderSide(color: AppColors.primary),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openQuickSetupWizardDialog(
+    BuildContext context,
+    SettingsState state,
+    String userId,
+  ) async {
+    final settingsCubit = context.read<SettingsCubit>();
+    StorePreset initialPreset = StorePreset.fashion;
+    if (getIt.isRegistered<FeatureGate>()) {
+      final gate = getIt<FeatureGate>();
+      final savedCode = await gate.getMeta('store.preset');
+      if (savedCode != null) {
+        initialPreset = StorePreset.values.firstWhere(
+          (p) => p.code == savedCode,
+          orElse: () => StorePreset.fashion,
+        );
+      }
+    }
+    if (!context.mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => _QuickSetupWizardDialog(
+        initialPreset: initialPreset,
+        initialFeatures: Map<String, bool>.from(state.features),
+        onSave: (selectedPreset, applyPresetActivities, updatedFeatures) async {
+          if (applyPresetActivities &&
+              getIt.isRegistered<FeatureGate>() &&
+              getIt.isRegistered<ActivitySettingsService>()) {
+            await StorePresetsEngine.applyPreset(
+              preset: selectedPreset,
+              featureGate: getIt<FeatureGate>(),
+              activityService: getIt<ActivitySettingsService>(),
+              userId: userId,
+            );
+          }
+
+          final orderedEnable = <String>[
+            for (final def in FeatureKeys.definitions)
+              if (!def.coreAlwaysEnabled && (updatedFeatures[def.key] ?? false))
+                def.key,
+          ];
+          final orderedDisable = <String>[
+            for (final def in FeatureKeys.definitions.reversed)
+              if (!def.coreAlwaysEnabled && !(updatedFeatures[def.key] ?? false))
+                def.key,
+          ];
+          for (final key in orderedEnable) {
+            await settingsCubit.toggleFeature(key, true, userId);
+          }
+          for (final key in orderedDisable) {
+            await settingsCubit.toggleFeature(key, false, userId);
+          }
+        },
+      ),
+    );
+  }
+
   Widget _buildIndustryPresetsStrip(SettingsState state, String userId) {
     final currentFeatures = state.features;
     return Container(
@@ -2518,7 +2653,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
       children: [
         _buildFeatureItem(
           title: 'شاشة الكاشير ونقطة البيع',
-          description: 'المحرك الأساسي لعمليات البيع، مسح الباركود، الفواتير الفورية، والطباعة',
+          description: _featureDescription(FeatureKeys.pos),
           isCore: true,
           isEnabled: true,
         ),
@@ -2526,7 +2661,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_wholesale_pricing_toggle'),
           title: 'البيع بسعر القطاعي والجملة',
-          description: 'تمكين زر التبديل السريع بين سعر القطاعي وسعر الجملة مباشرة على شاشة الكاشير',
+          description: _featureDescription(FeatureKeys.wholesalePricing),
           isCore: false,
           isEnabled: wholesale,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.wholesalePricing, v, userId),
@@ -2535,7 +2670,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_split_payment_toggle'),
           title: 'الدفع المجزأ',
-          description: 'السماح بسداد الفاتورة الواحدة بجزء نقدي بالدرج وجزء بطاقة بنكية أو محفظة إلكترونية',
+          description: _featureDescription(FeatureKeys.splitPayment),
           isCore: false,
           isEnabled: split,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.splitPayment, v, userId),
@@ -2544,7 +2679,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_credit_sales_toggle'),
           title: 'البيع الآجل والشكك',
-          description: 'تمكين خيار "أجل / متبقي" وترحيل المبالغ المتبقية كديون في كشف حساب العميل',
+          description: _featureDescription(FeatureKeys.creditSales),
           dependencyInfo: 'يعتمد على: العملاء',
           isCore: false,
           isEnabled: credit,
@@ -2554,7 +2689,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_hold_bills_toggle'),
           title: 'فواتير متعددة وتعليق الفاتورة',
-          description: 'إتاحة شريط تبويبات الفواتير لتعليق فاتورة وخدمة عميل آخر في الطابور دون فقد البيانات',
+          description: _featureDescription(FeatureKeys.holdBills),
           isCore: false,
           isEnabled: hold,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.holdBills, v, userId),
@@ -2563,7 +2698,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_promotions_toggle'),
           title: 'العروض والخصومات الترويجية',
-          description: 'تفعيل إنشاء عروض الخصم المباشر، باقات الشراء، والخصومات المئوية المؤقتة',
+          description: _featureDescription(FeatureKeys.promotions),
           isCore: false,
           isEnabled: promo,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.promotions, v, userId),
@@ -2572,7 +2707,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_loyalty_toggle'),
           title: 'برنامج ولاء ونقاط العملاء',
-          description: 'احتساب نقاط مكافآت للمشتريات واستبدالها برصيد أو خصومات في الفواتير القادمة',
+          description: _featureDescription(FeatureKeys.loyalty),
           dependencyInfo: 'يعتمد على: العملاء',
           isCore: false,
           isEnabled: loyalty,
@@ -2582,7 +2717,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_installments_master_toggle'),
           title: 'نظام البيع بالتقسيط وإيصالات الأمانة',
-          description: 'تمكين البيع بنظام الأقساط الشهرية، احتساب المرابحة، جدولة السداد، وإيصالات الأمانة والتحصيل القضائي',
+          description: _featureDescription(FeatureKeys.installments),
           dependencyInfo: 'يعتمد على: العملاء',
           isCore: false,
           isEnabled: installments,
@@ -2615,14 +2750,14 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
       children: [
         _buildFeatureItem(
           title: 'إدارة المخزون ودليل المنتجات',
-          description: 'المحرك الأساسي لبطاقات الأصناف، الأقسام، المقاسات والألوان، وأسعار التكلفة والبيع',
+          description: _featureDescription(FeatureKeys.inventory),
           isCore: true,
           isEnabled: true,
         ),
         Divider(height: 16, color: AppColors.outlineVariant),
         _buildFeatureItem(
           title: 'سجل حركات المخزن والتدقيق المخزني',
-          description: 'تتبع حركات الإدخال، الصرف، التسوية، الجرد الدوري، وتاريخ كل حركة بالوقت والمسؤول',
+          description: _featureDescription(FeatureKeys.inventoryLogs),
           isCore: true,
           isEnabled: true,
         ),
@@ -2630,7 +2765,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_purchases_toggle'),
           title: 'إدارة المشتريات وفواتير الشراء',
-          description: 'تسجيل فواتير الشراء الواردة، تكلفة الأصناف، وتحديث أرصدة المخازن آلياً',
+          description: _featureDescription(FeatureKeys.purchases),
           isCore: false,
           isEnabled: purchases,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.purchases, v, userId),
@@ -2639,7 +2774,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_suppliers_toggle'),
           title: 'دليل الموردين وحسابات التوريد',
-          description: 'إدارة سجلات الموردين، متابعة الديون المستحقة، ودفعات فواتير التوريد',
+          description: _featureDescription(FeatureKeys.suppliers),
           dependencyInfo: 'يعتمد على: المشتريات',
           isCore: false,
           isEnabled: suppliers,
@@ -2649,7 +2784,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_low_stock_alerts_toggle'),
           title: 'تنبيهات النواقص والحد الأدنى للمخزون',
-          description: 'إبراز الأصناف التي أوشكت على النفاد وإظهار مؤشرات تنبيه في الكروت وشريط الإشعارات',
+          description: _featureDescription(FeatureKeys.lowStockAlerts),
           isCore: false,
           isEnabled: lowStock,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.lowStockAlerts, v, userId),
@@ -2658,7 +2793,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_product_timestamps_toggle'),
           title: 'عرض تواريخ التعديل والإنشاء على كروت المنتجات',
-          description: 'إظهار سطر التوثيق الرمادي الهادئ (أُضيف: ... • آخر تعديل: ...) أسفل بطاقات المنتجات',
+          description: _featureDescription(FeatureKeys.productTimestamps),
           isCore: false,
           isEnabled: timestamps,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.productTimestamps, v, userId),
@@ -2739,7 +2874,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_delivery_toggle'),
           title: 'إدارة وتتبع الدليفري والطيارين',
-          description: 'تمكين شاشات أوردرات التوصيل، حساب رسوم الشحن، وتعيين الطيارين في نقطة البيع والقائمة',
+          description: _featureDescription(FeatureKeys.delivery),
           isCore: false,
           isEnabled: delivery,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.delivery, v, userId),
@@ -2748,7 +2883,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_pre_orders_toggle'),
           title: 'موديول الحجز المسبق والطلبات الخاصة',
-          description: 'إدارة طلبات الاستيراد والحجز المسبق، تسجيل العربونات، وتتبع حالة وصول الشحنات',
+          description: _featureDescription(FeatureKeys.preOrders),
           isCore: false,
           isEnabled: preOrders,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.preOrders, v, userId),
@@ -2757,7 +2892,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_consolidated_batches_toggle'),
           title: 'الشحنات المجمعة وتوزيع الشحن',
-          description: 'تمكين دورة شحن الكراتين المجمعة وتوزيع تكلفة الشحن على بنود العملاء بحسابات مرنة عادلة',
+          description: _featureDescription(FeatureKeys.consolidatedBatches),
           dependencyInfo: 'يعتمد على: الحجز المسبق',
           isCore: false,
           isEnabled: consolidated,
@@ -2767,7 +2902,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_telegram_bot_toggle'),
           title: 'سحب رسائل تيليجرام التلقائي',
-          description: 'الاستقبال الآلي للرسائل وحجوزات العملاء من جروبات وقنوات تيليجرام وتحويلها لأوردرات بضغطة زر',
+          description: _featureDescription(FeatureKeys.telegramBot),
           dependencyInfo: 'يعتمد على: الحجز المسبق',
           isCore: false,
           isEnabled: telegram,
@@ -2777,7 +2912,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_whatsapp_direct_toggle'),
           title: 'تنبيهات وتحديثات العملاء عبر واتساب',
-          description: 'أزرار مراسلة فورية للعميل برقم التتبع وتنبيهه عند وصول الشحنة للمحل واستحقاق المتبقي',
+          description: _featureDescription(FeatureKeys.whatsappDirect),
           dependencyInfo: 'يعتمد على: الحجز المسبق',
           isCore: false,
           isEnabled: whatsapp,
@@ -2814,7 +2949,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_shifts_toggle'),
           title: 'إدارة الورديات وتقفيل الكاشير',
-          description: 'إلزام الكاشير بفتح وردية وتحديد العهدة الافتتاحية وجرد الدرج النقدي عند تقفيل الوردية',
+          description: _featureDescription(FeatureKeys.shifts),
           isCore: false,
           isEnabled: shifts,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.shifts, v, userId),
@@ -2823,7 +2958,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_blind_shift_closing_toggle'),
           title: 'الجرد الأعمى عند تقفيل الوردية',
-          description: 'إخفاء الرصيد المتوقع للدرج وإلزام الكاشير بعدّ النقدية يدوياً لمنع التلاعب وتوليد تقرير العجز/الزيادة للمدير فقط',
+          description: _featureDescription(FeatureKeys.blindShiftClosing),
           dependencyInfo: 'يعتمد على: الورديات',
           isCore: false,
           isEnabled: blindShift,
@@ -2833,7 +2968,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_drawer_petty_cash_toggle'),
           title: 'حركات الدرج النقدية (مصروفات نثرية / إيداع)',
-          description: 'تمكين أزرار السحب والإيداع السريع للنقدية من درج الكاشير أثناء الوردية مع تدوين السبب',
+          description: _featureDescription(FeatureKeys.drawerPettyCash),
           dependencyInfo: 'يعتمد على: الورديات',
           isCore: false,
           isEnabled: drawer,
@@ -2843,7 +2978,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_expenses_toggle'),
           title: 'المصروفات اليومية وسجل النثريات',
-          description: 'تسجيل بنود المصروفات التشغيلية اليومية والإيجارات والفواتير وخصمها من الخزينة العامة',
+          description: _featureDescription(FeatureKeys.expenses),
           isCore: false,
           isEnabled: expenses,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.expenses, v, userId),
@@ -2852,7 +2987,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_reports_toggle'),
           title: 'التقارير المالية والتحليلية',
-          description: 'لوحات مؤشرات الأداء، الأرباح، تقارير الضرائب، وحركة المبيعات والمنتجات الأكثر مبيعاً',
+          description: _featureDescription(FeatureKeys.reports),
           isCore: false,
           isEnabled: reports,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.reports, v, userId),
@@ -2861,7 +2996,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_partners_toggle'),
           title: 'حسابات الشركاء وتوزيع الأرباح',
-          description: 'إدارة حصص الشركاء ورؤوس الأموال، تسجيل المسحوبات، وتوزيع الأرباح الصافية',
+          description: _featureDescription(FeatureKeys.partners),
           isCore: false,
           isEnabled: partners,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.partners, v, userId),
@@ -2892,7 +3027,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_employees_toggle'),
           title: 'شؤون الموظفين وفريق العمل',
-          description: 'إدارة ملفات الموظفين، ساعات العمل، والصلاحيات الوظيفية',
+          description: _featureDescription(FeatureKeys.employees),
           isCore: false,
           isEnabled: employees,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.employees, v, userId),
@@ -2901,7 +3036,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_payroll_toggle'),
           title: 'مسير الرواتب والمستحقات',
-          description: 'احتساب الرواتب الشهرية، الخصومات، البدلات، والمكافآت وترحيلها للخزينة',
+          description: _featureDescription(FeatureKeys.payroll),
           dependencyInfo: 'يعتمد على: الموظفون',
           isCore: false,
           isEnabled: payroll,
@@ -2911,7 +3046,7 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
         _buildFeatureItem(
           key: const Key('feature_manager_pin_protection_toggle'),
           title: 'طلب الرقم السري للمدير عند الخصم أو المرتجع',
-          description: 'قفل عمليات الخصم العالي أو إلغاء واسترجاع الفواتير بطلب PIN المدير لمنع تلاعب الكاشير',
+          description: _featureDescription(FeatureKeys.managerPinProtection),
           isCore: false,
           isEnabled: pinProtection,
           onChanged: (v) => _toggleFeature(context, FeatureKeys.managerPinProtection, v, userId),
@@ -7568,6 +7703,343 @@ class _SuperAdminLockCardState extends State<_SuperAdminLockCard> {
           child: Text(_isLocked ? 'إلغاء القفل' : 'تفعيل القفل'),
         ),
       ),
+    );
+  }
+}
+
+class _QuickSetupWizardDialog extends StatefulWidget {
+  final StorePreset initialPreset;
+  final Map<String, bool> initialFeatures;
+  final Future<void> Function(
+    StorePreset preset,
+    bool applyPresetActivities,
+    Map<String, bool> features,
+  ) onSave;
+
+  const _QuickSetupWizardDialog({
+    required this.initialPreset,
+    required this.initialFeatures,
+    required this.onSave,
+  });
+
+  @override
+  State<_QuickSetupWizardDialog> createState() =>
+      _QuickSetupWizardDialogState();
+}
+
+class _QuickSetupWizardDialogState extends State<_QuickSetupWizardDialog> {
+  static const List<String> _commercialKeys = [
+    FeatureKeys.installments,
+    FeatureKeys.partners,
+    FeatureKeys.purchases,
+    FeatureKeys.suppliers,
+    FeatureKeys.shifts,
+    FeatureKeys.expenses,
+    FeatureKeys.creditSales,
+    FeatureKeys.wholesalePricing,
+    FeatureKeys.loyalty,
+    FeatureKeys.promotions,
+    FeatureKeys.preOrders,
+    FeatureKeys.delivery,
+  ];
+
+  static const List<String> _internalKeys = [
+    FeatureKeys.blindShiftClosing,
+    FeatureKeys.splitPayment,
+    FeatureKeys.holdBills,
+    FeatureKeys.lowStockAlerts,
+    FeatureKeys.whatsappDirect,
+    FeatureKeys.consolidatedBatches,
+    FeatureKeys.productTimestamps,
+    FeatureKeys.telegramBot,
+  ];
+
+  late StorePreset _selectedPreset = widget.initialPreset;
+  late final Map<String, bool> _features = {
+    for (final def in FeatureKeys.definitions)
+      if (!def.coreAlwaysEnabled)
+        def.key: widget.initialFeatures[def.key] ?? def.defaultEnabled,
+  };
+  bool _applyPresetActivities = false;
+  bool _isSaving = false;
+
+  void _selectPreset(StorePreset preset) {
+    setState(() {
+      _selectedPreset = preset;
+      _applyPresetActivities = true;
+      for (final def in FeatureKeys.definitions) {
+        if (!def.coreAlwaysEnabled) {
+          _features[def.key] = def.defaultEnabled;
+        }
+      }
+      _features[FeatureKeys.delivery] =
+          (preset == StorePreset.hospitality || preset == StorePreset.fashion);
+      _features[FeatureKeys.installments] = preset.enableInstallments;
+      _features[FeatureKeys.preOrders] = false;
+      _features[FeatureKeys.mobileImeiUsed] =
+          (preset == StorePreset.electronics);
+    });
+  }
+
+  void _toggleFeature(String key, bool val) {
+    setState(() {
+      _features[key] = val;
+      if (val) {
+        final def = FeatureKeys.byKey[key];
+        if (def != null) {
+          for (final dep in def.dependencies) {
+            if (_features.containsKey(dep)) {
+              _features[dep] = true;
+            }
+          }
+        }
+      } else {
+        for (final other in FeatureKeys.definitions) {
+          if (!other.coreAlwaysEnabled && other.dependencies.contains(key)) {
+            _features[other.key] = false;
+          }
+        }
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 740, maxHeight: 680),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.outlineVariant),
+                    ),
+                    child: Icon(
+                      Icons.auto_fix_high_rounded,
+                      color: AppColors.primary,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'معالج تهيئة المتجر السريع',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'إعادة ضبط القالب والمزايا التجارية والداخلية دون المساس ببيانات العملاء أو الفواتير أو الحسابات.',
+                          style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Divider(height: 1, color: AppColors.outlineVariant),
+              const SizedBox(height: 12),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '1) قالب النشاط التجاري:',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final preset in StorePreset.onboardingPresets)
+                            ChoiceChip(
+                              key: Key('wizard_preset_${preset.code}'),
+                              avatar: Icon(preset.icon, size: 16),
+                              label: Text(preset.title),
+                              selected: _selectedPreset == preset,
+                              onSelected: (_) => _selectPreset(preset),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      _buildWizardGroup(
+                        title: 'أ) المزايا التجارية والأقسام',
+                        keys: _commercialKeys,
+                      ),
+                      const SizedBox(height: 16),
+                      _buildWizardGroup(
+                        title: 'ب) المزايا الداخلية والرقابية',
+                        keys: _internalKeys,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Divider(height: 1, color: AppColors.outlineVariant),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'تبقى كافة الفواتير والعملاء والحسابات كما هي دون أي تغيير.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+                    child: const Text('إلغاء'),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    key: const Key('quick_setup_wizard_save_btn'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 11,
+                      ),
+                    ),
+                    onPressed: _isSaving
+                        ? null
+                        : () async {
+                            setState(() => _isSaving = true);
+                            final messenger = ScaffoldMessenger.of(context);
+                            final navigator = Navigator.of(context);
+                            await widget.onSave(
+                              _selectedPreset,
+                              _applyPresetActivities,
+                              _features,
+                            );
+                            if (mounted) {
+                              navigator.pop();
+                              messenger.showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'تم حفظ إعدادات معالج المتجر السريع بنجاح',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                    icon: const Icon(Icons.check_rounded, size: 18),
+                    label: Text(
+                      _isSaving ? 'جاري الحفظ...' : 'حفظ وتطبيق',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWizardGroup({
+    required String title,
+    required List<String> keys,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: AppColors.primary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (int i = 0; i < keys.length; i++) ...[
+            if (FeatureKeys.byKey[keys[i]] != null) ...[
+              _buildWizardFeatureRow(FeatureKeys.byKey[keys[i]]!),
+              if (i < keys.length - 1)
+                Divider(height: 12, color: AppColors.outlineVariant),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWizardFeatureRow(FeatureDefinition def) {
+    final enabled = _features[def.key] ?? def.defaultEnabled;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                def.label,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              if (def.description.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  def.description,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Switch(
+          key: Key('wizard_feature_${def.key}'),
+          value: enabled,
+          onChanged: (v) => _toggleFeature(def.key, v),
+          activeThumbColor: AppColors.primary,
+        ),
+      ],
     );
   }
 }

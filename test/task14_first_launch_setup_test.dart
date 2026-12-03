@@ -15,6 +15,7 @@ import 'package:clothes_erp/features/auth/domain/usecases/get_auth_status_usecas
 import 'package:clothes_erp/features/auth/domain/usecases/login_usecase.dart';
 import 'package:clothes_erp/features/auth/domain/usecases/logout_usecase.dart';
 import 'package:clothes_erp/features/auth/presentation/cubits/auth_cubit.dart';
+import 'package:clothes_erp/features/installments/data/services/installment_automation_settings_service.dart';
 import 'package:clothes_erp/features/invoices/data/services/receipt_settings_service.dart';
 import 'package:clothes_erp/features/onboarding/presentation/screens/first_launch_setup_screen.dart';
 import 'package:clothes_erp/features/products/domain/entities/activity_type.dart';
@@ -341,5 +342,93 @@ void main() {
       // Verify Callback Invoked
       expect(setupCallbackInvoked, isTrue);
     });
+
+    testWidgets(
+      'Step 2 starts with collapsed customization accordion and saves customized internal/commercial features when expanded',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        bool completed = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MultiBlocProvider(
+              providers: [
+                BlocProvider<AuthCubit>.value(value: authCubit),
+              ],
+              child: FirstLaunchSetupScreen(
+                onSetupCompleted: () => completed = true,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        // Step 1 -> Step 2
+        await tester.enterText(find.byKey(const Key('setup_store_name_field')), 'متجر التخصيص');
+        await tester.tap(find.byKey(const Key('setup_next_step_button')));
+        await tester.pumpAndSettle();
+
+        // Preset summary and edit-later hint visible; advanced accordion collapsed by default
+        expect(find.byKey(const Key('setup_preset_summary_card')), findsOneWidget);
+        expect(find.byKey(const Key('setup_edit_later_hint')), findsOneWidget);
+        expect(find.byKey(const Key('setup_custom_features_toggle_btn')), findsOneWidget);
+        expect(find.byKey(const Key('setup_adv_feature_blindShiftClosing')), findsNothing);
+
+        // Expand customization section
+        await tester.ensureVisible(find.byKey(const Key('setup_custom_features_toggle_btn')));
+        await tester.tap(find.byKey(const Key('setup_custom_features_toggle_btn')));
+        await tester.pumpAndSettle();
+
+        // Both commercial & internal sections visible with descriptions
+        expect(find.text('أ) المزايا التجارية والأقسام'), findsOneWidget);
+        expect(find.text('ب) المزايا الداخلية والرقابية'), findsOneWidget);
+        expect(
+          find.text(FeatureKeys.byKey[FeatureKeys.blindShiftClosing]!.description),
+          findsOneWidget,
+        );
+
+        // Toggle partners, blindShiftClosing, and installments ON
+        for (final key in [
+          'setup_adv_feature_partners',
+          'setup_adv_feature_blindShiftClosing',
+          'setup_adv_feature_installments',
+        ]) {
+          final finder = find.byKey(Key(key));
+          await tester.ensureVisible(finder);
+          await tester.tap(finder);
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+
+        // Installments quick automation card should appear when installments is ON
+        expect(find.byKey(const Key('setup_installments_automation_card')), findsOneWidget);
+        await tester.ensureVisible(find.byKey(const Key('setup_installments_excess_switch')));
+        await tester.tap(find.byKey(const Key('setup_installments_excess_switch')));
+        await tester.pump();
+
+        // Proceed through admin -> cashier -> finish
+        await tester.tap(find.byKey(const Key('setup_next_step_button')));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const Key('setup_admin_password_field')), 'admin123');
+        await tester.enterText(find.byKey(const Key('setup_admin_confirm_password_field')), 'admin123');
+        await tester.tap(find.byKey(const Key('setup_next_step_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('setup_next_step_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('setup_finish_button')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(completed, isTrue);
+        expect(await featureGate.isEnabled(FeatureKeys.partners), isTrue);
+        expect(await featureGate.isEnabled(FeatureKeys.blindShiftClosing), isTrue);
+        expect(await featureGate.isEnabled(FeatureKeys.installments), isTrue);
+        final savedAuto = await InstallmentAutomationSettingsService(db).load();
+        expect(savedAuto.excessBehavior, InstallmentExcessBehavior.next);
+      },
+    );
   });
 }

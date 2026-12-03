@@ -11,6 +11,7 @@ import '../../../../core/theme/app_branding.dart';
 import '../../../../core/utils/phone_validator.dart';
 import '../../../../features/auth/presentation/cubits/auth_cubit.dart';
 import '../../../../features/dashboard/presentation/screens/admin_dashboard_screen.dart';
+import '../../../../features/installments/data/services/installment_automation_settings_service.dart';
 import '../../../../features/invoices/data/services/receipt_settings_service.dart';
 import '../../../../features/products/domain/entities/activity_type.dart';
 import '../../../../features/settings/data/services/activity_settings_service.dart';
@@ -25,6 +26,32 @@ class FirstLaunchSetupScreen extends StatefulWidget {
 }
 
 class _FirstLaunchSetupScreenState extends State<FirstLaunchSetupScreen> {
+  static const List<String> _commercialFeatureKeys = [
+    FeatureKeys.installments,
+    FeatureKeys.partners,
+    FeatureKeys.purchases,
+    FeatureKeys.suppliers,
+    FeatureKeys.shifts,
+    FeatureKeys.expenses,
+    FeatureKeys.creditSales,
+    FeatureKeys.wholesalePricing,
+    FeatureKeys.loyalty,
+    FeatureKeys.promotions,
+    FeatureKeys.preOrders,
+    FeatureKeys.delivery,
+  ];
+
+  static const List<String> _internalFeatureKeys = [
+    FeatureKeys.blindShiftClosing,
+    FeatureKeys.splitPayment,
+    FeatureKeys.holdBills,
+    FeatureKeys.lowStockAlerts,
+    FeatureKeys.whatsappDirect,
+    FeatureKeys.consolidatedBatches,
+    FeatureKeys.productTimestamps,
+    FeatureKeys.telegramBot,
+  ];
+
   int _currentStep = 0;
   bool _isSubmitting = false;
   String? _stepErrorMessage;
@@ -37,16 +64,56 @@ class _FirstLaunchSetupScreenState extends State<FirstLaunchSetupScreen> {
 
   // Step 2: Store Preset & Operational Features
   StorePreset _selectedPreset = StorePreset.fashion;
-  bool _enableDelivery = true;
-  bool _enablePreOrders = false;
-  bool _enableInstallments = false;
+  late Map<String, bool> _featureOverrides =
+      _buildDefaultFeaturesForPreset(StorePreset.fashion);
+  bool _showAdvancedFeaturesCustomization = false;
+  InstallmentAutomationSettings _installmentAutomationSettings =
+      const InstallmentAutomationSettings();
+
+  bool get _enableDelivery => _featureOverrides[FeatureKeys.delivery] ?? false;
+  bool get _enablePreOrders => _featureOverrides[FeatureKeys.preOrders] ?? false;
+  bool get _enableInstallments =>
+      _featureOverrides[FeatureKeys.installments] ?? false;
+
+  static Map<String, bool> _buildDefaultFeaturesForPreset(StorePreset preset) {
+    final map = <String, bool>{
+      for (final def in FeatureKeys.definitions)
+        if (!def.coreAlwaysEnabled) def.key: def.defaultEnabled,
+    };
+    map[FeatureKeys.delivery] =
+        (preset == StorePreset.hospitality || preset == StorePreset.fashion);
+    map[FeatureKeys.installments] = preset.enableInstallments;
+    map[FeatureKeys.preOrders] = false;
+    map[FeatureKeys.mobileImeiUsed] = (preset == StorePreset.electronics);
+    return map;
+  }
 
   void _selectPreset(StorePreset preset) {
     setState(() {
       _selectedPreset = preset;
-      _enableDelivery = (preset == StorePreset.hospitality || preset == StorePreset.fashion);
-      _enableInstallments = (preset == StorePreset.electronics);
-      _enablePreOrders = false;
+      _featureOverrides = _buildDefaultFeaturesForPreset(preset);
+    });
+  }
+
+  void _toggleWizardFeature(String key, bool value) {
+    setState(() {
+      _featureOverrides[key] = value;
+      if (value) {
+        final def = FeatureKeys.byKey[key];
+        if (def != null) {
+          for (final dep in def.dependencies) {
+            if (_featureOverrides.containsKey(dep)) {
+              _featureOverrides[dep] = true;
+            }
+          }
+        }
+      } else {
+        for (final other in FeatureKeys.definitions) {
+          if (!other.coreAlwaysEnabled && other.dependencies.contains(key)) {
+            _featureOverrides[other.key] = false;
+          }
+        }
+      }
     });
   }
 
@@ -217,10 +284,30 @@ class _FirstLaunchSetupScreenState extends State<FirstLaunchSetupScreen> {
         userId: 'system',
       );
 
-      // Save modular operational features chosen by merchant in setup wizard
-      await gate.setFeatureEnabled(FeatureKeys.delivery, _enableDelivery, userId: 'system');
-      await gate.setFeatureEnabled(FeatureKeys.preOrders, _enablePreOrders, userId: 'system');
-      await gate.setFeatureEnabled(FeatureKeys.installments, _enableInstallments, userId: 'system');
+      // Save all modular & internal features configured in the setup wizard
+      final orderedToEnable = <String>[
+        for (final def in FeatureKeys.definitions)
+          if (!def.coreAlwaysEnabled && (_featureOverrides[def.key] ?? false))
+            def.key,
+      ];
+      final orderedToDisable = <String>[
+        for (final def in FeatureKeys.definitions.reversed)
+          if (!def.coreAlwaysEnabled && !(_featureOverrides[def.key] ?? false))
+            def.key,
+      ];
+      for (final key in orderedToEnable) {
+        await gate.setFeatureEnabled(key, true, userId: 'system');
+      }
+      for (final key in orderedToDisable) {
+        await gate.setFeatureEnabled(key, false, userId: 'system');
+      }
+
+      if (_enableInstallments) {
+        final autoService = getIt.isRegistered<InstallmentAutomationSettingsService>()
+            ? getIt<InstallmentAutomationSettingsService>()
+            : InstallmentAutomationSettingsService(db);
+        await autoService.save(_installmentAutomationSettings);
+      }
 
       // 3. Save Branding
       await AppBranding.save(
@@ -828,7 +915,9 @@ class _FirstLaunchSetupScreenState extends State<FirstLaunchSetupScreen> {
             );
           },
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
+        _buildPresetAutoSummaryCard(),
+        const SizedBox(height: 14),
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -855,40 +944,396 @@ class _FirstLaunchSetupScreenState extends State<FirstLaunchSetupScreen> {
               ),
               const SizedBox(height: 4),
               const Text(
-                'حدد المزايا التشغيلية التي يحتاجها متجرك الآن، ويمكنك دائماً تغييرها لاحقاً من الإعدادات:',
+                'حدد المزايا التشغيلية السريعة أو استخدم الوضع الافتراضي الجاهز بالأسفل:',
                 style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
               ),
               const SizedBox(height: 14),
               _buildFeatureToggleTile(
                 key: const Key('setup_feature_delivery_switch'),
-                title: 'توصيل الطلبات والدليفري (Delivery)',
-                subtitle: 'إدارة أوردرات الدليفري وتعيين الطيارين ومصاريف الشحن في نقطة البيع',
+                title: FeatureKeys.byKey[FeatureKeys.delivery]?.label ?? 'إدارة الدليفري والطيارين',
+                subtitle: FeatureKeys.byKey[FeatureKeys.delivery]?.description ?? '',
                 icon: Icons.moped_rounded,
                 value: _enableDelivery,
-                onChanged: (val) => setState(() => _enableDelivery = val),
+                onChanged: (val) => _toggleWizardFeature(FeatureKeys.delivery, val),
               ),
               const Divider(color: Color(0xFFE2E8F0), height: 16),
               _buildFeatureToggleTile(
                 key: const Key('setup_feature_preorders_switch'),
-                title: 'حجز البضائع والعربونات (Pre-Orders)',
-                subtitle: 'تسجيل طلبات وحجوزات مسبقة ودفع العربون وتتبع وصول الشحنات',
+                title: FeatureKeys.byKey[FeatureKeys.preOrders]?.label ?? 'الحجز المسبق والعربونات',
+                subtitle: FeatureKeys.byKey[FeatureKeys.preOrders]?.description ?? '',
                 icon: Icons.bookmark_added_rounded,
                 value: _enablePreOrders,
-                onChanged: (val) => setState(() => _enablePreOrders = val),
+                onChanged: (val) => _toggleWizardFeature(FeatureKeys.preOrders, val),
               ),
               const Divider(color: Color(0xFFE2E8F0), height: 16),
               _buildFeatureToggleTile(
                 key: const Key('setup_feature_installments_switch'),
-                title: 'إدارة التقسيط والبيع الآجل (Installments)',
-                subtitle: 'جدولة الأقساط الشهرية وإصدار العقود وإيصالات الأمانة ومتابعة التحصيل',
+                title: FeatureKeys.byKey[FeatureKeys.installments]?.label ?? 'الأقساط',
+                subtitle: FeatureKeys.byKey[FeatureKeys.installments]?.description ?? '',
                 icon: Icons.calendar_month_rounded,
                 value: _enableInstallments,
-                onChanged: (val) => setState(() => _enableInstallments = val),
+                onChanged: (val) => _toggleWizardFeature(FeatureKeys.installments, val),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        _buildAdvancedCustomizationAccordion(),
+        const SizedBox(height: 12),
+        Container(
+          key: const Key('setup_edit_later_hint'),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: AppColors.outlineVariant),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.info_outline_rounded, size: 17, color: AppColors.primary),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'يمكنك تعديل كل هذه الإعدادات في أي وقت من إعدادات النظام.',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF334155), fontWeight: FontWeight.w600),
+                ),
               ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildPresetAutoSummaryCard() {
+    final enabledLabels = <String>[
+      for (final key in [..._commercialFeatureKeys, ..._internalFeatureKeys])
+        if (_featureOverrides[key] == true)
+          FeatureKeys.byKey[key]?.label ?? key,
+    ];
+    return Container(
+      key: const Key('setup_preset_summary_card'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(_selectedPreset.icon, size: 18, color: AppColors.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'ملخص القالب المختار (${_selectedPreset.title}) — الوضع الافتراضي السريع',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${_selectedPreset.description}. تم تفعيل ${enabledLabels.length} ميزة مناسبة تلقائياً — يمكنك المتابعة بالضغط على «التالي» فوراً أو التخصيص أدناه.',
+            style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final label in enabledLabels.take(8))
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: AppColors.outlineVariant),
+                  ),
+                  child: Text(
+                    label,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                  ),
+                ),
+              if (enabledLabels.length > 8)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: AppColors.outlineVariant),
+                  ),
+                  child: Text(
+                    '+${enabledLabels.length - 8} أخرى',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.primary),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAdvancedCustomizationAccordion() {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: _showAdvancedFeaturesCustomization
+              ? AppColors.primary
+              : AppColors.outlineVariant,
+        ),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            key: const Key('setup_custom_features_toggle_btn'),
+            onTap: () => setState(
+              () => _showAdvancedFeaturesCustomization =
+                  !_showAdvancedFeaturesCustomization,
+            ),
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(Icons.checklist_rtl_rounded, size: 19, color: AppColors.primary),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'تخصيص المزايا التجارية والداخلية والإعدادات الآن ▾',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'اختياري: فعّل أو عطّل الأقسام التجارية، الرقابة الداخلية، وإعداد الأقساط قبل البدء',
+                          style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  AnimatedRotation(
+                    turns: _showAdvancedFeaturesCustomization ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 180),
+                    child: const Icon(Icons.keyboard_arrow_down_rounded, size: 22),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_showAdvancedFeaturesCustomization) ...[
+            Divider(height: 1, color: AppColors.outlineVariant),
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildWizardFeatureGroup(
+                    title: 'أ) المزايا التجارية والأقسام',
+                    featureKeys: _commercialFeatureKeys,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildWizardFeatureGroup(
+                    title: 'ب) المزايا الداخلية والرقابية',
+                    featureKeys: _internalFeatureKeys,
+                  ),
+                  if (_enableInstallments) ...[
+                    const SizedBox(height: 16),
+                    _buildInstallmentsQuickAutomationCard(),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWizardFeatureGroup({
+    required String title,
+    required List<String> featureKeys,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
+            color: AppColors.primary,
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (int i = 0; i < featureKeys.length; i++) ...[
+          if (FeatureKeys.byKey[featureKeys[i]] != null) ...[
+            _buildWizardFeatureRow(FeatureKeys.byKey[featureKeys[i]]!),
+            if (i < featureKeys.length - 1)
+              Divider(height: 14, color: AppColors.outlineVariant),
+          ],
+        ],
+      ],
+    );
+  }
+
+  Widget _buildWizardFeatureRow(FeatureDefinition def) {
+    final enabled = _featureOverrides[def.key] ?? def.defaultEnabled;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                def.label,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              if (def.description.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  def.description,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFF64748B),
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        Switch(
+          key: Key('setup_adv_feature_${def.key}'),
+          value: enabled,
+          onChanged: (val) => _toggleWizardFeature(def.key, val),
+          activeThumbColor: AppColors.primary,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInstallmentsQuickAutomationCard() {
+    final mergeSmall = _installmentAutomationSettings.underpaymentBehavior ==
+        InstallmentUnderpaymentBehavior.mergeSmallRemainder;
+    final excessNext = _installmentAutomationSettings.excessBehavior ==
+        InstallmentExcessBehavior.next;
+
+    return Container(
+      key: const Key('setup_installments_automation_card'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.auto_awesome_rounded, size: 17, color: AppColors.primary),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'إعداد سريع لأتمتة الأقساط',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'توجيه زيادة الدفع للقسط التالي مباشرة',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      'عند السداد بمبلغ أعلى من قيمة القسط: يُخصم من القسط التالي (أو من آخر قسط عند الإيقاف)',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                key: const Key('setup_installments_excess_switch'),
+                value: excessNext,
+                onChanged: (val) => setState(() {
+                  _installmentAutomationSettings = _installmentAutomationSettings.copyWith(
+                    excessBehavior: val
+                        ? InstallmentExcessBehavior.next
+                        : InstallmentExcessBehavior.last,
+                  );
+                }),
+                activeThumbColor: AppColors.primary,
+              ),
+            ],
+          ),
+          Divider(height: 12, color: AppColors.outlineVariant),
+          Row(
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'ترحيل الفكة الصغيرة تلقائياً (حتى 5 ج.م)',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      'إقفال القسط عند وجود فرق بسيط وترحيله تلقائياً بدلاً من بقاء القسط مفتوحاً',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                key: const Key('setup_installments_remainder_switch'),
+                value: mergeSmall,
+                onChanged: (val) => setState(() {
+                  _installmentAutomationSettings = _installmentAutomationSettings.copyWith(
+                    underpaymentBehavior: val
+                        ? InstallmentUnderpaymentBehavior.mergeSmallRemainder
+                        : InstallmentUnderpaymentBehavior.keepOpen,
+                    underpaymentDestination: InstallmentUnderpaymentDestination.next,
+                  );
+                }),
+                activeThumbColor: AppColors.primary,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
