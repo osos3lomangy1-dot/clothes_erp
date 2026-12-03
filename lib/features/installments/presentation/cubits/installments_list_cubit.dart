@@ -10,7 +10,22 @@ import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../domain/entities/bulk_installment_payment_result.dart';
 import '../../domain/entities/customer_installment_entity.dart';
 import '../../domain/entities/customer_installments_summary.dart';
+import '../../domain/entities/installment_payment_entity.dart';
 import '../../domain/facades/installments_facade.dart';
+import '../../domain/services/installment_calculator.dart';
+
+class ContractNextDueInfo extends Equatable {
+  final DateTime dueDate;
+  final int remainingPiasters;
+
+  const ContractNextDueInfo({
+    required this.dueDate,
+    required this.remainingPiasters,
+  });
+
+  @override
+  List<Object?> get props => [dueDate, remainingPiasters];
+}
 
 enum InstallmentsListStatus { initial, loading, success, error }
 
@@ -21,6 +36,7 @@ class InstallmentsListState extends Equatable {
   final List<CustomerInstallmentsSummary> allGrouped;
   final List<CustomerInstallmentsSummary> groupedByCustomer;
   final Map<String, String> customerNames;
+  final Map<String, ContractNextDueInfo> nextDueByContractId;
   final String filter; // 'all', 'active', 'completed', 'overdue', 'legal_case', 'cancelled'
   final String dateFilter; // 'all_dates', 'today', 'this_week', 'this_month', 'custom'
   final String sortBy; // 'default', 'most_overdue', 'soonest_due', 'highest_remaining'
@@ -37,6 +53,7 @@ class InstallmentsListState extends Equatable {
     this.allGrouped = const [],
     this.groupedByCustomer = const [],
     this.customerNames = const {},
+    this.nextDueByContractId = const {},
     this.filter = 'all',
     this.dateFilter = 'all_dates',
     this.sortBy = 'default',
@@ -54,6 +71,7 @@ class InstallmentsListState extends Equatable {
     List<CustomerInstallmentsSummary>? allGrouped,
     List<CustomerInstallmentsSummary>? groupedByCustomer,
     Map<String, String>? customerNames,
+    Map<String, ContractNextDueInfo>? nextDueByContractId,
     String? filter,
     String? dateFilter,
     String? sortBy,
@@ -70,6 +88,7 @@ class InstallmentsListState extends Equatable {
       allGrouped: allGrouped ?? this.allGrouped,
       groupedByCustomer: groupedByCustomer ?? this.groupedByCustomer,
       customerNames: customerNames ?? this.customerNames,
+      nextDueByContractId: nextDueByContractId ?? this.nextDueByContractId,
       filter: filter ?? this.filter,
       dateFilter: dateFilter ?? this.dateFilter,
       sortBy: sortBy ?? this.sortBy,
@@ -89,6 +108,7 @@ class InstallmentsListState extends Equatable {
         allGrouped,
         groupedByCustomer,
         customerNames,
+        nextDueByContractId,
         filter,
         dateFilter,
         sortBy,
@@ -142,45 +162,101 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
     );
 
     final contractsRes = await _facade.listContracts();
-    contractsRes.fold(
-      (failure) => emit(state.copyWith(
-        status: InstallmentsListStatus.error,
-        errorMessage: failure.message,
-      )),
-      (contracts) {
-        final filteredContracts = _applyFilters(
-          contracts,
-          state.searchQuery,
-          state.filter,
-          state.dateFilter,
-          state.customFromDate,
-          state.customToDate,
-          customerMap,
-          sortBy: state.sortBy,
+    if (contractsRes.isLeft()) {
+      contractsRes.fold(
+        (failure) => emit(state.copyWith(
+          status: InstallmentsListStatus.error,
+          errorMessage: failure.message,
+        )),
+        (_) {},
+      );
+      return;
+    }
+
+    final contracts = contractsRes.getOrElse(() => []);
+    final activeIds = contracts
+        .where((c) =>
+            c.remainingPiasters > 0 &&
+            c.status != 'completed' &&
+            c.status != 'cancelled')
+        .map((c) => c.id)
+        .toList();
+
+    Map<String, List<InstallmentPaymentEntity>> paymentsMap = const {};
+    if (activeIds.isNotEmpty) {
+      try {
+        final paymentsRes = await _facade.listPaymentsForContracts(activeIds);
+        paymentsMap = paymentsRes.getOrElse(() => {});
+      } catch (_) {
+        paymentsMap = const {};
+      }
+    }
+
+    final nextDueMap = <String, ContractNextDueInfo>{};
+    for (final c in contracts) {
+      if (c.remainingPiasters <= 0 ||
+          c.status == 'completed' ||
+          c.status == 'cancelled') {
+        continue;
+      }
+      final payments = paymentsMap[c.id] ?? const <InstallmentPaymentEntity>[];
+      final built = InstallmentCalculator.buildScheduleWithReschedule(
+        contract: c,
+        payments: payments,
+      );
+      final pendingAlloc =
+          built.allocations.where((a) => !a.isPaid).toList();
+      if (pendingAlloc.isNotEmpty) {
+        final first = pendingAlloc.first;
+        nextDueMap[c.id] = ContractNextDueInfo(
+          dueDate: first.entry.dueDate,
+          remainingPiasters: first.remainingPiasters,
         );
-        final filteredGroups = _applyGroupFilters(
-          groups,
-          state.searchQuery,
-          state.filter,
-          state.dateFilter,
-          state.customFromDate,
-          state.customToDate,
-          sortBy: state.sortBy,
+      } else if (c.nextDueDate != null) {
+        nextDueMap[c.id] = ContractNextDueInfo(
+          dueDate: c.nextDueDate!,
+          remainingPiasters: c.monthlyAmountPiasters > 0 &&
+                  c.monthlyAmountPiasters < c.remainingPiasters
+              ? c.monthlyAmountPiasters
+              : c.remainingPiasters,
         );
-        final metaWarning = _facade is InstallmentsMetaWarningSource
-            ? (_facade as InstallmentsMetaWarningSource).lastMetaWarning
-            : null;
-        emit(state.copyWith(
-          status: InstallmentsListStatus.success,
-          allContracts: contracts,
-          contracts: filteredContracts,
-          allGrouped: groups,
-          groupedByCustomer: filteredGroups,
-          customerNames: customerMap,
-          metaWarning: metaWarning,
-        ));
-      },
+      }
+    }
+
+    final filteredContracts = _applyFilters(
+      contracts,
+      state.searchQuery,
+      state.filter,
+      state.dateFilter,
+      state.customFromDate,
+      state.customToDate,
+      customerMap,
+      nextDueByContractId: nextDueMap,
+      sortBy: state.sortBy,
     );
+    final filteredGroups = _applyGroupFilters(
+      groups,
+      state.searchQuery,
+      state.filter,
+      state.dateFilter,
+      state.customFromDate,
+      state.customToDate,
+      nextDueByContractId: nextDueMap,
+      sortBy: state.sortBy,
+    );
+    final metaWarning = _facade is InstallmentsMetaWarningSource
+        ? (_facade as InstallmentsMetaWarningSource).lastMetaWarning
+        : null;
+    emit(state.copyWith(
+      status: InstallmentsListStatus.success,
+      allContracts: contracts,
+      contracts: filteredContracts,
+      allGrouped: groups,
+      groupedByCustomer: filteredGroups,
+      customerNames: customerMap,
+      nextDueByContractId: nextDueMap,
+      metaWarning: metaWarning,
+    ));
   }
 
   Future<void> loadGrouped() async {
@@ -216,6 +292,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
       state.customFromDate,
       state.customToDate,
       state.customerNames,
+      nextDueByContractId: state.nextDueByContractId,
       sortBy: state.sortBy,
     );
     final filteredGroups = _applyGroupFilters(
@@ -225,6 +302,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
       state.dateFilter,
       state.customFromDate,
       state.customToDate,
+      nextDueByContractId: state.nextDueByContractId,
       sortBy: state.sortBy,
     );
     emit(state.copyWith(
@@ -245,6 +323,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
       from,
       to,
       state.customerNames,
+      nextDueByContractId: state.nextDueByContractId,
       sortBy: state.sortBy,
     );
     final filteredGroups = _applyGroupFilters(
@@ -254,6 +333,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
       dateFilter,
       from,
       to,
+      nextDueByContractId: state.nextDueByContractId,
       sortBy: state.sortBy,
     );
     emit(state.copyWith(
@@ -274,6 +354,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
       state.customFromDate,
       state.customToDate,
       state.customerNames,
+      nextDueByContractId: state.nextDueByContractId,
       sortBy: sortBy,
     );
     final filteredGroups = _applyGroupFilters(
@@ -283,6 +364,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
       state.dateFilter,
       state.customFromDate,
       state.customToDate,
+      nextDueByContractId: state.nextDueByContractId,
       sortBy: sortBy,
     );
     emit(state.copyWith(
@@ -303,6 +385,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
         state.customFromDate,
         state.customToDate,
         state.customerNames,
+        nextDueByContractId: state.nextDueByContractId,
         sortBy: state.sortBy,
       );
       final filteredGroups = _applyGroupFilters(
@@ -312,6 +395,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
         state.dateFilter,
         state.customFromDate,
         state.customToDate,
+        nextDueByContractId: state.nextDueByContractId,
         sortBy: state.sortBy,
       );
       emit(state.copyWith(
@@ -326,11 +410,12 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
     CustomerInstallmentEntity c,
     String dateFilter,
     DateTime now, {
+    Map<String, ContractNextDueInfo> nextDueByContractId = const {},
     DateTime? customFrom,
     DateTime? customTo,
   }) {
     if (dateFilter == 'all_dates') return true;
-    final due = c.nextDueDate;
+    final due = nextDueByContractId[c.id]?.dueDate ?? c.nextDueDate;
     if (due == null) return false;
 
     final dueDateOnly = DateTime(due.year, due.month, due.day);
@@ -367,24 +452,32 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
     }
   }
 
-  static int? _contractOverdueDays(CustomerInstallmentEntity c, DateTime today) {
+  static int? _contractOverdueDays(
+    CustomerInstallmentEntity c,
+    DateTime today, {
+    Map<String, ContractNextDueInfo> nextDueByContractId = const {},
+  }) {
+    final nextDue = nextDueByContractId[c.id]?.dueDate ?? c.nextDueDate;
     if (c.remainingPiasters <= 0 ||
         c.status == 'completed' ||
         c.status == 'cancelled' ||
-        c.nextDueDate == null) {
+        nextDue == null) {
       return null;
     }
-    final due = DateTime(c.nextDueDate!.year, c.nextDueDate!.month, c.nextDueDate!.day);
+    final due = DateTime(nextDue.year, nextDue.month, nextDue.day);
     return today.difference(due).inDays;
   }
 
-  static DateTime? _contractNextDue(CustomerInstallmentEntity c) {
+  static DateTime? _contractNextDue(
+    CustomerInstallmentEntity c, {
+    Map<String, ContractNextDueInfo> nextDueByContractId = const {},
+  }) {
     if (c.remainingPiasters <= 0 ||
         c.status == 'completed' ||
         c.status == 'cancelled') {
       return null;
     }
-    return c.nextDueDate;
+    return nextDueByContractId[c.id]?.dueDate ?? c.nextDueDate;
   }
 
   static int _compareNullableDesc(int? a, int? b) {
@@ -409,6 +502,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
     DateTime? customFrom,
     DateTime? customTo,
     Map<String, String> names, {
+    Map<String, ContractNextDueInfo> nextDueByContractId = const {},
     String sortBy = 'default',
   }) {
     var result = list;
@@ -429,6 +523,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
           c,
           dateFilter,
           now,
+          nextDueByContractId: nextDueByContractId,
           customFrom: customFrom,
           customTo: customTo,
         );
@@ -460,16 +555,16 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
         case 'most_overdue':
           result.sort(
             (a, b) => _compareNullableDesc(
-              _contractOverdueDays(a, today),
-              _contractOverdueDays(b, today),
+              _contractOverdueDays(a, today, nextDueByContractId: nextDueByContractId),
+              _contractOverdueDays(b, today, nextDueByContractId: nextDueByContractId),
             ),
           );
           break;
         case 'soonest_due':
           result.sort(
             (a, b) => _compareNullableAscDate(
-              _contractNextDue(a),
-              _contractNextDue(b),
+              _contractNextDue(a, nextDueByContractId: nextDueByContractId),
+              _contractNextDue(b, nextDueByContractId: nextDueByContractId),
             ),
           );
           break;
@@ -489,6 +584,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
     String dateFilter,
     DateTime? customFrom,
     DateTime? customTo, {
+    Map<String, ContractNextDueInfo> nextDueByContractId = const {},
     String sortBy = 'default',
   }) {
     var result = list;
@@ -508,6 +604,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
           c,
           dateFilter,
           now,
+          nextDueByContractId: nextDueByContractId,
           customFrom: customFrom,
           customTo: customTo,
         ));
@@ -549,7 +646,11 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
           int? groupOverdue(CustomerInstallmentsSummary s) {
             int? best;
             for (final c in s.contracts) {
-              final d = _contractOverdueDays(c, today);
+              final d = _contractOverdueDays(
+                c,
+                today,
+                nextDueByContractId: nextDueByContractId,
+              );
               if (d != null && (best == null || d > best)) best = d;
             }
             return best;
@@ -560,7 +661,10 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
           DateTime? groupNextDue(CustomerInstallmentsSummary s) {
             DateTime? earliest;
             for (final c in s.contracts) {
-              final d = _contractNextDue(c);
+              final d = _contractNextDue(
+                c,
+                nextDueByContractId: nextDueByContractId,
+              );
               if (d != null && (earliest == null || d.isBefore(earliest))) {
                 earliest = d;
               }

@@ -149,6 +149,8 @@ abstract class InstallmentsFacade {
   Future<Either<Failure, List<InstallmentPaymentEntity>>> listPayments(
     String contractId,
   );
+  Future<Either<Failure, Map<String, List<InstallmentPaymentEntity>>>>
+      listPaymentsForContracts(List<String> contractIds);
 
   // Summary (2C-2B)
   Future<Either<Failure, InstallmentSummary>> getSummary({DateTime? now});

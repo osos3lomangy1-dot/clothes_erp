@@ -312,9 +312,21 @@ class CustomerInstallmentEntity extends Equatable {
       );
     }
     if (monthlyAmountPiasters <= 0) return endDate;
-    final paidPiasters = totalPiasters - remainingPiasters;
-    final paidCount = (paidPiasters > 0) ? (paidPiasters ~/ monthlyAmountPiasters) : 0;
+    final scheduledTotal =
+        principalPiasters + (principalPiasters * interestBp / 10000).round();
+    final paidTowardsSchedule =
+        (scheduledTotal - remainingPiasters).clamp(0, scheduledTotal);
+    final paidCount =
+        (paidTowardsSchedule > 0) ? (paidTowardsSchedule ~/ monthlyAmountPiasters) : 0;
     final nextMonthIndex = (paidCount + 1).clamp(1, durationMonths);
+    if (firstDueDate != null) {
+      if (nextMonthIndex == 1) return firstDueDate!;
+      return InstallmentCalculator.addInstallmentInterval(
+        firstDueDate!,
+        nextMonthIndex - 1,
+        intervalDays: intervalDays,
+      );
+    }
     return InstallmentCalculator.addInstallmentInterval(
       startDate,
       nextMonthIndex,

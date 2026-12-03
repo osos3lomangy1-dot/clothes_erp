@@ -945,20 +945,27 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Builder(
                     builder: (context) {
+                      final nextDueMap = context
+                          .watch<InstallmentsListCubit>()
+                          .state
+                          .nextDueByContractId;
+                      DateTime? dueFor(CustomerInstallmentEntity c) =>
+                          nextDueMap[c.id]?.dueDate ?? c.nextDueDate;
                       final activeContractsWithDue = s.contracts
                           .where(
                             (c) =>
                                 c.remainingPiasters > 0 &&
                                 c.status != 'completed' &&
                                 c.status != 'cancelled' &&
-                                c.nextDueDate != null,
+                                dueFor(c) != null,
                           )
                           .toList()
-                        ..sort((a, b) => a.nextDueDate!.compareTo(b.nextDueDate!));
+                        ..sort((a, b) => dueFor(a)!.compareTo(dueFor(b)!));
                       final earliestContract = activeContractsWithDue.isNotEmpty
                           ? activeContractsWithDue.first
                           : null;
-                      final earliestDue = earliestContract?.nextDueDate;
+                      final earliestDue =
+                          earliestContract != null ? dueFor(earliestContract) : null;
                       String? dueLabel;
                       IconData dueIcon = Icons.event_rounded;
                       if (earliestContract != null && earliestDue != null) {
@@ -971,11 +978,14 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
                         final diffDays = today.difference(dueOnly).inDays;
                         final dueStr =
                             '${earliestDue.year}/${earliestDue.month.toString().padLeft(2, '0')}/${earliestDue.day.toString().padLeft(2, '0')}';
-                        final nextAmount = earliestContract.monthlyAmountPiasters > 0 &&
-                                earliestContract.monthlyAmountPiasters <
-                                    earliestContract.remainingPiasters
-                            ? earliestContract.monthlyAmountPiasters
-                            : earliestContract.remainingPiasters;
+                        final mappedAmount =
+                            nextDueMap[earliestContract.id]?.remainingPiasters;
+                        final nextAmount = mappedAmount ??
+                            (earliestContract.monthlyAmountPiasters > 0 &&
+                                    earliestContract.monthlyAmountPiasters <
+                                        earliestContract.remainingPiasters
+                                ? earliestContract.monthlyAmountPiasters
+                                : earliestContract.remainingPiasters);
                         if (diffDays > 0) {
                           dueLabel = 'متأخر منذ $diffDays يوم ($dueStr)';
                           dueIcon = Icons.warning_amber_rounded;
@@ -1031,7 +1041,12 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
                   final shortId = contract.id.length > 8
                       ? contract.id.substring(0, 8)
                       : contract.id;
-                  final nextDue = contract.nextDueDate;
+                  final nextDue = context
+                          .read<InstallmentsListCubit>()
+                          .state
+                          .nextDueByContractId[contract.id]
+                          ?.dueDate ??
+                      contract.nextDueDate;
                   final nextDueStr = nextDue != null
                       ? ' | استحقاق: ${nextDue.year}/${nextDue.month.toString().padLeft(2, '0')}/${nextDue.day.toString().padLeft(2, '0')}'
                       : '';
@@ -1171,14 +1186,19 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
         ? ReceiptSettingsService.current.storeName.trim()
         : 'متجر بيعة';
 
+    final nextDueInfo = context
+        .read<InstallmentsListCubit>()
+        .state
+        .nextDueByContractId[contract.id];
     final uri = InstallmentWhatsAppHelper.buildWhatsAppUri(
       phone: chosen.phone,
       storeName: storeName,
       customerName: customerName,
-      dueAmountPiasters: contract.monthlyAmountPiasters > 0
-          ? contract.monthlyAmountPiasters
-          : contract.remainingPiasters,
-      dueDate: contract.nextDueDate,
+      dueAmountPiasters: nextDueInfo?.remainingPiasters ??
+          (contract.monthlyAmountPiasters > 0
+              ? contract.monthlyAmountPiasters
+              : contract.remainingPiasters),
+      dueDate: nextDueInfo?.dueDate ?? contract.nextDueDate,
       isOverdue: isOverdue,
       overduePiasters: isOverdue ? contract.remainingPiasters : null,
       isGuarantor: chosen.isGuarantor,

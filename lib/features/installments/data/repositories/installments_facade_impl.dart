@@ -2310,6 +2310,29 @@ class InstallmentsFacadeImpl
   }
 
   @override
+  Future<Either<Failure, Map<String, List<InstallmentPaymentEntity>>>>
+      listPaymentsForContracts(List<String> contractIds) async {
+    try {
+      if (contractIds.isEmpty) return const Right({});
+      final rows = await (_db.select(_db.installmentPayments)
+            ..where((t) =>
+                t.customerInstallmentId.isIn(contractIds) &
+                t.deletedAt.isNull())
+            ..orderBy([(t) => OrderingTerm.asc(t.paidAt)]))
+          .get();
+      final map = <String, List<InstallmentPaymentEntity>>{};
+      for (final row in rows) {
+        map
+            .putIfAbsent(row.customerInstallmentId, () => [])
+            .add(_mapPayment(row));
+      }
+      return Right(map);
+    } catch (e) {
+      return Left(ServerFailure('فشل تحميل دفعات العقود: $e'));
+    }
+  }
+
+  @override
   Future<Either<Failure, InstallmentSummary>> getSummary({DateTime? now}) async {
     try {
       final current = now ?? DateTime.now();

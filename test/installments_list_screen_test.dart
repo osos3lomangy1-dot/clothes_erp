@@ -421,4 +421,85 @@ void main() {
     expect(find.byKey(const Key('installments_sort_dropdown')), findsOneWidget);
     expect(find.textContaining('متأخر منذ'), findsOneWidget);
   });
+
+  testWidgets('6. matches contract schedule next due (#4) after 3 full payments with interest and custom firstDueDate (not overdue on #1)', (tester) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final startDate = today.subtract(const Duration(days: 100));
+    final firstDueDate = today.subtract(const Duration(days: 80));
+
+    customerRepo.customers = [
+      CustomerEntity(id: 'c_reg', name: 'عميل منتظم', phone: '0102', createdAt: now),
+    ];
+    await db.into(db.customers).insert(
+      CustomersCompanion.insert(
+        id: 'c_reg',
+        branchId: 'b1',
+        name: 'عميل منتظم',
+        phone: '0102',
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await db.into(db.sales).insert(
+      SalesCompanion.insert(
+        id: 's_reg',
+        branchId: 'b1',
+        shortRef: 'SREG',
+        cashierId: 'u1',
+        subtotal: 500000,
+        discountType: 'none',
+        total: 500000,
+        paymentMethod: 'installment',
+        date: startDate,
+        createdAt: startDate,
+        updatedAt: startDate,
+      ),
+    );
+    final createdRes = await facade.createContract(
+      saleId: 's_reg',
+      customerId: 'c_reg',
+      totalPiasters: 500000,
+      downPaymentPiasters: 0,
+      interestBp: 4800, // 48% => 740,000 piasters total obligation
+      interestModel: InstallmentInterestModel.percentTotal,
+      durationMonths: 10,
+      startDate: startDate,
+      firstDueDate: firstDueDate,
+      pin: '1234',
+    );
+    final contract = createdRes.getOrElse(() => throw StateError('failed'));
+    expect(contract.monthlyAmountPiasters, 74000);
+
+    // Pay 3 full installments (3 * 74,000 = 222,000)
+    for (var i = 0; i < 3; i++) {
+      await facade.recordPayment(
+        contractId: contract.id,
+        amountPiasters: 74000,
+        paymentMethod: 'cash',
+        paidAt: firstDueDate.add(Duration(days: i * 30)),
+        pin: '1234',
+      );
+    }
+
+    // Verify entity fallback nextDueDate points to installment #4 (firstDueDate + 3 months)
+    final updatedRes = await facade.getContract(contract.id);
+    final updated = updatedRes.getOrElse(() => throw StateError('missing'));
+    final expectedDue4 = DateTime(
+      firstDueDate.year,
+      firstDueDate.month + 3,
+      firstDueDate.day,
+    );
+    final due4 = updated.nextDueDate!;
+    expect(DateTime(due4.year, due4.month, due4.day), expectedDue4);
+
+    await tester.pumpWidget(buildTestWidget());
+    await tester.pumpAndSettle();
+
+    final expectedDueStr =
+        '${expectedDue4.year}/${expectedDue4.month.toString().padLeft(2, '0')}/${expectedDue4.day.toString().padLeft(2, '0')}';
+    expect(find.textContaining('متأخر منذ'), findsNothing);
+    expect(find.textContaining('القسط القادم:'), findsOneWidget);
+    expect(find.textContaining(expectedDueStr), findsOneWidget);
+  });
 }
