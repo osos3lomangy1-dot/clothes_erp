@@ -945,10 +945,13 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Builder(
                     builder: (context) {
-                      final nextDueMap = context
-                          .watch<InstallmentsListCubit>()
-                          .state
-                          .nextDueByContractId;
+                      var nextDueMap = const <String, ContractNextDueInfo>{};
+                      try {
+                        nextDueMap = context
+                            .watch<InstallmentsListCubit>()
+                            .state
+                            .nextDueByContractId;
+                      } catch (_) {}
                       DateTime? dueFor(CustomerInstallmentEntity c) =>
                           nextDueMap[c.id]?.dueDate ?? c.nextDueDate;
                       final activeContractsWithDue = s.contracts
@@ -1041,12 +1044,15 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
                   final shortId = contract.id.length > 8
                       ? contract.id.substring(0, 8)
                       : contract.id;
-                  final nextDue = context
-                          .read<InstallmentsListCubit>()
-                          .state
-                          .nextDueByContractId[contract.id]
-                          ?.dueDate ??
-                      contract.nextDueDate;
+                  var nextDue = contract.nextDueDate;
+                  try {
+                    nextDue = context
+                            .read<InstallmentsListCubit>()
+                            .state
+                            .nextDueByContractId[contract.id]
+                            ?.dueDate ??
+                        contract.nextDueDate;
+                  } catch (_) {}
                   final nextDueStr = nextDue != null
                       ? ' | استحقاق: ${nextDue.year}/${nextDue.month.toString().padLeft(2, '0')}/${nextDue.day.toString().padLeft(2, '0')}'
                       : '';
@@ -1186,10 +1192,13 @@ class _CustomerInstallmentsCardState extends State<CustomerInstallmentsCard> {
         ? ReceiptSettingsService.current.storeName.trim()
         : 'متجر بيعة';
 
-    final nextDueInfo = context
-        .read<InstallmentsListCubit>()
-        .state
-        .nextDueByContractId[contract.id];
+    ContractNextDueInfo? nextDueInfo;
+    try {
+      nextDueInfo = context
+          .read<InstallmentsListCubit>()
+          .state
+          .nextDueByContractId[contract.id];
+    } catch (_) {}
     final uri = InstallmentWhatsAppHelper.buildWhatsAppUri(
       phone: chosen.phone,
       storeName: storeName,
