@@ -10,12 +10,20 @@ import '../cubits/inventory_log_cubit.dart';
 typedef StockMovementsScreen = InventoryLogsScreen;
 
 class InventoryLogsScreen extends StatelessWidget {
-  const InventoryLogsScreen({super.key});
+  final String? initialTypeFilter;
+
+  const InventoryLogsScreen({super.key, this.initialTypeFilter});
 
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
-      create: (context) => getIt<InventoryLogCubit>(),
+      create: (context) {
+        final cubit = getIt<InventoryLogCubit>();
+        if (initialTypeFilter != null && initialTypeFilter!.isNotEmpty) {
+          cubit.onTypeFilterChanged(initialTypeFilter!);
+        }
+        return cubit;
+      },
       child: const _InventoryLogsView(),
     );
   }

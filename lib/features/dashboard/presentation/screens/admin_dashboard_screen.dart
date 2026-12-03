@@ -306,7 +306,7 @@ class _AdminDashboardView extends StatefulWidget {
 }
 
 class _AdminDashboardViewState extends State<_AdminDashboardView> {
-  final GlobalKey _radarCardKey = GlobalKey();
+  int _radarRefreshTick = 0;
   StreamSubscription<Map<String, bool>>? _featureSub;
   StreamSubscription<String?>? _creditSub;
   bool _installmentsEnabled = false;
@@ -522,22 +522,26 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
                   // 0. Store Health Summary Card
                   StoreHealthSummaryCard(
                     stats: stats,
+                    refreshTrigger: _radarRefreshTick,
                     onOpenInstallments: () => _openDashboardTarget(
                       context,
                       title: 'التقسيط',
-                      screen: const InstallmentsListScreen(),
+                      screen: InstallmentsListScreen(
+                        initialOverdueOnly: stats.overdueInstallmentsCount > 0,
+                      ),
                     ),
                     onOpenInventory: () => _openDashboardTarget(
                       context,
                       title: 'المخزون',
-                      screen: const InventoryScreen(),
+                      screen: InventoryScreen(
+                        initialLowStockOnly: stats.lowStockCount > 0,
+                      ),
                     ),
                     onOpenReports: () => _openDashboardTarget(
                       context,
                       title: 'تقارير المبيعات',
-                      screen: const ReportsScreen(),
+                      screen: const ReportsScreen(initialTabIndex: 0),
                     ),
-                    onOpenRadar: _scrollToRadar,
                   ),
                   const SizedBox(height: 16),
 
@@ -557,12 +561,10 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
                   const SizedBox(height: 16),
 
                   // 2c. Owner Anomaly Radar
-                  KeyedSubtree(
-                    key: _radarCardKey,
-                    child: AnomalyRadarCard(
-                      onNavigateToType: (alert) =>
-                          _navigateForAnomalyType(context, alert),
-                    ),
+                  AnomalyRadarCard(
+                    refreshTrigger: _radarRefreshTick,
+                    onNavigateToType: (alert) =>
+                        _navigateForAnomalyType(context, alert),
                   ),
 
                   const SizedBox(height: 24),
@@ -755,17 +757,6 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
     );
   }
 
-  void _scrollToRadar() {
-    final ctx = _radarCardKey.currentContext;
-    if (ctx == null) return;
-    Scrollable.ensureVisible(
-      ctx,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOut,
-      alignment: 0.2,
-    );
-  }
-
   void _navigateForAnomalyType(BuildContext context, AnomalyAlert alert) {
     switch (alert.type) {
       case AnomalyType.shiftDifference:
@@ -779,22 +770,28 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
         _openDashboardTarget(
           context,
           title: 'حركات المخزن',
-          screen: const InventoryLogsScreen(),
+          screen: const InventoryLogsScreen(initialTypeFilter: 'adjustment'),
         );
         break;
       case AnomalyType.returnsAnomaly:
         _openDashboardTarget(
           context,
           title: 'المرتجعات',
-          screen: const ReturnScreen(),
+          screen: const ReturnScreen(forcedTabIndex: 1),
         );
         break;
       case AnomalyType.largeDiscount:
+        _openDashboardTarget(
+          context,
+          title: 'تقارير المبيعات',
+          screen: const ReportsScreen(initialTabIndex: 1),
+        );
+        break;
       case AnomalyType.general:
         _openDashboardTarget(
           context,
           title: 'تقارير المبيعات',
-          screen: const ReportsScreen(),
+          screen: const ReportsScreen(initialTabIndex: 0),
         );
         break;
       case AnomalyType.installmentWaiver:
@@ -807,17 +804,23 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
     }
   }
 
-  void _openDashboardTarget(
+  Future<void> _openDashboardTarget(
     BuildContext context, {
     required String title,
     required Widget screen,
-  }) {
+  }) async {
+    final cubit = context.read<DashboardCubit>();
     if (!MainLayout.navigateToSidebarScreen(
       context,
       title: title,
       screen: screen,
     )) {
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => screen),
+      );
+      if (!mounted) return;
+      cubit.loadStats(silent: true);
+      setState(() => _radarRefreshTick++);
     }
   }
 
@@ -841,7 +844,7 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
           onTap: () => _openDashboardTarget(
             context,
             title: 'المخزون',
-            screen: const InventoryScreen(),
+            screen: const InventoryScreen(initialLowStockOnly: true),
           ),
         );
 
@@ -864,7 +867,7 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
           onTap: () => _openDashboardTarget(
             context,
             title: 'التقسيط',
-            screen: const InstallmentsListScreen(),
+            screen: const InstallmentsListScreen(initialOverdueOnly: true),
           ),
         );
 

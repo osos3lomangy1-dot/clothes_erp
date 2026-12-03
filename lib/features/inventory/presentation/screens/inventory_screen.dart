@@ -34,7 +34,9 @@ enum _InventoryCulinaryFilter { all, meals, rawMaterials }
 enum _InventorySort { lowestQty, highestQty, highestValue, nameAsc }
 
 class InventoryScreen extends StatefulWidget {
-  const InventoryScreen({super.key});
+  final bool initialLowStockOnly;
+
+  const InventoryScreen({super.key, this.initialLowStockOnly = false});
 
   @override
   State<InventoryScreen> createState() => _InventoryScreenState();
@@ -57,6 +59,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialLowStockOnly) {
+      _statusFilter = _InventoryStatusFilter.lowStock;
+    }
     if (getIt.isRegistered<FeatureGate>()) {
       final gate = getIt<FeatureGate>();
       _sectorSub = ActivitySettingsService.listenSectorMode(gate, (mode) {

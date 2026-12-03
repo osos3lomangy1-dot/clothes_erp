@@ -35,6 +35,24 @@ class AnomalyAlert extends Equatable {
 }
 
 class AnomalyRadarService {
+  static const Set<String> watchedTableNames = {
+    'shifts',
+    'sales',
+    'returns',
+    'inventory_logs',
+    'audit_logs',
+    'customer_installments',
+    'installment_payments',
+  };
+
+  /// Emits whenever any anomaly-relevant table in [db] is updated.
+  static Stream<void> watchDatabaseChanges(AppDatabase db) {
+    return db
+        .tableUpdates()
+        .where((updates) => updates.any((u) => watchedTableNames.contains(u.table)))
+        .map((_) {});
+  }
+
   final AppDatabase _db;
 
   AnomalyRadarService(this._db);

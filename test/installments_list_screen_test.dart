@@ -502,4 +502,86 @@ void main() {
     expect(find.textContaining('القسط القادم:'), findsOneWidget);
     expect(find.textContaining(expectedDueStr), findsOneWidget);
   });
+
+  testWidgets('7. initialOverdueOnly: true pre-filters directly to overdue contracts only', (tester) async {
+    final oldStart = DateTime.now().subtract(const Duration(days: 150));
+    final futureStart = DateTime.now().add(const Duration(days: 20));
+    await db.into(db.customers).insert(
+      CustomersCompanion.insert(
+        id: 'c_ovd',
+        branchId: 'b1',
+        name: 'عميل متأخر',
+        phone: '01099000111',
+        createdAt: oldStart,
+        updatedAt: oldStart,
+      ),
+    );
+    await db.into(db.customers).insert(
+      CustomersCompanion.insert(
+        id: 'c_act',
+        branchId: 'b1',
+        name: 'عميل منتظم غير متأخر',
+        phone: '01099000222',
+        createdAt: futureStart,
+        updatedAt: futureStart,
+      ),
+    );
+    customerRepo.customers = [
+      CustomerEntity(id: 'c_ovd', name: 'عميل متأخر', phone: '01099000111', createdAt: oldStart),
+      CustomerEntity(id: 'c_act', name: 'عميل منتظم غير متأخر', phone: '01099000222', createdAt: futureStart),
+    ];
+    for (final sId in ['s_ovd', 's_act']) {
+      await db.into(db.sales).insert(
+        SalesCompanion.insert(
+          id: sId,
+          branchId: 'b1',
+          shortRef: sId.toUpperCase(),
+          cashierId: 'u1',
+          subtotal: 30000,
+          discountType: 'none',
+          total: 30000,
+          paymentMethod: 'installment',
+          date: oldStart,
+          createdAt: oldStart,
+          updatedAt: oldStart,
+        ),
+      );
+    }
+    await facade.createContract(
+      saleId: 's_ovd',
+      customerId: 'c_ovd',
+      totalPiasters: 30000,
+      downPaymentPiasters: 0,
+      interestBp: 0,
+      interestModel: InstallmentInterestModel.fixed,
+      durationMonths: 3,
+      startDate: oldStart,
+      pin: '1234',
+    );
+    await facade.createContract(
+      saleId: 's_act',
+      customerId: 'c_act',
+      totalPiasters: 30000,
+      downPaymentPiasters: 0,
+      interestBp: 0,
+      interestModel: InstallmentInterestModel.fixed,
+      durationMonths: 3,
+      startDate: futureStart,
+      firstDueDate: futureStart,
+      pin: '1234',
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: InstallmentsListScreen(initialOverdueOnly: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('عميل متأخر'), findsOneWidget);
+    expect(find.text('عميل منتظم غير متأخر'), findsNothing);
+  });
 }

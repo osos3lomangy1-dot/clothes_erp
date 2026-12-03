@@ -24,12 +24,26 @@ import 'installment_plans_screen.dart';
 import '../widgets/promissory_note_delivery_dialog.dart';
 
 class InstallmentsListScreen extends StatelessWidget {
-  const InstallmentsListScreen({super.key});
+  final String? initialFilter;
+  final bool initialOverdueOnly;
+
+  const InstallmentsListScreen({
+    super.key,
+    this.initialFilter,
+    this.initialOverdueOnly = false,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final effectiveFilter = initialOverdueOnly ? 'overdue' : initialFilter;
     return BlocProvider(
-      create: (context) => getIt<InstallmentsListCubit>(),
+      create: (context) {
+        final cubit = getIt<InstallmentsListCubit>();
+        if (effectiveFilter != null && effectiveFilter.isNotEmpty) {
+          cubit.setFilter(effectiveFilter);
+        }
+        return cubit;
+      },
       child: const _InstallmentsListView(),
     );
   }
