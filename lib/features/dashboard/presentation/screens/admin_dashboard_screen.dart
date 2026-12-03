@@ -385,14 +385,19 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
               refreshTrigger: _radarRefreshTick,
               onNavigateToType: (alert) =>
                   _navigateForAnomalyType(context, alert),
-              onOpenInstallmentContract: (contractId) =>
-                  _openDashboardTarget(
-                    context,
-                    title: 'تفاصيل العقد',
-                    screen: InstallmentDetailScreen(
+              onOpenInstallmentContract: (contractId) async {
+                final cubit = context.read<DashboardCubit>();
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => InstallmentDetailScreen(
                       contractId: contractId,
                     ),
                   ),
+                );
+                if (!mounted) return;
+                cubit.loadStats(silent: true);
+                setState(() => _radarRefreshTick++);
+              },
             ),
             const SizedBox(width: 4),
             Builder(
