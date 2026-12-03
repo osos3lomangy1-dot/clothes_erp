@@ -1202,5 +1202,120 @@ void main() {
         expect(contractsAfter3.first.remainingPiasters, 240000);
       },
     );
+
+    test(
+      'دعم ExcelConflictAction.skip و update لتعارض دفعة تقسيط مسجلة مسبقاً وتعديل المتبقي بالفرق الدقيق',
+      () async {
+        Uint8List buildWb(double payAmountEgp, String note, String excessDir) {
+          final excel = Excel.createExcel();
+          excel.delete('Sheet1');
+          final instSheet = excel[ExcelWorkbookService.sheetInstallments];
+          final paySheet = excel[ExcelWorkbookService.sheetInstallmentPayments];
+          instSheet.appendRow([
+            TextCellValue('رقم العقد'),
+            TextCellValue('هاتف العميل'),
+            TextCellValue('اسم العميل'),
+            TextCellValue('أصل المبلغ قبل التقسيط / الكاش (ج.م)'),
+            TextCellValue('المقدم (ج.م)'),
+            TextCellValue('نسبة الفائدة (%)'),
+            TextCellValue('عدد الأقساط'),
+            TextCellValue('المتبقي الحالي (ج.م)'),
+            TextCellValue('تاريخ البداية'),
+          ]);
+          instSheet.appendRow([
+            TextCellValue('EXC-UPD-PAY-1'),
+            TextCellValue('01077889900'),
+            TextCellValue('عميل تحديث الدفعة'),
+            DoubleCellValue(6000),
+            DoubleCellValue(0),
+            DoubleCellValue(0),
+            IntCellValue(5),
+            DoubleCellValue(4800),
+            TextCellValue('2026-09-01'),
+          ]);
+
+          paySheet.appendRow([
+            TextCellValue('رقم العقد'),
+            TextCellValue('اسم العميل'),
+            TextCellValue('تاريخ الدفع'),
+            TextCellValue('المبلغ (ج.م)'),
+            TextCellValue('طريقة الدفع'),
+            TextCellValue('رقم الإيصال'),
+            TextCellValue('ملاحظات'),
+            TextCellValue('توجيه الزيادة (اختياري)'),
+          ]);
+          paySheet.appendRow([
+            TextCellValue('EXC-UPD-PAY-1'),
+            TextCellValue('عميل تحديث الدفعة'),
+            TextCellValue('2026-10-01'),
+            DoubleCellValue(payAmountEgp),
+            TextCellValue('نقدي'),
+            TextCellValue('R-100'),
+            TextCellValue(note),
+            TextCellValue(excessDir),
+          ]);
+          return _encodeExcel(excel);
+        }
+
+        // 1) Initial import: 1,200 EGP with receipt R-100
+        final bytes1 = buildWb(1200, 'دفعة أولى', '');
+        final p1 = await service.analyzeMultiSheetWorkbook(bytes1);
+        expect(
+          p1.issues.where((i) => i.severity == ExcelIssueSeverity.error),
+          isEmpty,
+        );
+        await service.executeWorkbookImport(preview: p1, userId: 'admin-upd');
+        expect((await db.select(db.installmentPayments).get()).length, 1);
+        expect(
+          (await db.select(db.customerInstallments).get())
+              .first
+              .remainingPiasters,
+          480000,
+        );
+
+        // 2) Re-import modified (1,500 EGP, R-100) with default skip
+        final bytes2 = buildWb(1500, 'تعديل بالزيادة', 'التالي');
+        final pSkip = await service.analyzeMultiSheetWorkbook(bytes2);
+        expect(pSkip.installmentPaymentConflicts.length, 1);
+        expect(
+          pSkip.installmentPaymentConflicts.first.action,
+          ExcelConflictAction.skip,
+        );
+        await service.executeWorkbookImport(
+          preview: pSkip,
+          userId: 'admin-upd',
+        );
+        final paysAfterSkip = await db.select(db.installmentPayments).get();
+        expect(paysAfterSkip.length, 1);
+        expect(paysAfterSkip.first.amountPiasters, 120000);
+        expect(
+          (await db.select(db.customerInstallments).get())
+              .first
+              .remainingPiasters,
+          480000,
+        );
+
+        // 3) Re-import modified (1,500 EGP, R-100) with ExcelConflictAction.update
+        final pUpdate = await service.analyzeMultiSheetWorkbook(bytes2);
+        expect(pUpdate.installmentPaymentConflicts.length, 1);
+        pUpdate.installmentPaymentConflicts.first.action =
+            ExcelConflictAction.update;
+        await service.executeWorkbookImport(
+          preview: pUpdate,
+          userId: 'admin-upd',
+        );
+        final paysAfterUpdate = await db.select(db.installmentPayments).get();
+        expect(paysAfterUpdate.length, 1);
+        expect(paysAfterUpdate.first.amountPiasters, 150000);
+        expect(paysAfterUpdate.first.notes, contains('[EXCESS_TO_NEXT]'));
+        // Remaining drops by exact delta (150,000 - 120,000 = 30,000): 480,000 -> 450,000
+        expect(
+          (await db.select(db.customerInstallments).get())
+              .first
+              .remainingPiasters,
+          450000,
+        );
+      },
+    );
   });
 }

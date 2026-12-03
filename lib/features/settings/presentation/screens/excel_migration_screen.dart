@@ -1163,6 +1163,53 @@ class _ExcelMigrationScreenState extends State<ExcelMigrationScreen> {
             ),
           ),
         ],
+        if (preview.installmentPaymentConflicts.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'دفعات تقسيط مسجلة مسبقاً (${preview.installmentPaymentConflicts.length})',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const Divider(),
+                  for (final p in preview.installmentPaymentConflicts.take(20))
+                    ListTile(
+                      dense: true,
+                      title: Text(
+                        'عقد ${p.row.contractId} — ${(p.row.amountPiasters / 100).toStringAsFixed(2)} ج.م',
+                      ),
+                      subtitle: Text(
+                        'المسجل حالياً: ${(p.existingAmountPiasters / 100).toStringAsFixed(2)} ج.م${p.existingReceiptNumber != null && p.existingReceiptNumber!.isNotEmpty ? ' (إيصال: ${p.existingReceiptNumber})' : ''}',
+                      ),
+                      trailing: DropdownButton<ExcelConflictAction>(
+                        value: p.action == ExcelConflictAction.addQuantity
+                            ? ExcelConflictAction.skip
+                            : p.action,
+                        items: const [
+                          DropdownMenuItem(
+                            value: ExcelConflictAction.update,
+                            child: Text('تحديث الدفعة'),
+                          ),
+                          DropdownMenuItem(
+                            value: ExcelConflictAction.skip,
+                            child: Text('تخطي'),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          if (v == null) return;
+                          setState(() => p.action = v);
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,

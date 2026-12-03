@@ -259,6 +259,28 @@ class MigrationSupplierConflict {
   });
 }
 
+class MigrationInstallmentPaymentConflict {
+  final MigrationInstallmentPaymentRow row;
+  final String existingPaymentId;
+  final String existingContractId;
+  final int existingAmountPiasters;
+  final DateTime existingPaidAt;
+  final String existingPaymentMethod;
+  final String? existingReceiptNumber;
+  ExcelConflictAction action;
+
+  MigrationInstallmentPaymentConflict({
+    required this.row,
+    required this.existingPaymentId,
+    required this.existingContractId,
+    required this.existingAmountPiasters,
+    required this.existingPaidAt,
+    required this.existingPaymentMethod,
+    this.existingReceiptNumber,
+    this.action = ExcelConflictAction.skip,
+  });
+}
+
 class MigrationInstallmentRow {
   final int rowNumber;
   final String? contractId;
@@ -380,6 +402,7 @@ class WorkbookImportPreview {
   final List<MigrationSupplierConflict> supplierConflicts;
   final List<MigrationInstallmentRow> newInstallments;
   final List<MigrationInstallmentPaymentRow> newInstallmentPayments;
+  final List<MigrationInstallmentPaymentConflict> installmentPaymentConflicts;
   final List<MigrationExpenseRow> newExpenses;
   final List<MigrationHistoricalSaleRow> newHistoricalSales;
   final List<ExcelRowIssue> issues;
@@ -393,6 +416,7 @@ class WorkbookImportPreview {
     this.supplierConflicts = const [],
     this.newInstallments = const [],
     this.newInstallmentPayments = const [],
+    this.installmentPaymentConflicts = const [],
     this.newExpenses = const [],
     this.newHistoricalSales = const [],
     this.issues = const [],
@@ -410,7 +434,8 @@ class WorkbookImportPreview {
   int get totalConflictCount =>
       productConflicts.length +
       customerConflicts.length +
-      supplierConflicts.length;
+      supplierConflicts.length +
+      installmentPaymentConflicts.length;
 
   int get errorCount =>
       issues.where((i) => i.severity == ExcelIssueSeverity.error).length;

@@ -3023,6 +3023,8 @@ class ExcelWorkbookService {
       }
     }
 
+    final installmentPaymentConflicts = <MigrationInstallmentPaymentConflict>[];
+    var filteredNewInstallmentPayments = newInstallmentPayments;
     if (newInstallmentPayments.isNotEmpty) {
       final paySheetName = mappings
               .where((m) => m.entity == ExcelImportEntity.installmentPayments)
@@ -3056,39 +3058,64 @@ class ExcelWorkbookService {
       final existingPays = await (_db.select(_db.installmentPayments)
             ..where((t) => t.deletedAt.isNull()))
           .get();
-      final sigCountsByContract = <String, Map<String, int>>{};
-      final receiptCountsByContract = <String, Map<String, int>>{};
+      final existingPaysByContract = <String, List<InstallmentPayment>>{};
       for (final p in existingPays) {
-        final sig = _paymentSignatureKey(
-          p.paidAt,
-          p.amountPiasters,
-          p.paymentMethod,
-        );
-        final sigMap =
-            sigCountsByContract.putIfAbsent(p.customerInstallmentId, () => {});
-        sigMap[sig] = (sigMap[sig] ?? 0) + 1;
-        final rec = p.receiptNumber?.trim() ?? '';
-        if (rec.isNotEmpty) {
-          final recMap = receiptCountsByContract.putIfAbsent(
-            p.customerInstallmentId,
-            () => {},
-          );
-          recMap[rec] = (recMap[rec] ?? 0) + 1;
-        }
+        existingPaysByContract
+            .putIfAbsent(p.customerInstallmentId, () => [])
+            .add(p);
       }
 
+      final remainingPayments = <MigrationInstallmentPaymentRow>[];
       for (final payment in newInstallmentPayments) {
         final targetId = contractIdByRef[payment.contractId];
-        if (targetId == null) continue;
-        if (_consumeMatchingPayment(
-          contractId: targetId,
-          paidAt: payment.paidAt,
-          amountPiasters: payment.amountPiasters,
-          paymentMethod: payment.paymentMethod,
-          receiptNumber: payment.receiptNumber,
-          sigCountsByContract: sigCountsByContract,
-          receiptCountsByContract: receiptCountsByContract,
-        )) {
+        if (targetId == null) {
+          remainingPayments.add(payment);
+          continue;
+        }
+        final candidates = existingPaysByContract[targetId];
+        if (candidates == null || candidates.isEmpty) {
+          remainingPayments.add(payment);
+          continue;
+        }
+
+        final rec = payment.receiptNumber?.trim() ?? '';
+        var matchIndex = -1;
+        if (rec.isNotEmpty) {
+          matchIndex = candidates.indexWhere(
+            (p) => (p.receiptNumber?.trim() ?? '') == rec,
+          );
+        }
+        if (matchIndex < 0) {
+          final sig = _paymentSignatureKey(
+            payment.paidAt,
+            payment.amountPiasters,
+            payment.paymentMethod,
+          );
+          matchIndex = candidates.indexWhere(
+            (p) =>
+                _paymentSignatureKey(
+                  p.paidAt,
+                  p.amountPiasters,
+                  p.paymentMethod,
+                ) ==
+                sig,
+          );
+        }
+
+        if (matchIndex >= 0) {
+          final matched = candidates.removeAt(matchIndex);
+          installmentPaymentConflicts.add(
+            MigrationInstallmentPaymentConflict(
+              row: payment,
+              existingPaymentId: matched.id,
+              existingContractId: targetId,
+              existingAmountPiasters: matched.amountPiasters,
+              existingPaidAt: matched.paidAt,
+              existingPaymentMethod: matched.paymentMethod,
+              existingReceiptNumber: matched.receiptNumber,
+              action: ExcelConflictAction.skip,
+            ),
+          );
           issues.add(
             ExcelRowIssue(
               entity: ExcelImportEntity.installmentPayments,
@@ -3099,8 +3126,11 @@ class ExcelWorkbookService {
                   'شيت «$paySheetName» - صف ${payment.rowNumber}: توجد دفعة مطابقة مسجلة مسبقاً على هذا العقد — سيتم تخطيها تلقائياً عند التنفيذ لمنع التكرار',
             ),
           );
+        } else {
+          remainingPayments.add(payment);
         }
       }
+      filteredNewInstallmentPayments = remainingPayments;
     }
 
     return WorkbookImportPreview(
@@ -3111,7 +3141,8 @@ class ExcelWorkbookService {
       newSuppliers: newSuppliers,
       supplierConflicts: supplierConflicts,
       newInstallments: newInstallments,
-      newInstallmentPayments: newInstallmentPayments,
+      newInstallmentPayments: filteredNewInstallmentPayments,
+      installmentPaymentConflicts: installmentPaymentConflicts,
       newExpenses: newExpenses,
       newHistoricalSales: newHistoricalSales,
       issues: issues,
@@ -4744,14 +4775,38 @@ class ExcelWorkbookService {
         }
       }
 
+      for (final conflict in preview.installmentPaymentConflicts) {
+        if (conflict.action != ExcelConflictAction.update) continue;
+        await (_db.update(_db.installmentPayments)
+              ..where((t) => t.id.equals(conflict.existingPaymentId)))
+            .write(
+          InstallmentPaymentsCompanion(
+            amountPiasters: drift.Value(conflict.row.amountPiasters),
+            paymentMethod: drift.Value(conflict.row.paymentMethod),
+            paidAt: drift.Value(conflict.row.paidAt),
+            receiptNumber: drift.Value(conflict.row.receiptNumber),
+            notes: drift.Value(conflict.row.notes),
+            updatedAt: drift.Value(now),
+          ),
+        );
+        if (conflict.row.receiptNumber != 'DOWN_PAYMENT' &&
+            conflict.row.receiptNumber != 'INTEREST_WAIVER' &&
+            conflict.row.paymentMethod != 'waiver') {
+          final delta =
+              conflict.row.amountPiasters - conflict.existingAmountPiasters;
+          existingContractPaymentDelta[conflict.existingContractId] =
+              (existingContractPaymentDelta[conflict.existingContractId] ?? 0) +
+              delta;
+        }
+      }
+
       for (final entry in existingContractPaymentDelta.entries) {
         final contract = await (_db.select(_db.customerInstallments)
               ..where((t) => t.id.equals(entry.key)))
             .getSingleOrNull();
         if (contract == null) continue;
-        final newRemaining = (contract.remainingPiasters - entry.value)
-            .clamp(0, contract.remainingPiasters)
-            .toInt();
+        final rawRemaining = contract.remainingPiasters - entry.value;
+        final newRemaining = rawRemaining < 0 ? 0 : rawRemaining;
         await (_db.update(_db.customerInstallments)
               ..where((t) => t.id.equals(entry.key)))
             .write(
