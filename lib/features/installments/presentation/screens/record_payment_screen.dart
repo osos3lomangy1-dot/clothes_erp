@@ -9,6 +9,7 @@ import '../../../../core/features/feature_gate.dart';
 import '../../../../core/utils/money.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../../invoices/data/services/receipt_settings_service.dart';
+import '../../data/services/installment_automation_settings_service.dart';
 import '../../domain/entities/customer_installment_entity.dart';
 import '../../domain/facades/installments_facade.dart';
 import '../../domain/services/installment_whatsapp_helper.dart';
@@ -78,14 +79,54 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
   final _receiptController = TextEditingController();
   String _paymentMethod = 'cash';
   DateTime _paymentDate = DateTime.now();
-  bool _closeAndMergeRemainder = false;
+  InstallmentAutomationSettings _autoSettings =
+      InstallmentAutomationSettingsService.currentOrDefault;
   bool _excessToNext = false;
+  bool _showExcessOverride = false;
+  bool? _underpaymentMergeOverride;
+  bool _showUnderpaymentOverride = false;
 
   @override
   void initState() {
     super.initState();
+    _excessToNext =
+        _autoSettings.excessBehavior == InstallmentExcessBehavior.next;
     _guardFeature();
+    _loadAutomationSettings();
     _amountController.addListener(() => setState(() {}));
+  }
+
+  Future<void> _loadAutomationSettings() async {
+    if (!getIt.isRegistered<InstallmentAutomationSettingsService>()) return;
+    final loaded =
+        await getIt<InstallmentAutomationSettingsService>().load();
+    if (!mounted) return;
+    setState(() {
+      _autoSettings = loaded;
+      if (!_showExcessOverride) {
+        _excessToNext =
+            loaded.excessBehavior == InstallmentExcessBehavior.next;
+      }
+    });
+  }
+
+  bool _effectiveShouldMergeRemainder(
+    int enteredPiasters,
+    int currentDueAmountPiasters,
+  ) {
+    if (_underpaymentMergeOverride != null) {
+      return _underpaymentMergeOverride!;
+    }
+    final remainder = currentDueAmountPiasters - enteredPiasters;
+    if (remainder <= 0) return false;
+    switch (_autoSettings.underpaymentBehavior) {
+      case InstallmentUnderpaymentBehavior.keepOpen:
+        return false;
+      case InstallmentUnderpaymentBehavior.mergeSmallRemainder:
+        return remainder <= _autoSettings.smallRemainderThresholdPiasters;
+      case InstallmentUnderpaymentBehavior.alwaysMergeToLast:
+        return true;
+    }
   }
 
   Future<void> _pickPaymentDate() async {
@@ -449,53 +490,73 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
                               children: [
                                 Icon(
                                   Icons.fast_rewind_rounded,
-                                  color: Colors.purple.shade700,
+                                  color: AppColors.primary,
                                   size: 18,
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
                                     _excessToNext
-                                        ? 'سيتم سداد القسط الحالي (${Money(currentDueAmountPiasters).toDisplay()} ج.م) وخصم الزيادة (${Money(excessPiasters).toDisplay()} ج.م) من القسط التالي مباشرة.'
-                                        : 'سيتم سداد القسط الحالي (${Money(currentDueAmountPiasters).toDisplay()} ج.م) وترحيل الزيادة (${Money(excessPiasters).toDisplay()} ج.م) لآخر قسط تلقائياً.',
+                                        ? 'تلقائياً حسب إعدادات المحل: سداد القسط الحالي (${Money(currentDueAmountPiasters).toDisplay()} ج.م) وخصم الزيادة (${Money(excessPiasters).toDisplay()} ج.م) من القسط التالي.'
+                                        : 'تلقائياً حسب إعدادات المحل: سداد القسط الحالي (${Money(currentDueAmountPiasters).toDisplay()} ج.م) وترحيل الزيادة (${Money(excessPiasters).toDisplay()} ج.م) لآخر قسط.',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
-                                      color: Colors.purple.shade900,
+                                      color: AppColors.primary,
                                     ),
                                   ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 8),
-                            SizedBox(
-                              width: double.infinity,
-                              child: SegmentedButton<bool>(
-                                key: const Key('excess_destination_selector'),
-                                segments: const [
-                                  ButtonSegment<bool>(
-                                    value: false,
-                                    label: Text(
-                                      'ترحيل الزيادة لآخر قسط (الافتراضي)',
-                                      style: TextStyle(fontSize: 11.5),
-                                    ),
-                                  ),
-                                  ButtonSegment<bool>(
-                                    value: true,
-                                    label: Text(
-                                      'خصم الزيادة من القسط التالي مباشرة',
-                                      style: TextStyle(fontSize: 11.5),
-                                    ),
-                                  ),
-                                ],
-                                selected: {_excessToNext},
-                                onSelectionChanged: (sel) {
-                                  if (sel.isNotEmpty) {
-                                    setState(() => _excessToNext = sel.first);
-                                  }
-                                },
+                            Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: TextButton(
+                                key: const Key('toggle_excess_override_btn'),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                onPressed: () => setState(
+                                  () => _showExcessOverride = !_showExcessOverride,
+                                ),
+                                child: Text(
+                                  _showExcessOverride
+                                      ? 'إخفاء التعديل اليدوي'
+                                      : 'تغيير الوجهة لهذه الدفعة',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
                               ),
                             ),
+                            if (_showExcessOverride) ...[
+                              const SizedBox(height: 4),
+                              SizedBox(
+                                width: double.infinity,
+                                child: SegmentedButton<bool>(
+                                  key: const Key('excess_destination_selector'),
+                                  segments: const [
+                                    ButtonSegment<bool>(
+                                      value: false,
+                                      label: Text(
+                                        'ترحيل لآخر قسط',
+                                        style: TextStyle(fontSize: 11.5),
+                                      ),
+                                    ),
+                                    ButtonSegment<bool>(
+                                      value: true,
+                                      label: Text(
+                                        'خصم من القسط التالي',
+                                        style: TextStyle(fontSize: 11.5),
+                                      ),
+                                    ),
+                                  ],
+                                  selected: {_excessToNext},
+                                  onSelectionChanged: (sel) {
+                                    if (sel.isNotEmpty) {
+                                      setState(() => _excessToNext = sel.first);
+                                    }
+                                  },
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -585,36 +646,93 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
                         enteredPiasters < currentDueAmountPiasters &&
                         state.remainingPiasters > currentDueAmountPiasters &&
                         state.nextInstallmentNumber != null) ...[
-                      Material(
-                        color: AppColors.surface,
-                        clipBehavior: Clip.antiAlias,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          side: const BorderSide(
-                            color: AppColors.outlineVariant,
-                          ),
-                        ),
-                        child: CheckboxListTile(
-                          key: const Key('record_payment_merge_remainder_cb'),
-                          value: _closeAndMergeRemainder,
-                          activeColor: AppColors.primary,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 2,
-                          ),
-                          controlAffinity: ListTileControlAffinity.leading,
-                          title: const Text(
-                            'إقفال القسط الحالي وترحيل المتبقي على آخر قسط تلقائياً',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.onSurface,
+                      Builder(
+                        builder: (context) {
+                          final willMerge = _effectiveShouldMergeRemainder(
+                            enteredPiasters,
+                            currentDueAmountPiasters,
+                          );
+                          final rem = currentDueAmountPiasters - enteredPiasters;
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
                             ),
-                          ),
-                          onChanged: (v) {
-                            setState(() => _closeAndMergeRemainder = v ?? false);
-                          },
-                        ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: AppColors.outlineVariant,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.info_outline_rounded,
+                                      size: 18,
+                                      color: AppColors.primary,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        willMerge
+                                            ? 'تلقائياً حسب إعدادات المحل: سيتم إقفال القسط وترحيل المتبقي (${Money(rem).toDisplay()} ج.م) لآخر قسط.'
+                                            : 'تلقائياً حسب إعدادات المحل: سيبقى القسط مفتوحاً بمتبقي (${Money(rem).toDisplay()} ج.م).',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.onSurface,
+                                        ),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      key: const Key(
+                                        'toggle_underpayment_override_btn',
+                                      ),
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      onPressed: () {
+                                        setState(() {
+                                          _showUnderpaymentOverride = true;
+                                          _underpaymentMergeOverride = !willMerge;
+                                        });
+                                      },
+                                      child: const Text(
+                                        'تعديل استثنائي',
+                                        style: TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (_showUnderpaymentOverride)
+                                  CheckboxListTile(
+                                    key: const Key(
+                                      'record_payment_merge_remainder_cb',
+                                    ),
+                                    value: willMerge,
+                                    activeColor: AppColors.primary,
+                                    contentPadding: EdgeInsets.zero,
+                                    controlAffinity:
+                                        ListTileControlAffinity.leading,
+                                    title: const Text(
+                                      'إقفال القسط الحالي وترحيل المتبقي على آخر قسط',
+                                      style: TextStyle(fontSize: 12.5),
+                                    ),
+                                    onChanged: (v) {
+                                      setState(
+                                        () => _underpaymentMergeOverride =
+                                            v ?? false,
+                                      );
+                                    },
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: 12),
                     ],
@@ -792,11 +910,14 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
         ? state.nextInstallmentRemainingPiasters
         : state.monthlyAmountPiasters;
     final shouldMergeRemainder =
-        _closeAndMergeRemainder &&
         amountPiasters > 0 &&
         amountPiasters < currentDueAmountPiasters &&
         state.remainingPiasters > currentDueAmountPiasters &&
-        state.nextInstallmentNumber != null;
+        state.nextInstallmentNumber != null &&
+        _effectiveShouldMergeRemainder(
+          amountPiasters,
+          currentDueAmountPiasters,
+        );
 
     final rawNotes = _notesController.text.trim();
     final hasExcess =
@@ -891,6 +1012,16 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
         }
       } catch (_) {}
 
+      if (!context.mounted) return;
+      if (_autoSettings.autoOpenWhatsAppReceiptAfterPayment &&
+          receiptWhatsAppUri != null) {
+        try {
+          await launchUrl(
+            receiptWhatsAppUri,
+            mode: LaunchMode.externalApplication,
+          );
+        } catch (_) {}
+      }
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

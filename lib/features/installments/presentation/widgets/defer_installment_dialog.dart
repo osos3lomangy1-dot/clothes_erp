@@ -55,6 +55,9 @@ class _DeferInstallmentDialogState extends State<DeferInstallmentDialog> {
   @override
   void initState() {
     super.initState();
+    _mode = (widget.isPartiallyPaid && widget.paidPiasters > 0)
+        ? InstallmentDeferralMode.mergeRemainderIntoLast
+        : InstallmentDeferralMode.customDate;
     _customDueDate = widget.entry.dueDate.add(const Duration(days: 7));
     _checkPinStatus();
   }
@@ -254,10 +257,13 @@ class _DeferInstallmentDialogState extends State<DeferInstallmentDialog> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'تاريخ الاستحقاق الحالي: $dueStr',
-                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 12.5),
+                    Flexible(
+                      child: Text(
+                        'تاريخ الاستحقاق الحالي: $dueStr',
+                        style: const TextStyle(fontFamily: 'Cairo', fontSize: 12.5),
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
                       '${Money(widget.entry.amountPiasters).toDisplay()} ج.م',
                       style: TextStyle(
@@ -287,42 +293,167 @@ class _DeferInstallmentDialogState extends State<DeferInstallmentDialog> {
                 },
                 child: Column(
                   children: [
-                    RadioListTile<InstallmentDeferralMode>(
-                      value: InstallmentDeferralMode.shiftRemaining,
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'ترحيل هذا القسط وما بعده دورية واحدة للأمام',
-                        style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.w600),
+                    if (widget.isPartiallyPaid && widget.paidPiasters > 0) ...[
+                      RadioListTile<InstallmentDeferralMode>(
+                        key: const Key('defer_merge_remainder_radio'),
+                        value: InstallmentDeferralMode.mergeRemainderIntoLast,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'إقفال القسط وترحيل المتبقي على آخر قسط',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'يُقفل القسط الحالي على ${Money(widget.paidPiasters).toDisplay()} ج.م ويُضاف المتبقي (${Money(widget.entry.amountPiasters - widget.paidPiasters).toDisplay()} ج.م) على قيمة آخر قسط بدون زيادة شهر جديد',
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 11.5,
+                          ),
+                        ),
                       ),
-                      subtitle: const Text(
-                        'يُؤجّل القسط الحالي وكل الأقساط التالية له بمقدار دورية واحدة',
-                        style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                      ExpansionTile(
+                        key: const Key('defer_advanced_options'),
+                        tilePadding: EdgeInsets.zero,
+                        childrenPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'خيارات متقدمة',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        children: [
+                          RadioListTile<InstallmentDeferralMode>(
+                            value: InstallmentDeferralMode.carryRemainderToEnd,
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'إقفال القسط على المدفوع وترحيل المتبقي لنهاية العقد',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: Text(
+                              'يُقفل القسط الحالي على ${Money(widget.paidPiasters).toDisplay()} ج.م ويُضاف قسط جديد بالمتبقي (${Money(widget.entry.amountPiasters - widget.paidPiasters).toDisplay()} ج.م) بعد آخر قسط',
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ),
+                          RadioListTile<InstallmentDeferralMode>(
+                            value: InstallmentDeferralMode.customDate,
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'تأجيل لتاريخ محدد',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          RadioListTile<InstallmentDeferralMode>(
+                            value: InstallmentDeferralMode.shiftRemaining,
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'ترحيل الجدول شهراً للأمام',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          RadioListTile<InstallmentDeferralMode>(
+                            value: InstallmentDeferralMode.moveToEnd,
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'نقل هذا القسط فقط لنهاية العقد بعد آخر قسط',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    RadioListTile<InstallmentDeferralMode>(
-                      value: InstallmentDeferralMode.moveToEnd,
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'نقل هذا القسط فقط لنهاية العقد بعد آخر قسط',
-                        style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.w600),
+                    ] else ...[
+                      RadioListTile<InstallmentDeferralMode>(
+                        key: const Key('defer_custom_date_radio'),
+                        value: InstallmentDeferralMode.customDate,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'تأجيل لتاريخ محدد',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: const Text(
+                          'اختيار تاريخ استحقاق مخصص لهذا القسط فقط مع إعادة ترتيب الجدول زمنياً',
+                          style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                        ),
                       ),
-                      subtitle: const Text(
-                        'تبقى باقي الأقساط في مواعيدها ويُنقل هذا القسط فقط لنهاية الجدول',
-                        style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                      RadioListTile<InstallmentDeferralMode>(
+                        key: const Key('defer_shift_remaining_radio'),
+                        value: InstallmentDeferralMode.shiftRemaining,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'ترحيل الجدول شهراً للأمام',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: const Text(
+                          'يُؤجّل القسط الحالي وكل الأقساط التالية له بمقدار دورية واحدة',
+                          style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                        ),
                       ),
-                    ),
-                    RadioListTile<InstallmentDeferralMode>(
-                      value: InstallmentDeferralMode.customDate,
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'تأجيل هذا القسط لتاريخ محدد',
-                        style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.w600),
+                      ExpansionTile(
+                        key: const Key('defer_advanced_options'),
+                        tilePadding: EdgeInsets.zero,
+                        childrenPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'خيارات متقدمة',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        children: [
+                          RadioListTile<InstallmentDeferralMode>(
+                            value: InstallmentDeferralMode.moveToEnd,
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'نقل هذا القسط فقط لنهاية العقد بعد آخر قسط',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'تبقى باقي الأقساط في مواعيدها ويُنقل هذا القسط فقط لنهاية الجدول',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      subtitle: const Text(
-                        'اختيار تاريخ استحقاق مخصص لهذا القسط فقط مع إعادة ترتيب الجدول زمنياً',
-                        style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
-                      ),
-                    ),
+                    ],
                     if (_mode == InstallmentDeferralMode.customDate)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8, right: 12, left: 12),
@@ -343,32 +474,6 @@ class _DeferInstallmentDialogState extends State<DeferInstallmentDialog> {
                               setState(() => _customDueDate = picked);
                             }
                           },
-                        ),
-                      ),
-                    if (widget.isPartiallyPaid && widget.paidPiasters > 0)
-                      RadioListTile<InstallmentDeferralMode>(
-                        value: InstallmentDeferralMode.carryRemainderToEnd,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'إقفال القسط على المدفوع وترحيل المتبقي لنهاية العقد',
-                          style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          'يُقفل القسط الحالي على ${Money(widget.paidPiasters).toDisplay()} ج.م ويُضاف قسط جديد بالمتبقي (${Money(widget.entry.amountPiasters - widget.paidPiasters).toDisplay()} ج.م) بعد آخر قسط',
-                          style: const TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
-                        ),
-                      ),
-                    if (widget.isPartiallyPaid && widget.paidPiasters > 0)
-                      RadioListTile<InstallmentDeferralMode>(
-                        value: InstallmentDeferralMode.mergeRemainderIntoLast,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'إقفال القسط على المدفوع وإضافة المتبقي على آخر قسط',
-                          style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          'يُقفل القسط الحالي على ${Money(widget.paidPiasters).toDisplay()} ج.م ويُضاف المتبقي (${Money(widget.entry.amountPiasters - widget.paidPiasters).toDisplay()} ج.م) على قيمة آخر قسط بدون زيادة شهر جديد',
-                          style: const TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
                         ),
                       ),
                   ],

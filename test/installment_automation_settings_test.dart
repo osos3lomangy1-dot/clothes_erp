@@ -1,0 +1,372 @@
+import 'package:clothes_erp/core/database/app_database.dart';
+import 'package:clothes_erp/core/database/branch_provider.dart';
+import 'package:clothes_erp/core/database/tx_writer.dart';
+import 'package:clothes_erp/core/errors/failures.dart';
+import 'package:clothes_erp/core/features/feature_gate.dart';
+import 'package:clothes_erp/features/auth/data/datasources/auth_local_data_source.dart';
+import 'package:clothes_erp/features/auth/data/models/user_model.dart';
+import 'package:clothes_erp/features/customers/domain/entities/customer_entity.dart';
+import 'package:clothes_erp/features/customers/domain/repositories/customer_repository.dart';
+import 'package:clothes_erp/features/installments/data/repositories/installments_facade_impl.dart';
+import 'package:clothes_erp/features/installments/data/services/installment_automation_settings_service.dart';
+import 'package:clothes_erp/features/installments/data/services/manager_pin_service.dart';
+import 'package:clothes_erp/features/installments/domain/entities/installment_schedule_entry.dart';
+import 'package:clothes_erp/features/installments/domain/facades/installments_facade.dart';
+import 'package:clothes_erp/features/installments/domain/services/installment_calculator.dart';
+import 'package:clothes_erp/features/installments/presentation/cubits/installments_list_cubit.dart';
+import 'package:clothes_erp/features/installments/presentation/screens/installment_detail_screen.dart';
+import 'package:clothes_erp/features/installments/presentation/screens/record_payment_screen.dart';
+import 'package:clothes_erp/features/installments/presentation/widgets/defer_installment_dialog.dart';
+import 'package:dartz/dartz.dart';
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+
+class _FakeAuth implements AuthLocalDataSource {
+  UserModel _user = UserModel(
+    id: 'u_auto',
+    name: 'مدير',
+    email: 'auto@bay3ah.local',
+    role: 'admin',
+    isActive: true,
+    createdAt: DateTime(2026, 1, 1),
+  );
+  @override
+  Future<void> cacheUser(UserModel user) async => _user = user;
+  @override
+  Future<UserModel?> getCachedUser() async => _user;
+  @override
+  Future<void> clearCache() async {}
+}
+
+class _FakeCustomerRepo implements CustomerRepository {
+  List<CustomerEntity> customers = [];
+  @override
+  Future<Either<Failure, List<CustomerEntity>>> getCustomers({
+    String? search,
+  }) async => Right(customers);
+  @override
+  Future<Either<Failure, CustomerEntity?>> getCustomerById(String id) async =>
+      Right(customers.where((c) => c.id == id).firstOrNull);
+  @override
+  Future<Either<Failure, void>> addCustomer(CustomerEntity customer) async =>
+      const Right(null);
+  @override
+  Future<Either<Failure, void>> updateCustomer(CustomerEntity customer) async =>
+      const Right(null);
+  @override
+  Future<Either<Failure, void>> deleteCustomer(String id) async =>
+      const Right(null);
+}
+
+void main() {
+  final sl = GetIt.instance;
+  late AppDatabase db;
+  late BranchProvider bp;
+  late TxWriter tx;
+  late _FakeAuth auth;
+  late FeatureGate gate;
+  late ManagerPinService pin;
+  late InstallmentsFacadeImpl facade;
+  late InstallmentAutomationSettingsService autoService;
+  late _FakeCustomerRepo customerRepo;
+
+  setUp(() async {
+    await sl.reset();
+    db = AppDatabase(NativeDatabase.memory());
+    bp = BranchProvider(db);
+    tx = TxWriter(db);
+    auth = _FakeAuth();
+    gate = FeatureGate(db, auth, tx, bp);
+    await gate.setFeatureEnabled(
+      FeatureKeys.installments,
+      true,
+      userId: 'u_auto',
+    );
+    pin = ManagerPinService(db, tx, bp, auth, gate);
+    await pin.setPin(pin: '1234', userId: 'u_auto');
+    facade = InstallmentsFacadeImpl(db, tx, bp, auth, gate, pin);
+    autoService = InstallmentAutomationSettingsService(db);
+    customerRepo = _FakeCustomerRepo();
+
+    sl.registerSingleton<AppDatabase>(db);
+    sl.registerSingleton<FeatureGate>(gate);
+    sl.registerSingleton<ManagerPinService>(pin);
+    sl.registerSingleton<InstallmentsFacade>(facade);
+    sl.registerSingleton<CustomerRepository>(customerRepo);
+    sl.registerSingleton<InstallmentAutomationSettingsService>(autoService);
+
+    final now = DateTime(2026, 10, 1);
+    await db.into(db.users).insert(
+          UsersCompanion.insert(
+            id: 'u_auto',
+            branchId: 'b1',
+            username: 'admin_auto',
+            displayName: 'مدير',
+            role: 'admin',
+            passwordHash: 'h',
+            passwordSalt: 's',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+  });
+
+  tearDown(() async {
+    await db.close();
+    await sl.reset();
+  });
+
+  Future<String> seedContract({
+    String saleId = 's_auto_1',
+    int total = 30000,
+    int durationMonths = 3,
+  }) async {
+    final now = DateTime(2026, 10, 1);
+    customerRepo.customers = [
+      CustomerEntity(
+        id: 'c_auto',
+        name: 'عميل تلقائي',
+        phone: '01011223344',
+        createdAt: now,
+      ),
+    ];
+    await db.into(db.customers).insert(
+          CustomersCompanion.insert(
+            id: 'c_auto',
+            branchId: 'b1',
+            name: 'عميل تلقائي',
+            phone: '01011223344',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+    await db.into(db.sales).insert(
+          SalesCompanion.insert(
+            id: saleId,
+            branchId: 'b1',
+            shortRef: 'SAUTO1',
+            cashierId: 'u_auto',
+            subtotal: total,
+            discountType: 'none',
+            total: total,
+            paymentMethod: 'installment',
+            date: now,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+    final res = await facade.createContract(
+      saleId: saleId,
+      customerId: 'c_auto',
+      totalPiasters: total,
+      downPaymentPiasters: 0,
+      interestBp: 0,
+      interestModel: InstallmentInterestModel.fixed,
+      durationMonths: durationMonths,
+      startDate: now,
+      firstDueDate: now.add(const Duration(days: 30)),
+      pin: '1234',
+    );
+    return res.getOrElse(() => throw StateError('failed')).id;
+  }
+
+  test('InstallmentAutomationSettingsService persists and loads all 6 settings with safe defaults', () async {
+    final defaults = await autoService.load();
+    expect(defaults.excessBehavior, InstallmentExcessBehavior.last);
+    expect(
+      defaults.underpaymentBehavior,
+      InstallmentUnderpaymentBehavior.keepOpen,
+    );
+    expect(defaults.smallRemainderThresholdPiasters, 500);
+    expect(defaults.waiverBehavior, InstallmentWaiverBehavior.distribute);
+    expect(defaults.defaultListSort, 'default');
+    expect(defaults.autoOpenWhatsAppReceiptAfterPayment, isFalse);
+
+    const updated = InstallmentAutomationSettings(
+      excessBehavior: InstallmentExcessBehavior.next,
+      underpaymentBehavior: InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+      smallRemainderThresholdPiasters: 1000,
+      waiverBehavior: InstallmentWaiverBehavior.fromLast,
+      defaultListSort: 'most_overdue',
+      autoOpenWhatsAppReceiptAfterPayment: true,
+    );
+    await autoService.save(updated);
+
+    final reloaded = await InstallmentAutomationSettingsService(db).load();
+    expect(reloaded.excessBehavior, InstallmentExcessBehavior.next);
+    expect(
+      reloaded.underpaymentBehavior,
+      InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+    );
+    expect(reloaded.smallRemainderThresholdPiasters, 1000);
+    expect(reloaded.waiverBehavior, InstallmentWaiverBehavior.fromLast);
+    expect(reloaded.defaultListSort, 'most_overdue');
+    expect(reloaded.autoOpenWhatsAppReceiptAfterPayment, isTrue);
+  });
+
+  test('InstallmentsListCubit applies defaultListSort on initial load and allows manual override', () async {
+    await autoService.save(
+      const InstallmentAutomationSettings(defaultListSort: 'most_overdue'),
+    );
+    final cubit = InstallmentsListCubit(facade, customerRepo);
+    await cubit.loadContracts();
+    expect(cubit.state.sortBy, 'most_overdue');
+
+    cubit.setSortBy('highest_remaining');
+    expect(cubit.state.sortBy, 'highest_remaining');
+    await cubit.close();
+  });
+
+  testWidgets('DeferInstallmentDialog adapts options for unpaid vs partially paid installments', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final entry = InstallmentScheduleEntry(
+      installmentNumber: 1,
+      dueDate: DateTime(2026, 11, 1),
+      amountPiasters: 10000,
+      principalComponentPiasters: 10000,
+      interestComponentPiasters: 0,
+    );
+
+    // 1) Unpaid installment: shows 2 main options + ExpansionTile('خيارات متقدمة')
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: DeferInstallmentDialog(
+            entry: entry,
+            isPinRequired: false,
+            isPartiallyPaid: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('defer_custom_date_radio')), findsOneWidget);
+    expect(find.byKey(const Key('defer_shift_remaining_radio')), findsOneWidget);
+    expect(find.byKey(const Key('defer_merge_remainder_radio')), findsNothing);
+    expect(find.byKey(const Key('defer_advanced_options')), findsOneWidget);
+
+    // 2) Partially paid installment: shows mergeRemainder as first & default option
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: DeferInstallmentDialog(
+            entry: entry,
+            isPinRequired: false,
+            isPartiallyPaid: true,
+            paidPiasters: 7000,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('defer_merge_remainder_radio')), findsOneWidget);
+    expect(find.byKey(const Key('defer_advanced_options')), findsOneWidget);
+  });
+
+  testWidgets('InstallmentDetailScreen keeps 3 primary buttons + PopupMenuButton and applies waiverBehavior automatically', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await autoService.save(
+      const InstallmentAutomationSettings(
+        waiverBehavior: InstallmentWaiverBehavior.fromLast,
+      ),
+    );
+    final contractId = await seedContract();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: InstallmentDetailScreen(contractId: contractId),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 3 primary buttons + PopupMenuButton
+    expect(find.text('تسجيل دفعة جديدة'), findsOneWidget);
+    expect(
+      find.byKey(const Key('installment_whatsapp_reminder_btn')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('installment_short_statement_btn')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('installment_more_actions_menu')),
+      findsOneWidget,
+    );
+    // Secondary buttons are moved into PopupMenuButton
+    expect(find.text('سداد مبكر / تسوية العقد'), findsNothing);
+
+    // Open PopupMenuButton -> tap 'خصم سماح / جبر'
+    await tester.tap(find.byKey(const Key('installment_more_actions_menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('خصم سماح / جبر'));
+    await tester.pumpAndSettle();
+
+    // Automatic waiver text shown, SegmentedButton hidden until override tapped
+    expect(find.textContaining('خصم من آخر قسط للخلف'), findsOneWidget);
+    expect(find.byKey(const Key('waiver_mode_selector')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('toggle_waiver_override_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('waiver_mode_selector')), findsOneWidget);
+  });
+
+  testWidgets('RecordPaymentScreen hides excess SegmentedButton by default and auto-merges small underpayment remainder', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await autoService.save(
+      const InstallmentAutomationSettings(
+        excessBehavior: InstallmentExcessBehavior.next,
+        underpaymentBehavior: InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+        smallRemainderThresholdPiasters: 500, // 5 EGP
+      ),
+    );
+    final contractId = await seedContract(total: 30000, durationMonths: 3); // 100 EGP/month
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: RecordPaymentScreen(contractId: contractId),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1) Enter excess amount: 150 EGP (> 100 EGP due)
+    await tester.enterText(find.byType(TextField).first, '150');
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('تلقائياً حسب إعدادات المحل'), findsOneWidget);
+    expect(find.byKey(const Key('excess_destination_selector')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('toggle_excess_override_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('excess_destination_selector')), findsOneWidget);
+
+    // 2) Enter underpayment within 5 EGP threshold: 97 EGP (remainder = 3 EGP <= 5 EGP)
+    await tester.enterText(find.byType(TextField).first, '97');
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('سيتم إقفال القسط وترحيل المتبقي'),
+      findsOneWidget,
+    );
+  });
+}

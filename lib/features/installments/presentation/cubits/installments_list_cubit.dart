@@ -4,9 +4,11 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:injectable/injectable.dart';
 
 import 'package:dartz/dartz.dart';
+import '../../../../core/di/injection.dart';
 import '../../../../core/errors/failures.dart';
 import '../../../../core/utils/arabic_text_helper.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
+import '../../data/services/installment_automation_settings_service.dart';
 import '../../domain/entities/bulk_installment_payment_result.dart';
 import '../../domain/entities/customer_installment_entity.dart';
 import '../../domain/entities/customer_installments_summary.dart';
@@ -125,6 +127,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
   final InstallmentsFacade _facade;
   final CustomerRepository _customerRepo;
   Timer? _debounceTimer;
+  bool _initialSortApplied = false;
 
   InstallmentsListCubit(
     this._facade,
@@ -141,6 +144,18 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
 
   Future<void> loadContracts() async {
     emit(state.copyWith(status: InstallmentsListStatus.loading));
+
+    var effectiveSortBy = state.sortBy;
+    if (!_initialSortApplied &&
+        getIt.isRegistered<InstallmentAutomationSettingsService>()) {
+      try {
+        final autoSettings =
+            await getIt<InstallmentAutomationSettingsService>().load();
+        if (!_initialSortApplied && state.sortBy == 'default') {
+          effectiveSortBy = autoSettings.defaultListSort;
+        }
+      } catch (_) {}
+    }
 
     final now = DateTime.now();
     final groupedRes = await _facade.getGroupedByCustomer(
@@ -232,7 +247,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
       state.customToDate,
       customerMap,
       nextDueByContractId: nextDueMap,
-      sortBy: state.sortBy,
+      sortBy: effectiveSortBy,
     );
     final filteredGroups = _applyGroupFilters(
       groups,
@@ -242,11 +257,12 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
       state.customFromDate,
       state.customToDate,
       nextDueByContractId: nextDueMap,
-      sortBy: state.sortBy,
+      sortBy: effectiveSortBy,
     );
     final metaWarning = _facade is InstallmentsMetaWarningSource
         ? (_facade as InstallmentsMetaWarningSource).lastMetaWarning
         : null;
+    _initialSortApplied = true;
     emit(state.copyWith(
       status: InstallmentsListStatus.success,
       allContracts: contracts,
@@ -255,6 +271,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
       groupedByCustomer: filteredGroups,
       customerNames: customerMap,
       nextDueByContractId: nextDueMap,
+      sortBy: effectiveSortBy,
       metaWarning: metaWarning,
     ));
   }
@@ -346,6 +363,7 @@ class InstallmentsListCubit extends Cubit<InstallmentsListState> {
   }
 
   void setSortBy(String sortBy) {
+    _initialSortApplied = true;
     final filteredContracts = _applyFilters(
       state.allContracts,
       state.searchQuery,

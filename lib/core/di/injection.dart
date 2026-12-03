@@ -13,6 +13,7 @@ import '../../features/pre_orders/domain/repositories/pre_orders_repository.dart
 import '../../features/pre_orders/presentation/cubits/pre_orders_cubit.dart';
 import '../../features/employees/domain/repositories/employee_repository.dart';
 import '../../features/employees/presentation/cubits/cashier_payroll_cubit.dart';
+import '../../features/installments/data/services/installment_automation_settings_service.dart';
 import '../../features/installments/data/services/manager_pin_service.dart';
 import '../../features/reports/data/repositories/smart_inventory_repository_impl.dart';
 import '../../features/reports/domain/repositories/smart_inventory_repository.dart';
@@ -194,6 +195,11 @@ Future<void> configureDependencies() async {
   if (!getIt.isRegistered<AnomalyRadarService>()) {
     getIt.registerLazySingleton<AnomalyRadarService>(
       () => AnomalyRadarService(getIt<AppDatabase>()),
+    );
+  }
+  if (!getIt.isRegistered<InstallmentAutomationSettingsService>()) {
+    getIt.registerLazySingleton<InstallmentAutomationSettingsService>(
+      () => InstallmentAutomationSettingsService(getIt<AppDatabase>()),
     );
   }
 }

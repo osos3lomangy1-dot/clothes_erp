@@ -13,6 +13,7 @@ import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../../customers/presentation/widgets/customer_profile_dialog.dart';
 import '../../../invoices/data/services/receipt_settings_service.dart';
 import '../../../invoices/presentation/widgets/invoice_details_dialog.dart';
+import '../../data/services/installment_automation_settings_service.dart';
 import '../../data/services/manager_pin_service.dart';
 import '../../domain/entities/customer_installment_entity.dart';
 import '../../domain/entities/installment_payment_entity.dart';
@@ -960,94 +961,6 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
               }
             },
           ),
-        if (canPay && contract.status != 'legal_case')
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.onSurface,
-              side: const BorderSide(color: AppColors.outlineVariant),
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            icon: state.isSettling
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.bolt_rounded, size: 20),
-            label: const Text(
-              'سداد مبكر / تسوية العقد',
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontWeight: FontWeight.bold,
-                fontSize: 14,
-              ),
-            ),
-            onPressed: state.isSettling
-                ? null
-                : () => _openEarlySettlementDialog(
-                    context,
-                    cubit,
-                    state,
-                    contract,
-                  ),
-          ),
-        if (canPay && contract.status != 'legal_case')
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.primary,
-              side: BorderSide(
-                color: AppColors.primary.withValues(alpha: 0.45),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            icon: state.isRescheduling
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.event_repeat_rounded, size: 20),
-            label: const Text(
-              'تمديد المدة / إعادة جدولة',
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontWeight: FontWeight.bold,
-                fontSize: 14,
-              ),
-            ),
-            onPressed: state.isRescheduling
-                ? null
-                : () => _openRescheduleDialog(context, cubit, state, contract),
-          ),
-        if (canPay)
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.secondary,
-              side: BorderSide(color: AppColors.secondary),
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            icon: const Icon(Icons.discount_outlined, size: 20),
-            label: const Text(
-              'خصم سماح / جبر',
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontWeight: FontWeight.bold,
-                fontSize: 14,
-              ),
-            ),
-            onPressed: state.isRescheduling
-                ? null
-                : () => _openWaiverDiscountDialog(context, cubit, contract),
-          ),
         if (canPay)
           Builder(
             builder: (context) {
@@ -1103,7 +1016,7 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
           ),
           icon: const Icon(Icons.summarize_outlined, size: 20),
           label: const Text(
-            'طباعة / كشف حساب مختصر',
+            'طباعة كشف حساب',
             style: TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.bold,
@@ -1112,6 +1025,130 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
           ),
           onPressed: () => _printShortStatement(context, state, contract),
         ),
+        if (canPay ||
+            (contract.status != 'cancelled' &&
+                contract.status != 'completed' &&
+                contract.status != 'written_off' &&
+                contract.status != 'cancelled_bad_debt' &&
+                contract.status != 'legal_case'))
+          PopupMenuButton<String>(
+            key: const Key('installment_more_actions_menu'),
+            onSelected: (action) {
+              switch (action) {
+                case 'early_settle':
+                  _openEarlySettlementDialog(context, cubit, state, contract);
+                  break;
+                case 'reschedule':
+                  _openRescheduleDialog(context, cubit, state, contract);
+                  break;
+                case 'waiver':
+                  _openWaiverDiscountDialog(context, cubit, contract);
+                  break;
+                case 'legal':
+                  _confirmToggleLegalCase(context, cubit, true);
+                  break;
+                case 'cancel':
+                  _confirmCancelContract(context, cubit);
+                  break;
+              }
+            },
+            itemBuilder: (ctx) => [
+              if (canPay && contract.status != 'legal_case')
+                const PopupMenuItem<String>(
+                  value: 'early_settle',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.bolt_rounded, size: 20),
+                    title: Text(
+                      'سداد مبكر / تسوية',
+                      style: TextStyle(fontFamily: 'Cairo', fontSize: 13),
+                    ),
+                  ),
+                ),
+              if (canPay)
+                const PopupMenuItem<String>(
+                  value: 'waiver',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.discount_outlined, size: 20),
+                    title: Text(
+                      'خصم سماح / جبر',
+                      style: TextStyle(fontFamily: 'Cairo', fontSize: 13),
+                    ),
+                  ),
+                ),
+              if (canPay && contract.status != 'legal_case')
+                const PopupMenuItem<String>(
+                  value: 'reschedule',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.event_repeat_rounded, size: 20),
+                    title: Text(
+                      'تمديد المدة / إعادة جدولة',
+                      style: TextStyle(fontFamily: 'Cairo', fontSize: 13),
+                    ),
+                  ),
+                ),
+              if (contract.status != 'cancelled' &&
+                  contract.status != 'completed' &&
+                  contract.status != 'written_off' &&
+                  contract.status != 'cancelled_bad_debt' &&
+                  contract.status != 'legal_case') ...[
+                const PopupMenuItem<String>(
+                  value: 'legal',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.gavel_rounded, size: 20),
+                    title: Text(
+                      'تحويل لإجراء قانوني',
+                      style: TextStyle(fontFamily: 'Cairo', fontSize: 13),
+                    ),
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'cancel',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.cancel_outlined, size: 20),
+                    title: Text(
+                      'إلغاء العقد',
+                      style: TextStyle(fontFamily: 'Cairo', fontSize: 13),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              decoration: BoxDecoration(
+                border: Border.all(color: AppColors.outlineVariant),
+                borderRadius: BorderRadius.circular(12),
+                color: Colors.white,
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.more_horiz_rounded, size: 20),
+                  SizedBox(width: 6),
+                  Text(
+                    'إجراءات أخرى',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
+                  SizedBox(width: 4),
+                  Icon(Icons.arrow_drop_down_rounded, size: 20),
+                ],
+              ),
+            ),
+          ),
         if (contract.status == 'legal_case') ...[
           // Option 1: تحصيل وتسوية قضائية (تم التخليص)
           ElevatedButton.icon(
@@ -1179,50 +1216,6 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
               ),
             ),
             onPressed: () => _confirmToggleLegalCase(context, cubit, false),
-          ),
-        ] else if (contract.status != 'cancelled' &&
-            contract.status != 'completed' &&
-            contract.status != 'written_off' &&
-            contract.status != 'cancelled_bad_debt') ...[
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.error.withValues(alpha: 0.8),
-              side: BorderSide(color: AppColors.error.withValues(alpha: 0.3)),
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            icon: const Icon(Icons.gavel_rounded, size: 20),
-            label: const Text(
-              'تحويل لإجراء قانوني',
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontWeight: FontWeight.bold,
-                fontSize: 14,
-              ),
-            ),
-            onPressed: () => _confirmToggleLegalCase(context, cubit, true),
-          ),
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.error.withValues(alpha: 0.8),
-              side: BorderSide(color: AppColors.error.withValues(alpha: 0.3)),
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            icon: const Icon(Icons.cancel_outlined, size: 20),
-            label: const Text(
-              'إلغاء العقد',
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontWeight: FontWeight.bold,
-                fontSize: 14,
-              ),
-            ),
-            onPressed: () => _confirmCancelContract(context, cubit),
           ),
         ],
       ],
@@ -1831,7 +1824,13 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
     final unpaidCount = cubit.state.allocations
         .where((a) => !a.isPaid && a.remainingPiasters > 0)
         .length;
-    var fromLastOnly = false;
+    final autoSettings = getIt.isRegistered<InstallmentAutomationSettingsService>()
+        ? await getIt<InstallmentAutomationSettingsService>().load()
+        : InstallmentAutomationSettingsService.currentOrDefault;
+    if (!context.mounted) return;
+    var fromLastOnly =
+        autoSettings.waiverBehavior == InstallmentWaiverBehavior.fromLast;
+    var showWaiverOverride = false;
     String? err;
 
     final confirmed = await showDialog<bool>(
@@ -1884,31 +1883,65 @@ class _InstallmentDetailViewState extends State<_InstallmentDetailView> {
                 ),
                 if (unpaidCount > 1) ...[
                   const SizedBox(height: 10),
-                  SegmentedButton<bool>(
-                    key: const Key('waiver_mode_selector'),
-                    segments: const [
-                      ButtonSegment<bool>(
-                        value: false,
-                        label: Text(
-                          'توزيع على الأقساط المتبقية (الافتراضي)',
-                          style: TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          fromLastOnly
+                              ? 'تلقائياً حسب إعدادات المحل: خصم من آخر قسط للخلف'
+                              : 'تلقائياً حسب إعدادات المحل: توزيع على الأقساط المتبقية',
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 11.5,
+                            color: AppColors.onSurfaceVariant,
+                          ),
                         ),
                       ),
-                      ButtonSegment<bool>(
-                        value: true,
-                        label: Text(
-                          'خصم من آخر قسط للخلف فقط',
-                          style: TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                      TextButton(
+                        key: const Key('toggle_waiver_override_btn'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () => setDlgState(
+                          () => showWaiverOverride = !showWaiverOverride,
+                        ),
+                        child: Text(
+                          showWaiverOverride
+                              ? 'إخفاء'
+                              : 'تغيير الأسلوب لهذه المرة',
+                          style: const TextStyle(fontSize: 11.5),
                         ),
                       ),
                     ],
-                    selected: {fromLastOnly},
-                    onSelectionChanged: (sel) {
-                      if (sel.isNotEmpty) {
-                        setDlgState(() => fromLastOnly = sel.first);
-                      }
-                    },
                   ),
+                  if (showWaiverOverride) ...[
+                    const SizedBox(height: 6),
+                    SegmentedButton<bool>(
+                      key: const Key('waiver_mode_selector'),
+                      segments: const [
+                        ButtonSegment<bool>(
+                          value: false,
+                          label: Text(
+                            'توزيع على الأقساط المتبقية',
+                            style: TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                          ),
+                        ),
+                        ButtonSegment<bool>(
+                          value: true,
+                          label: Text(
+                            'خصم من آخر قسط للخلف',
+                            style: TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                          ),
+                        ),
+                      ],
+                      selected: {fromLastOnly},
+                      onSelectionChanged: (sel) {
+                        if (sel.isNotEmpty) {
+                          setDlgState(() => fromLastOnly = sel.first);
+                        }
+                      },
+                    ),
+                  ],
                 ],
                 const SizedBox(height: 10),
                 TextField(

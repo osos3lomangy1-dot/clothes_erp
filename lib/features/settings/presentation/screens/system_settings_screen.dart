@@ -28,6 +28,7 @@ import '../../../barcode_printing/domain/models/barcode_config.dart';
 import '../../../barcode_printing/presentation/screens/barcode_customizer_screen.dart';
 import '../../../barcode_printing/services/barcode_settings_service.dart';
 import '../../../crash_logs/presentation/screens/crash_logs_screen.dart';
+import '../../../installments/data/services/installment_automation_settings_service.dart';
 import '../../../installments/data/services/manager_pin_service.dart';
 import '../../../invoices/data/services/receipt_settings_service.dart';
 import '../../../invoices/domain/entities/receipt_config.dart';
@@ -3364,6 +3365,9 @@ class _InstallmentSettingsSectionState
   bool _pinRequired = true;
   bool _pinSet = false;
   bool _loading = true;
+  InstallmentAutomationSettings _autoSettings =
+      const InstallmentAutomationSettings();
+  final TextEditingController _thresholdCtrl = TextEditingController(text: '5');
 
   @override
   void initState() {
@@ -3371,16 +3375,42 @@ class _InstallmentSettingsSectionState
     _loadPinStatus();
   }
 
+  @override
+  void dispose() {
+    _thresholdCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadPinStatus() async {
     final pinSvc = getIt<ManagerPinService>();
     final required = await pinSvc.isPinRequired();
     final set = await pinSvc.isPinSet();
+    var autoSettings = const InstallmentAutomationSettings();
+    if (getIt.isRegistered<InstallmentAutomationSettingsService>()) {
+      autoSettings =
+          await getIt<InstallmentAutomationSettingsService>().load();
+    }
     if (mounted) {
       setState(() {
         _pinRequired = required;
         _pinSet = set;
+        _autoSettings = autoSettings;
+        _thresholdCtrl.text =
+            (autoSettings.smallRemainderThresholdPiasters / 100)
+                .toStringAsFixed(
+                  autoSettings.smallRemainderThresholdPiasters % 100 == 0
+                      ? 0
+                      : 2,
+                );
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _saveAutoSettings(InstallmentAutomationSettings updated) async {
+    setState(() => _autoSettings = updated);
+    if (getIt.isRegistered<InstallmentAutomationSettingsService>()) {
+      await getIt<InstallmentAutomationSettingsService>().save(updated);
     }
   }
 
@@ -3469,9 +3499,255 @@ class _InstallmentSettingsSectionState
                 child: Text(_pinSet ? 'تغيير' : 'تعيين'),
               ),
             ),
+            Divider(height: 24, color: AppColors.outlineVariant),
+            const Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                'سلوك التقسيط التلقائي',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                'تحديد التصرف الافتراضي عند الدفع بالزيادة أو النقص أو خصم السماح لتسريع عمل الكاشير',
+                style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _buildDropdownSetting<InstallmentExcessBehavior>(
+              key: const Key('auto_excess_behavior_dropdown'),
+              title: 'عند دفع مبلغ أكبر من قيمة القسط (الزيادة)',
+              subtitle: _autoSettings.excessBehavior ==
+                      InstallmentExcessBehavior.next
+                  ? 'تلقائياً: تخصم الزيادة من القسط التالي مباشرة'
+                  : 'تلقائياً: ترحّل الزيادة لتخفيض آخر قسط في العقد',
+              value: _autoSettings.excessBehavior,
+              items: const [
+                DropdownMenuItem(
+                  value: InstallmentExcessBehavior.last,
+                  child: Text('ترحيل الزيادة لآخر قسط'),
+                ),
+                DropdownMenuItem(
+                  value: InstallmentExcessBehavior.next,
+                  child: Text('خصم من القسط التالي مباشرة'),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) {
+                  _saveAutoSettings(_autoSettings.copyWith(excessBehavior: v));
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            _buildDropdownSetting<InstallmentUnderpaymentBehavior>(
+              key: const Key('auto_underpayment_behavior_dropdown'),
+              title: 'عند دفع مبلغ أقل من قيمة القسط (العجز / الباقي)',
+              subtitle: switch (_autoSettings.underpaymentBehavior) {
+                InstallmentUnderpaymentBehavior.keepOpen =>
+                  'تلقائياً: يبقى القسط مفتوحاً بالمتبقي دون ترحيل',
+                InstallmentUnderpaymentBehavior.mergeSmallRemainder =>
+                  'تلقائياً: يُقفل القسط ويُرحّل الباقي لآخر قسط إذا كان ضمن حد الباقي الصغير',
+                InstallmentUnderpaymentBehavior.alwaysMergeToLast =>
+                  'تلقائياً: يُقفل القسط ويُرحّل أي باقٍ لآخر قسط دائماً',
+              },
+              value: _autoSettings.underpaymentBehavior,
+              items: const [
+                DropdownMenuItem(
+                  value: InstallmentUnderpaymentBehavior.keepOpen,
+                  child: Text('إبقاء القسط مفتوحاً بالمتبقي'),
+                ),
+                DropdownMenuItem(
+                  value: InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+                  child: Text('ترحيل الباقي الصغير تلقائياً لآخر قسط'),
+                ),
+                DropdownMenuItem(
+                  value: InstallmentUnderpaymentBehavior.alwaysMergeToLast,
+                  child: Text('ترحيل أي متبقي لآخر قسط دائماً'),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) {
+                  _saveAutoSettings(
+                    _autoSettings.copyWith(underpaymentBehavior: v),
+                  );
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'حد الباقي الصغير للترحيل التلقائي (ج.م)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      Text(
+                        'المبالغ التي لا تتجاوز هذا الحد تُقفل وتُرحّل تلقائياً في وضع الباقي الصغير',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 110,
+                  child: TextField(
+                    key: const Key('auto_small_remainder_threshold_field'),
+                    controller: _thresholdCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      suffixText: 'ج.م',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (val) {
+                      final egp = double.tryParse(val.trim());
+                      if (egp != null && egp >= 0) {
+                        _saveAutoSettings(
+                          _autoSettings.copyWith(
+                            smallRemainderThresholdPiasters: (egp * 100).round(),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _buildDropdownSetting<InstallmentWaiverBehavior>(
+              key: const Key('auto_waiver_behavior_dropdown'),
+              title: 'أسلوب خصم السماح / جبر الكسور',
+              subtitle: _autoSettings.waiverBehavior ==
+                      InstallmentWaiverBehavior.fromLast
+                  ? 'تلقائياً: يُخصم السماح من آخر قسط للخلف'
+                  : 'تلقائياً: يُوزّع السماح بالتساوي على الأقساط المتبقية',
+              value: _autoSettings.waiverBehavior,
+              items: const [
+                DropdownMenuItem(
+                  value: InstallmentWaiverBehavior.distribute,
+                  child: Text('توزيع على الأقساط المتبقية'),
+                ),
+                DropdownMenuItem(
+                  value: InstallmentWaiverBehavior.fromLast,
+                  child: Text('خصم من آخر قسط للخلف'),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) {
+                  _saveAutoSettings(_autoSettings.copyWith(waiverBehavior: v));
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            _buildDropdownSetting<String>(
+              key: const Key('auto_default_list_sort_dropdown'),
+              title: 'الترتيب الافتراضي لقائمة الأقساط',
+              subtitle: 'يُطبّق تلقائياً عند فتح شاشة الأقساط مع إمكانية تغييره يدوياً',
+              value: _autoSettings.defaultListSort,
+              items: const [
+                DropdownMenuItem(
+                  value: 'default',
+                  child: Text('الترتيب الافتراضي'),
+                ),
+                DropdownMenuItem(
+                  value: 'most_overdue',
+                  child: Text('الأكثر تأخيراً أولاً'),
+                ),
+                DropdownMenuItem(
+                  value: 'soonest_due',
+                  child: Text('الأقرب استحقاقاً أولاً'),
+                ),
+                DropdownMenuItem(
+                  value: 'highest_remaining',
+                  child: Text('الأعلى متبقياً أولاً'),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) {
+                  _saveAutoSettings(_autoSettings.copyWith(defaultListSort: v));
+                }
+              },
+            ),
+            const SizedBox(height: 6),
+            SwitchListTile(
+              key: const Key('auto_whatsapp_receipt_toggle'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'إرسال إيصال واتساب تلقائياً بعد تسجيل الدفعة',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+              ),
+              subtitle: const Text(
+                'عند التفعيل، يفتح رابط إيصال الواتساب تلقائياً بعد حفظ الدفعة إن توفر رقم للعميل',
+                style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+              activeThumbColor: AppColors.secondary,
+              activeTrackColor: AppColors.secondary.withValues(alpha: 0.38),
+              value: _autoSettings.autoOpenWhatsAppReceiptAfterPayment,
+              onChanged: (v) {
+                _saveAutoSettings(
+                  _autoSettings.copyWith(
+                    autoOpenWhatsAppReceiptAfterPayment: v,
+                  ),
+                );
+              },
+            ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildDropdownSetting<T>({
+    Key? key,
+    required String title,
+    required String subtitle,
+    required T value,
+    required List<DropdownMenuItem<T>> items,
+    required ValueChanged<T?> onChanged,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13.5,
+                ),
+              ),
+              Text(
+                subtitle,
+                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        DropdownButton<T>(
+          key: key,
+          value: value,
+          items: items,
+          onChanged: onChanged,
+        ),
+      ],
     );
   }
 

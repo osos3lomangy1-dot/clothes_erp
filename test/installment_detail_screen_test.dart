@@ -214,6 +214,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('تسجيل دفعة جديدة'), findsOneWidget);
+    expect(
+      find.byKey(const Key('installment_more_actions_menu')),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(
+      find.byKey(const Key('installment_more_actions_menu')),
+    );
+    await tester.tap(find.byKey(const Key('installment_more_actions_menu')));
+    await tester.pumpAndSettle();
     expect(find.text('إلغاء العقد'), findsOneWidget);
   });
 
