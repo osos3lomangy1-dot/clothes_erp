@@ -14,6 +14,7 @@ class CommandPaletteItem {
   final String category;
   final IconData icon;
   final String? subtitle;
+  final List<String> keywords;
   final VoidCallback onSelect;
 
   const CommandPaletteItem({
@@ -22,6 +23,7 @@ class CommandPaletteItem {
     required this.category,
     required this.icon,
     this.subtitle,
+    this.keywords = const [],
     required this.onSelect,
   });
 }
@@ -101,6 +103,14 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
             category: 'عقود التقسيط',
             icon: Icons.credit_score_rounded,
             subtitle: '${details.join(' | ')} | ${c.id}',
+            keywords: [
+              'تقسيط',
+              'اقساط',
+              'قسط',
+              custName,
+              if (c.guarantorName != null && c.guarantorName!.trim().isNotEmpty)
+                c.guarantorName!.trim(),
+            ],
             onSelect: () {
               nav.push(
                 MaterialPageRoute(
@@ -129,14 +139,30 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
       ...widget.items,
       ..._installmentItems,
     ];
-    return combined.where((it) {
-      return ArabicTextHelper.containsNormalized(it.title, q) ||
-          ArabicTextHelper.containsNormalized(it.category, q) ||
-          (it.subtitle != null &&
-              (ArabicTextHelper.containsNormalized(it.subtitle!, q) ||
-                  it.subtitle!.toLowerCase().contains(lowerQ))) ||
-          it.title.toLowerCase().contains(lowerQ);
-    }).toList();
+    final scored = <(CommandPaletteItem item, int score)>[];
+    for (final it in combined) {
+      var score = ArabicTextHelper.matchScore(
+        title: it.title,
+        subtitle: it.subtitle ?? '',
+        category: it.category,
+        keywords: it.keywords,
+        query: q,
+      );
+      if (score == 0) {
+        if (it.title.toLowerCase().contains(lowerQ)) {
+          score = 100;
+        } else if ((it.subtitle?.toLowerCase().contains(lowerQ) ?? false) ||
+            it.category.toLowerCase().contains(lowerQ) ||
+            it.keywords.any((k) => k.toLowerCase().contains(lowerQ))) {
+          score = 30;
+        }
+      }
+      if (score > 0) {
+        scored.add((it, score));
+      }
+    }
+    scored.sort((a, b) => b.$2.compareTo(a.$2));
+    return scored.map((e) => e.$1).toList();
   }
 
   @override

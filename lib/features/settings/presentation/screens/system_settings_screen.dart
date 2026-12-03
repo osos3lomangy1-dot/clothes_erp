@@ -19,6 +19,7 @@ import '../../../../core/services/database_reset_service.dart';
 import '../../../../core/services/license_activation_service.dart';
 import '../../../../core/theme/app_branding.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/utils/arabic_text_helper.dart';
 import '../../../auth/domain/models/cashier_permissions_config.dart';
 import '../../../auth/presentation/cubits/auth_cubit.dart';
 import '../../../auth/presentation/cubits/auth_state.dart';
@@ -79,6 +80,22 @@ class _SettingsCategoryItem {
   });
 }
 
+class _SettingsSearchEntry {
+  final String title;
+  final String subtitle;
+  final String categoryKey;
+  final IconData icon;
+  final List<String> keywords;
+
+  const _SettingsSearchEntry({
+    required this.title,
+    required this.subtitle,
+    required this.categoryKey,
+    required this.icon,
+    this.keywords = const [],
+  });
+}
+
 class _QuickIndustryPreset {
   final String id;
   final String title;
@@ -133,6 +150,149 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
     _searchFocus.dispose();
     super.dispose();
   }
+
+  static const _settingsIndex = <_SettingsSearchEntry>[
+    _SettingsSearchEntry(
+      title: 'سلوك التقسيط التلقائي',
+      subtitle: 'وجهة الزيادة، الدفع الجزئي وحد الفكة، خصم السماح، واتساب التلقائي، الترتيب الافتراضي',
+      categoryKey: 'pos',
+      icon: Icons.auto_awesome_rounded,
+      keywords: [
+        'اقساط', 'تقسيط', 'قسط', 'تلقائي', 'اوتوماتيك', 'زيادة', 'وجهة الزيادة',
+        'دفع جزئي', 'باقي', 'فكة', 'فكه', 'حد الفكة', 'سماح', 'جبر', 'خصم سماح',
+        'واتساب', 'ايصال', 'ترتيب', 'افتراضي', 'كفيل', 'ضامن',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'خطط التقسيط ونسب الفوائد',
+      subtitle: 'إعداد مدد الأقساط، نسب الفائدة، والمقدم الافتراضي',
+      categoryKey: 'pos',
+      icon: Icons.payments_rounded,
+      keywords: [
+        'اقساط', 'تقسيط', 'قسط', 'خطط', 'فوائد', 'فائدة', 'نسبة', 'مقدم',
+        'اشهر', 'سداد مبكر', 'كفيل', 'ضامن', 'قسط شهري',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'الرقم السري للمدير (Manager PIN)',
+      subtitle: 'تفعيل وتغيير الرقم السري لتأكيد عمليات التقسيط والخصومات الحساسة',
+      categoryKey: 'pos',
+      icon: Icons.lock_outline_rounded,
+      keywords: [
+        'pin', 'باسورد', 'كلمة سر', 'رقم سري', 'المدير', 'تأمين', 'قفل',
+        'تقسيط', 'اقساط', 'سداد مبكر', 'الغاء عقد',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'الكاشير والمبيعات والضريبة والخصومات',
+      subtitle: 'إعدادات نقطة البيع، ضريبة القيمة المضافة، حدود الخصم، والآجل',
+      categoryKey: 'pos',
+      icon: Icons.point_of_sale_rounded,
+      keywords: [
+        'كاشير', 'نقطة البيع', 'بيع', 'مبيعات', 'ضريبة', 'قيمة مضافة', 'vat',
+        'خصم', 'خصومات', 'آجل', 'اجل', 'دفع', 'فيزا', 'كاش', 'عروض',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'الفاتورة الإلكترونية (ETA)',
+      subtitle: 'ربط وإعدادات مصلحة الضرائب المصرية والفاتورة الإلكترونية',
+      categoryKey: 'pos',
+      icon: Icons.receipt_long_rounded,
+      keywords: [
+        'eta', 'فاتورة الكترونية', 'ضرائب', 'مصلحة الضرائب', 'توقيع الكتروني',
+        'كود النشاط', 'تصدير فواتير',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'إيصال الطباعة والطابعات الحرارية',
+      subtitle: 'تخصيص ترويسة الإيصال، اسم المحل، مقاس الورق، والطابعة الافتراضية',
+      categoryKey: 'printing',
+      icon: Icons.print_rounded,
+      keywords: [
+        'طباعة', 'طابعة', 'برنتر', 'ايصال', 'ريسيت', 'حراري', 'فاتورة',
+        'ترويسة', 'شعار', 'لوجو', '80mm', '58mm',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'المخزون والباركود والنواقص وقوائم الأسعار',
+      subtitle: 'تنبيهات نقص المخزون، طباعة ملصقات الباركود، تسعير الجملة والقطاعي',
+      categoryKey: 'inventory',
+      icon: Icons.inventory_2_rounded,
+      keywords: [
+        'مخزون', 'مخزن', 'بضاعة', 'اصناف', 'صنف', 'باركود', 'ملصق', 'ليبل',
+        'نواقص', 'حد ادنى', 'جرد', 'اسعار', 'جملة', 'قطاعي', 'مشتريات',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'تأمين الخزينة والورديات والشركاء',
+      subtitle: 'الورديات، الجرد الأعمى، المصروفات، وتوزيع أرباح الشركاء',
+      categoryKey: 'treasury',
+      icon: Icons.account_balance_wallet_rounded,
+      keywords: [
+        'خزينة', 'خزنة', 'درج', 'وردية', 'ورديات', 'شيفت', 'تقفيل',
+        'جرد اعمى', 'عجز', 'زيادة', 'مصروفات', 'نثريات', 'شركاء', 'ارباح',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'قفل الفترة المحاسبية (Period Lock)',
+      subtitle: 'منع تعديل أو حذف الفواتير والمرتجعات والمصروفات قبل تاريخ محدد',
+      categoryKey: 'staff',
+      icon: Icons.event_busy_rounded,
+      keywords: [
+        'قفل الفترة', 'فترة محاسبية', 'اقفال', 'تقفيل حسابات', 'period lock',
+        'حماية التواريخ', 'منع التعديل',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'فريق العمل والصلاحيات والعملاء',
+      subtitle: 'إدارة الموظفين، صلاحيات الكاشير، وملفات العملاء',
+      categoryKey: 'staff',
+      icon: Icons.groups_rounded,
+      keywords: [
+        'موظفين', 'فريق العمل', 'كاشير', 'صلاحيات', 'ادمن', 'مستخدمين',
+        'عملاء', 'حسابات عملاء',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'النسخ الاحتياطي المحلي و Google Drive والمزامنة',
+      subtitle: 'إنشاء واستعادة النسخ الاحتياطية على الجهاز أو السحابة',
+      categoryKey: 'backup',
+      icon: Icons.cloud_sync_rounded,
+      keywords: [
+        'نسخ احتياطي', 'باكب', 'backup', 'نسخة', 'استعادة', 'ريستور',
+        'درايف', 'google drive', 'سحابي', 'مزامنة', 'داتا', 'قاعدة بيانات',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'استيراد وتصدير Excel (شيت الإكسيل)',
+      subtitle: 'ترحيل البضاعة والعملاء وعقود الأقساط والدفعات من وإلى ملفات إكسيل',
+      categoryKey: 'backup',
+      icon: Icons.table_view_rounded,
+      keywords: [
+        'excel', 'اكسيل', 'اكسل', 'شيت', 'استيراد', 'تصدير', 'ترحيل',
+        'قالب', 'تحديث بيانات', 'دفعات',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'سجل الأعطال والتشخيص',
+      subtitle: 'عرض أخطاء النظام المسجلة وتصدير ملف التشخيص للدعم الفني',
+      categoryKey: 'backup',
+      icon: Icons.bug_report_outlined,
+      keywords: [
+        'اعطال', 'اخطاء', 'كراش', 'crash', 'تشخيص', 'دعم فني', 'لوج',
+      ],
+    ),
+    _SettingsSearchEntry(
+      title: 'بيانات المحل والمظهر والخطوط والألوان',
+      subtitle: 'اسم المتجر، العنوان، الهاتف، النمط التجاري، واختصارات لوحة المفاتيح',
+      categoryKey: 'store',
+      icon: Icons.palette_rounded,
+      keywords: [
+        'محل', 'متجر', 'اسم المحل', 'بيانات المحل', 'عنوان', 'هاتف', 'تليفون',
+        'مظهر', 'ثيم', 'الوان', 'خط', 'خطوط', 'هوية', 'اختصارات', 'كيبورد',
+      ],
+    ),
+  ];
 
   static const _categories = <_SettingsCategoryItem>[
     _SettingsCategoryItem(
@@ -1397,31 +1557,55 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
   }
 
   Widget _buildSearchResults(SettingsState state, String userId) {
-    final query = _searchQuery.toLowerCase();
+    final query = _searchQuery.trim();
+
+    final matchedEntries = _settingsIndex
+        .map(
+          (entry) => (
+            entry: entry,
+            score: ArabicTextHelper.matchScore(
+              title: entry.title,
+              subtitle: entry.subtitle,
+              keywords: entry.keywords,
+              query: query,
+            ),
+          ),
+        )
+        .where((e) => e.score > 0)
+        .toList()
+      ..sort((a, b) => b.score.compareTo(a.score));
 
     final matchedFeatures = FeatureKeys.definitions.where((def) {
-      return def.label.toLowerCase().contains(query) ||
-          def.key.toLowerCase().contains(query);
+      final breadcrumb = _getFeatureModuleBreadcrumb(def.key);
+      return ArabicTextHelper.matchesFlexibleTokens(
+        '${def.label} ${def.key} $breadcrumb',
+        query,
+      );
     }).toList();
 
     final matchedCategories = _categories.where((cat) {
-      return cat.label.toLowerCase().contains(query) ||
-          cat.subtitle.toLowerCase().contains(query) ||
-          cat.key.toLowerCase().contains(query);
+      return ArabicTextHelper.matchesFlexibleTokens(
+        '${cat.label} ${cat.subtitle} ${cat.key}',
+        query,
+      );
     }).toList();
 
     final matchedActivities = ActivityType.values.where((act) {
-      return act.label.toLowerCase().contains(query) ||
-          act.name.toLowerCase().contains(query);
+      return ArabicTextHelper.matchesFlexibleTokens(
+        '${act.label} ${act.name}',
+        query,
+      );
     }).toList();
 
     final matchedPresets = StorePreset.values.where((p) {
-      return p.title.toLowerCase().contains(query) ||
-          p.description.toLowerCase().contains(query) ||
-          p.name.toLowerCase().contains(query);
+      return ArabicTextHelper.matchesFlexibleTokens(
+        '${p.title} ${p.description} ${p.name}',
+        query,
+      );
     }).toList();
 
-    final hasResults = matchedFeatures.isNotEmpty ||
+    final hasResults = matchedEntries.isNotEmpty ||
+        matchedFeatures.isNotEmpty ||
         matchedCategories.isNotEmpty ||
         matchedActivities.isNotEmpty ||
         matchedPresets.isNotEmpty;
@@ -1482,6 +1666,42 @@ class _SystemSettingsViewState extends State<_SystemSettingsView> {
               ],
             ),
           ),
+
+        if (matchedEntries.isNotEmpty) ...[
+          _sectionTitle('الإعدادات الفرعية المطابقة (${matchedEntries.length})'),
+          _cardWrapper(
+            child: Column(
+              children: matchedEntries.map((item) {
+                final entry = item.entry;
+                final catLabel = _categories
+                    .where((c) => c.key == entry.categoryKey)
+                    .map((c) => c.label)
+                    .firstOrNull;
+                return ListTile(
+                  key: Key('settings_search_entry_${entry.categoryKey}_${entry.title}'),
+                  leading: Icon(entry.icon, color: AppColors.primary),
+                  title: Text(
+                    entry.title,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Text(
+                    catLabel != null ? '$catLabel — ${entry.subtitle}' : entry.subtitle,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                  onTap: () {
+                    _searchCtrl.clear();
+                    setState(() {
+                      _searchQuery = '';
+                      _selectedCategory = entry.categoryKey;
+                    });
+                  },
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
 
         if (matchedFeatures.isNotEmpty) ...[
           _sectionTitle('الميزات والإعدادات المطابقة (${matchedFeatures.length})'),

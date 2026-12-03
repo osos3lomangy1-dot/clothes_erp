@@ -109,4 +109,46 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));
   });
+
+  testWidgets('SystemSettingsScreen flexible search finds اقساط, تلقائي, نسخ, PIN and navigates on tap', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await gate.setFeatureEnabled(FeatureKeys.installments, true, userId: admin.id);
+    await tester.pumpWidget(wrap(const SystemSettingsScreen()));
+    await tester.pumpAndSettle();
+
+    final searchField = find.byKey(const Key('settings_search_field'));
+    expect(searchField, findsOneWidget);
+
+    // 1) 'اقساط' (without ال) finds 'سلوك التقسيط التلقائي'
+    await tester.enterText(searchField, 'اقساط');
+    await tester.pumpAndSettle();
+    expect(find.text('سلوك التقسيط التلقائي'), findsOneWidget);
+
+    // 2) 'تلقائي' finds 'سلوك التقسيط التلقائي'
+    await tester.enterText(searchField, 'تلقائي');
+    await tester.pumpAndSettle();
+    expect(find.text('سلوك التقسيط التلقائي'), findsOneWidget);
+
+    // 3) 'نسخ' finds 'النسخ الاحتياطي المحلي و Google Drive والمزامنة'
+    await tester.enterText(searchField, 'نسخ');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('النسخ الاحتياطي'), findsWidgets);
+
+    // 4) 'PIN' finds 'الرقم السري للمدير (Manager PIN)'
+    await tester.enterText(searchField, 'PIN');
+    await tester.pumpAndSettle();
+    expect(find.text('الرقم السري للمدير (Manager PIN)'), findsOneWidget);
+
+    // Tapping result clears search and jumps to 'pos' category showing installment_settings_section
+    await tester.tap(find.text('الرقم السري للمدير (Manager PIN)'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('settings_search_results_list')), findsNothing);
+    expect(find.text('طرق الدفع، الأقساط، الآجل، والعروض'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 100));
+  });
 }

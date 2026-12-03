@@ -1667,6 +1667,7 @@ class _MainLayoutState extends State<MainLayout> {
           subtitle: isHospitality
               ? 'طلبات الصالة والسفري والدليفري واستثناءات المطبخ [Alt+P]'
               : 'المبيعات السريعة وتسجيل الفواتير [Alt+P]',
+          keywords: const ['كاشير', 'بيع', 'مبيعات', 'فاتورة', 'pos', 'نقطة البيع'],
           onSelect: () => _openPos(),
         ),
         CommandPaletteItem(
@@ -1675,6 +1676,7 @@ class _MainLayoutState extends State<MainLayout> {
           category: 'شاشات النظام',
           icon: Icons.inventory_2_rounded,
           subtitle: 'دليل الأصناف والمقاسات والأسعار',
+          keywords: const ['اصناف', 'بضاعة', 'مخزون', 'منتج', 'اسعار', 'باركود'],
           onSelect: () => _handleItemTap(
             'المنتجات والتصنيفات',
             const ProductListScreen(),
@@ -1689,6 +1691,7 @@ class _MainLayoutState extends State<MainLayout> {
             category: 'شاشات النظام',
             icon: Icons.shopping_cart_rounded,
             subtitle: 'توريد البضائع وإدخال الشحنات',
+            keywords: const ['مشتريات', 'مورد', 'موردين', 'شراء', 'توريد', 'شحنة'],
             onSelect: () => _handleItemTap(
               'المشتريات والموردين',
               const PurchasesScreen(),
@@ -1702,6 +1705,7 @@ class _MainLayoutState extends State<MainLayout> {
           category: 'شاشات النظام',
           icon: Icons.receipt_long_rounded,
           subtitle: 'سجل الفواتير السابقة وطباعتها وإدارة المرتجعات',
+          keywords: const ['فواتير', 'مرتجع', 'مرتجعات', 'استرجاع', 'طباعة فاتورة'],
           onSelect: () => _handleItemTap(
             'الفواتير والمرتجعات',
             const InvoicesReturnsHubScreen(),
@@ -1715,6 +1719,7 @@ class _MainLayoutState extends State<MainLayout> {
           category: 'شاشات النظام',
           icon: Icons.account_balance_wallet_rounded,
           subtitle: 'سندات الصرف والقبض والمصروفات النثرية',
+          keywords: const ['خزينة', 'خزنة', 'درج', 'مصروف', 'مصروفات', 'نثريات', 'صرف'],
           onSelect: () => _handleItemTap(
             'إدارة المصروفات',
             const ExpensesScreen(),
@@ -1728,6 +1733,7 @@ class _MainLayoutState extends State<MainLayout> {
           category: 'شاشات النظام',
           icon: Icons.timer_rounded,
           subtitle: 'فتح وتقفيل الورديات والجرد الأعمى',
+          keywords: const ['وردية', 'ورديات', 'شيفت', 'تقفيل', 'جرد درج', 'Z report'],
           onSelect: () => _handleItemTap(
             'الورديات وتصفية الدرج',
             const ShiftScreen(),
@@ -1741,6 +1747,7 @@ class _MainLayoutState extends State<MainLayout> {
           category: 'شاشات النظام',
           icon: Icons.people_alt_rounded,
           subtitle: 'بيانات العملاء والديون والولاء',
+          keywords: const ['عميل', 'عملاء', 'زبون', 'حسابات', 'ديون', 'آجل'],
           onSelect: () => _handleItemTap(
             'سجل العملاء',
             const CustomerScreen(),
@@ -1755,6 +1762,7 @@ class _MainLayoutState extends State<MainLayout> {
             category: 'شاشات النظام',
             icon: Icons.payments_rounded,
             subtitle: 'متابعة الدفعات والأقساط المستحقة',
+            keywords: const ['اقساط', 'تقسيط', 'قسط', 'تحصيل', 'عقود', 'كفيل', 'ضامن'],
             onSelect: () => _handleItemTap(
               'التقسيط',
               const InstallmentsListScreen(),
@@ -1847,6 +1855,7 @@ class _MainLayoutState extends State<MainLayout> {
             category: 'شاشات النظام',
             icon: Icons.fact_check_rounded,
             subtitle: 'مطابقة الأرصدة الفعلية وحساب الفروقات والتسوية',
+            keywords: const ['جرد', 'مخزون', 'تسوية', 'فروقات', 'عجز مخزن'],
             onSelect: () => _handleItemTap(
               'الجرد المخزني',
               const StocktakeScreen(),
@@ -1860,6 +1869,7 @@ class _MainLayoutState extends State<MainLayout> {
             category: 'شاشات النظام',
             icon: Icons.history_rounded,
             subtitle: 'سجل حركات دخول وخروج وتعديل المخزون',
+            keywords: const ['حركات مخزن', 'مخزون', 'وارد', 'منصرف', 'تسوية'],
             onSelect: () => _handleItemTap(
               'حركات المخزن',
               const InventoryLogsScreen(),
@@ -1873,6 +1883,7 @@ class _MainLayoutState extends State<MainLayout> {
             category: 'شاشات النظام',
             icon: Icons.settings_rounded,
             subtitle: 'تخصيص كامل للنظام والمزايا والطباعة',
+            keywords: const ['اعدادات', 'ضبط', 'تخصيص', 'مزايا', 'سيتنج'],
             onSelect: () => _handleItemTap(
               'إعدادات النظام',
               const SystemSettingsScreen(),
@@ -1886,6 +1897,7 @@ class _MainLayoutState extends State<MainLayout> {
             category: 'شاشات النظام',
             icon: Icons.bar_chart_rounded,
             subtitle: 'الرسوم البيانية والتحليلات المالية',
+            keywords: const ['تقارير', 'ارباح', 'مبيعات', 'تحليل', 'احصائيات', 'جرد'],
             onSelect: () => _handleItemTap(
               'تقارير المبيعات',
               const ReportsScreen(),
@@ -1966,6 +1978,7 @@ class _MainLayoutState extends State<MainLayout> {
             category: 'إعدادات سريعة',
             icon: Icons.print_rounded,
             subtitle: 'تخصيص مقاس الورق وترويسة الفاتورة',
+            keywords: const ['طباعة', 'طابعة', 'برنتر', 'ريسيت', 'حراري'],
             onSelect: () => _handleItemTap(
               'إعدادات النظام',
               const SystemSettingsScreen(initialCategory: 'printing'),
@@ -1979,9 +1992,110 @@ class _MainLayoutState extends State<MainLayout> {
             category: 'إعدادات سريعة',
             icon: Icons.storefront_rounded,
             subtitle: 'الهاتف، العنوان، والألوان الرسمية',
+            keywords: const ['محل', 'متجر', 'اسم المحل', 'مظهر', 'الوان', 'خطوط'],
             onSelect: () => _handleItemTap(
               'إعدادات النظام',
               const SystemSettingsScreen(initialCategory: 'store'),
+              false,
+              null,
+            ),
+          ),
+          CommandPaletteItem(
+            id: 'set_installment_auto',
+            title: 'إعدادات التقسيط التلقائي',
+            category: 'إعدادات سريعة',
+            icon: Icons.auto_awesome_rounded,
+            subtitle: 'وجهة الزيادة، الدفع الجزئي وحد الفكة، خصم السماح، والواتساب التلقائي',
+            keywords: const [
+              'اقساط', 'تقسيط', 'تلقائي', 'فكة', 'سماح', 'زيادة', 'واتساب', 'ترتيب',
+            ],
+            onSelect: () => _handleItemTap(
+              'إعدادات النظام',
+              const SystemSettingsScreen(initialCategory: 'pos'),
+              false,
+              null,
+            ),
+          ),
+          CommandPaletteItem(
+            id: 'set_installment_plans',
+            title: 'خطط التقسيط ونسب الفوائد',
+            category: 'إعدادات سريعة',
+            icon: Icons.payments_rounded,
+            subtitle: 'إدارة مدد الأقساط ونسب الفائدة والمقدم',
+            keywords: const ['اقساط', 'تقسيط', 'خطط', 'فوائد', 'نسبة', 'مقدم'],
+            onSelect: () => _handleItemTap(
+              'إعدادات النظام',
+              const SystemSettingsScreen(initialCategory: 'pos'),
+              false,
+              null,
+            ),
+          ),
+          CommandPaletteItem(
+            id: 'set_manager_pin',
+            title: 'الرقم السري للمدير (Manager PIN)',
+            category: 'إعدادات سريعة',
+            icon: Icons.lock_outline_rounded,
+            subtitle: 'تفعيل وتغيير كلمة سر المدير للعمليات الحساسة',
+            keywords: const ['pin', 'باسورد', 'رقم سري', 'مدير', 'تأمين'],
+            onSelect: () => _handleItemTap(
+              'إعدادات النظام',
+              const SystemSettingsScreen(initialCategory: 'pos'),
+              false,
+              null,
+            ),
+          ),
+          CommandPaletteItem(
+            id: 'set_tax_discounts',
+            title: 'إعدادات الضريبة والخصومات ونقطة البيع',
+            category: 'إعدادات سريعة',
+            icon: Icons.percent_rounded,
+            subtitle: 'ضريبة القيمة المضافة وحدود الخصم والفاتورة الإلكترونية ETA',
+            keywords: const ['ضريبة', 'خصم', 'خصومات', 'eta', 'كاشير', 'vat'],
+            onSelect: () => _handleItemTap(
+              'إعدادات النظام',
+              const SystemSettingsScreen(initialCategory: 'pos'),
+              false,
+              null,
+            ),
+          ),
+          CommandPaletteItem(
+            id: 'set_backup_drive',
+            title: 'النسخ الاحتياطي و Google Drive',
+            category: 'إعدادات سريعة',
+            icon: Icons.cloud_sync_rounded,
+            subtitle: 'نسخ احتياطي محلي وسحابي واستعادة قاعدة البيانات',
+            keywords: const ['نسخ احتياطي', 'باكب', 'backup', 'درايف', 'استعادة'],
+            onSelect: () => _handleItemTap(
+              'إعدادات النظام',
+              const SystemSettingsScreen(initialCategory: 'backup'),
+              false,
+              null,
+            ),
+          ),
+          CommandPaletteItem(
+            id: 'set_excel_import',
+            title: 'استيراد وتصدير Excel (شيت الإكسيل)',
+            category: 'إعدادات سريعة',
+            icon: Icons.table_view_rounded,
+            subtitle: 'ترحيل وتحديث المنتجات والعملاء والأقساط عبر إكسيل',
+            keywords: const ['اكسيل', 'excel', 'شيت', 'استيراد', 'تصدير', 'ترحيل'],
+            onSelect: () => _handleItemTap(
+              'إعدادات النظام',
+              const SystemSettingsScreen(initialCategory: 'backup'),
+              false,
+              null,
+            ),
+          ),
+          CommandPaletteItem(
+            id: 'set_period_lock',
+            title: 'قفل الفترة المحاسبية (Period Lock)',
+            category: 'إعدادات سريعة',
+            icon: Icons.event_busy_rounded,
+            subtitle: 'منع تعديل أو حذف العمليات قبل تاريخ الإقفال المعتمد',
+            keywords: const ['قفل الفترة', 'فترة محاسبية', 'اقفال', 'period lock'],
+            onSelect: () => _handleItemTap(
+              'إعدادات النظام',
+              const SystemSettingsScreen(initialCategory: 'staff'),
               false,
               null,
             ),

@@ -44,6 +44,28 @@ void main() {
       expect(ArabicTextHelper.containsNormalized('عبدالرحمن خالد', 'عبد الرحمن'), isTrue);
       expect(ArabicTextHelper.containsNormalized('عبد الرحمن خالد', 'عبدالرحمن'), isTrue);
     });
+
+    test('matchesFlexibleTokens strips ال prefix and matches multi-word tokens in any order', () {
+      expect(
+        ArabicTextHelper.matchesFlexibleTokens('إدارة عقود الأقساط', 'اقساط'),
+        isTrue,
+      );
+      expect(
+        ArabicTextHelper.matchesFlexibleTokens('الخزينة والشركاء', 'شركاء'),
+        isTrue,
+      );
+      expect(
+        ArabicTextHelper.matchesFlexibleTokens(
+          'سلوك التقسيط التلقائي: خصم السماح والفكة',
+          'سماح تقسيط',
+        ),
+        isTrue,
+      );
+      expect(
+        ArabicTextHelper.matchesFlexibleTokens('سلوك التقسيط التلقائي', 'سماح مخزون'),
+        isFalse,
+      );
+    });
   });
 
   group('AppUpdateService silent script generation', () {
@@ -147,6 +169,54 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('عقد تقسيط'), findsOneWidget);
+    });
+
+    testWidgets('CommandPaletteDialog matches keywords and prioritizes title match over keyword-only match', (tester) async {
+      await getIt.reset();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Directionality(
+            textDirection: TextDirection.rtl,
+            child: Scaffold(
+              body: CommandPaletteDialog(
+                items: [
+                  CommandPaletteItem(
+                    id: 'kw_only',
+                    title: 'إدارة الخزينة',
+                    category: 'شاشات النظام',
+                    icon: Icons.account_balance_wallet_rounded,
+                    keywords: const ['اقساط', 'تقسيط', 'تحصيل'],
+                    onSelect: () {},
+                  ),
+                  CommandPaletteItem(
+                    id: 'title_match',
+                    title: 'إدارة عقود الأقساط',
+                    category: 'شاشات النظام',
+                    icon: Icons.payments_rounded,
+                    keywords: const ['تقسيط'],
+                    onSelect: () {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('command_palette_search_field')),
+        'اقساط',
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('إدارة الخزينة'), findsOneWidget);
+      expect(find.text('إدارة عقود الأقساط'), findsOneWidget);
+
+      // Title match ('إدارة عقود الأقساط') must appear above keyword-only match ('إدارة الخزينة')
+      final titleY = tester.getTopLeft(find.text('إدارة عقود الأقساط')).dy;
+      final kwY = tester.getTopLeft(find.text('إدارة الخزينة')).dy;
+      expect(titleY, lessThan(kwY));
     });
   });
 }
