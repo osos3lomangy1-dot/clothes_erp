@@ -28,7 +28,6 @@ import '../../../settings/presentation/screens/excel_migration_screen.dart';
 import '../../../shifts/presentation/screens/shift_screen.dart';
 import '../cubits/dashboard_cubit.dart';
 import '../widgets/anomaly_radar_card.dart';
-import '../widgets/store_health_summary_card.dart';
 import '../cubits/dashboard_state.dart';
 import '../../domain/entities/dashboard_stats_entity.dart';
 import '../widgets/hourly_sales_chart.dart';
@@ -360,6 +359,7 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
         appBar: AppBar(
           backgroundColor: Colors.white,
           elevation: 0,
+          centerTitle: false,
           title: const Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -381,33 +381,18 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
             ],
           ),
           actions: [
-            BlocBuilder<DashboardCubit, DashboardState>(
-              builder: (headerCtx, headerState) {
-                final stats = headerState.stats ?? const DashboardStatsEntity();
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    StoreHealthSummaryCard(
-                      stats: stats,
-                      refreshTrigger: _radarRefreshTick,
+            AnomalyRadarCard(
+              refreshTrigger: _radarRefreshTick,
+              onNavigateToType: (alert) =>
+                  _navigateForAnomalyType(context, alert),
+              onOpenInstallmentContract: (contractId) =>
+                  _openDashboardTarget(
+                    context,
+                    title: 'تفاصيل العقد',
+                    screen: InstallmentDetailScreen(
+                      contractId: contractId,
                     ),
-                    const SizedBox(width: 8),
-                    AnomalyRadarCard(
-                      refreshTrigger: _radarRefreshTick,
-                      onNavigateToType: (alert) =>
-                          _navigateForAnomalyType(context, alert),
-                      onOpenInstallmentContract: (contractId) =>
-                          _openDashboardTarget(
-                            context,
-                            title: 'تفاصيل العقد',
-                            screen: InstallmentDetailScreen(
-                              contractId: contractId,
-                            ),
-                          ),
-                    ),
-                  ],
-                );
-              },
+                  ),
             ),
             const SizedBox(width: 4),
             Builder(
