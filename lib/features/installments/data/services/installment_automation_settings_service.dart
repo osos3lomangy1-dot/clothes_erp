@@ -11,11 +11,14 @@ enum InstallmentUnderpaymentBehavior {
   alwaysMergeToLast,
 }
 
+enum InstallmentUnderpaymentDestination { last, next }
+
 enum InstallmentWaiverBehavior { distribute, fromLast }
 
 class InstallmentAutomationSettings {
   final InstallmentExcessBehavior excessBehavior;
   final InstallmentUnderpaymentBehavior underpaymentBehavior;
+  final InstallmentUnderpaymentDestination underpaymentDestination;
   final int smallRemainderThresholdPiasters;
   final InstallmentWaiverBehavior waiverBehavior;
   final String defaultListSort;
@@ -24,6 +27,7 @@ class InstallmentAutomationSettings {
   const InstallmentAutomationSettings({
     this.excessBehavior = InstallmentExcessBehavior.last,
     this.underpaymentBehavior = InstallmentUnderpaymentBehavior.keepOpen,
+    this.underpaymentDestination = InstallmentUnderpaymentDestination.last,
     this.smallRemainderThresholdPiasters = 500,
     this.waiverBehavior = InstallmentWaiverBehavior.distribute,
     this.defaultListSort = 'default',
@@ -40,6 +44,7 @@ class InstallmentAutomationSettings {
   InstallmentAutomationSettings copyWith({
     InstallmentExcessBehavior? excessBehavior,
     InstallmentUnderpaymentBehavior? underpaymentBehavior,
+    InstallmentUnderpaymentDestination? underpaymentDestination,
     int? smallRemainderThresholdPiasters,
     InstallmentWaiverBehavior? waiverBehavior,
     String? defaultListSort,
@@ -48,6 +53,8 @@ class InstallmentAutomationSettings {
     return InstallmentAutomationSettings(
       excessBehavior: excessBehavior ?? this.excessBehavior,
       underpaymentBehavior: underpaymentBehavior ?? this.underpaymentBehavior,
+      underpaymentDestination:
+          underpaymentDestination ?? this.underpaymentDestination,
       smallRemainderThresholdPiasters:
           smallRemainderThresholdPiasters ??
           this.smallRemainderThresholdPiasters,
@@ -62,6 +69,7 @@ class InstallmentAutomationSettings {
   Map<String, dynamic> toJson() => {
         'excessBehavior': excessBehavior.name,
         'underpaymentBehavior': underpaymentBehavior.name,
+        'underpaymentDestination': underpaymentDestination.name,
         'smallRemainderThresholdPiasters': smallRemainderThresholdPiasters,
         'waiverBehavior': waiverBehavior.name,
         'defaultListSort': defaultListSort,
@@ -72,6 +80,7 @@ class InstallmentAutomationSettings {
   factory InstallmentAutomationSettings.fromJson(Map<String, dynamic> json) {
     final excessName = json['excessBehavior'] as String?;
     final underName = json['underpaymentBehavior'] as String?;
+    final underDestName = json['underpaymentDestination'] as String?;
     final waiverName = json['waiverBehavior'] as String?;
     final sortName = json['defaultListSort'] as String?;
     final threshold =
@@ -86,6 +95,11 @@ class InstallmentAutomationSettings {
         (e) => e.name == underName,
         orElse: () => InstallmentUnderpaymentBehavior.keepOpen,
       ),
+      underpaymentDestination: InstallmentUnderpaymentDestination.values
+          .firstWhere(
+            (e) => e.name == underDestName,
+            orElse: () => InstallmentUnderpaymentDestination.last,
+          ),
       smallRemainderThresholdPiasters: threshold < 0 ? 0 : threshold,
       waiverBehavior: InstallmentWaiverBehavior.values.firstWhere(
         (e) => e.name == waiverName,

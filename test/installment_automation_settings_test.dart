@@ -10,6 +10,8 @@ import 'package:clothes_erp/features/customers/domain/repositories/customer_repo
 import 'package:clothes_erp/features/installments/data/repositories/installments_facade_impl.dart';
 import 'package:clothes_erp/features/installments/data/services/installment_automation_settings_service.dart';
 import 'package:clothes_erp/features/installments/data/services/manager_pin_service.dart';
+import 'package:clothes_erp/features/installments/domain/entities/customer_installment_entity.dart';
+import 'package:clothes_erp/features/installments/domain/entities/installment_payment_entity.dart';
 import 'package:clothes_erp/features/installments/domain/entities/installment_schedule_entry.dart';
 import 'package:clothes_erp/features/installments/domain/facades/installments_facade.dart';
 import 'package:clothes_erp/features/installments/domain/services/installment_calculator.dart';
@@ -368,5 +370,99 @@ void main() {
       find.textContaining('سيتم إقفال القسط وترحيل المتبقي'),
       findsOneWidget,
     );
+  });
+
+  test('underpaymentDestination == next persists and buildScheduleWithReschedule supports mergeRemainderIntoNext safely', () async {
+    await autoService.save(
+      const InstallmentAutomationSettings(
+        underpaymentBehavior: InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+        underpaymentDestination: InstallmentUnderpaymentDestination.next,
+        smallRemainderThresholdPiasters: 1000,
+      ),
+    );
+    final reloaded = await InstallmentAutomationSettingsService(db).load();
+    expect(
+      reloaded.underpaymentDestination,
+      InstallmentUnderpaymentDestination.next,
+    );
+
+    final start = DateTime(2026, 1, 1);
+    final contract = CustomerInstallmentEntity(
+      id: 'c_next_merge',
+      branchId: 'b1',
+      saleId: 's_nm',
+      customerId: 'cust_nm',
+      totalPiasters: 30000,
+      downPaymentPiasters: 0,
+      principalPiasters: 30000,
+      interestBp: 0,
+      monthlyAmountPiasters: 10000,
+      remainingPiasters: 21000,
+      durationMonths: 3,
+      startDate: start,
+      endDate: DateTime(2026, 4, 1),
+      status: 'active',
+      createdBy: 'u_auto',
+      createdAt: start,
+      updatedAt: start,
+      deferrals: [
+        InstallmentDeferralRecord(
+          installmentNumber: 1,
+          mode: InstallmentDeferralMode.mergeRemainderIntoNext,
+          reason: 'ترحيل فكة للقسط التالي',
+          deferredAt: DateTime(2026, 2, 1),
+          originalDueDate: DateTime(2026, 2, 1),
+          newDueDate: DateTime(2026, 3, 1),
+          paidBeforeDeferralPiasters: 9000,
+        ),
+      ],
+    );
+    final payments = [
+      InstallmentPaymentEntity(
+        id: 'p1',
+        branchId: 'b1',
+        customerInstallmentId: 'c_next_merge',
+        amountPiasters: 9000,
+        paymentMethod: 'cash',
+        paidAt: DateTime(2026, 2, 1),
+        recordedBy: 'u_auto',
+        createdAt: DateTime(2026, 2, 1),
+        updatedAt: DateTime(2026, 2, 1),
+      ),
+    ];
+
+    final built = InstallmentCalculator.buildScheduleWithReschedule(
+      contract: contract,
+      payments: payments,
+    );
+    expect(built.schedule.length, 3);
+    expect(built.schedule[0].amountPiasters, 9000);
+    expect(built.allocations[0].isPaid, isTrue);
+    // Remainder 1,000 merged into installment #2 (NOT #3!)
+    expect(built.schedule[1].amountPiasters, 11000);
+    expect(built.schedule[2].amountPiasters, 10000);
+
+    // Safe handling when mergeRemainderIntoNext is applied on the LAST installment
+    final onLastContract = contract.copyWith(
+      remainingPiasters: 30000,
+      deferrals: [
+        InstallmentDeferralRecord(
+          installmentNumber: 3,
+          mode: InstallmentDeferralMode.mergeRemainderIntoNext,
+          reason: 'ترحيل على الأخير',
+          deferredAt: DateTime(2026, 4, 1),
+          originalDueDate: DateTime(2026, 4, 1),
+          newDueDate: DateTime(2026, 5, 1),
+          paidBeforeDeferralPiasters: 8000,
+        ),
+      ],
+    );
+    final builtOnLast = InstallmentCalculator.buildScheduleWithReschedule(
+      contract: onLastContract,
+      payments: const [],
+    );
+    expect(builtOnLast.schedule.length, 4);
+    expect(builtOnLast.schedule[2].amountPiasters, 8000);
+    expect(builtOnLast.schedule[3].amountPiasters, 2000);
   });
 }

@@ -6,6 +6,7 @@ import 'package:clothes_erp/core/database/branch_provider.dart';
 import 'package:clothes_erp/core/database/tx_writer.dart';
 import 'package:clothes_erp/core/services/excel_workbook_models.dart';
 import 'package:clothes_erp/core/services/excel_workbook_service.dart';
+import 'package:clothes_erp/features/installments/data/services/installment_automation_settings_service.dart';
 import 'package:clothes_erp/features/installments/domain/entities/customer_installment_entity.dart';
 import 'package:clothes_erp/features/installments/domain/entities/installment_payment_entity.dart';
 import 'package:clothes_erp/features/installments/domain/services/installment_calculator.dart';
@@ -13,6 +14,7 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
 
 Uint8List _encodeExcel(Excel excel) {
   final bytes = excel.encode();
@@ -1315,6 +1317,205 @@ void main() {
               .remainingPiasters,
           450000,
         );
+      },
+    );
+
+    test(
+      'ربط استيراد Excel بإعدادات التقسيط التلقائي: ترحيل فكة 10 ج.م (لآخر قسط وللقسط التالي) وتوجيه الزيادة للقسط التالي',
+      () async {
+        final sl = GetIt.instance;
+        await sl.reset();
+        addTearDown(sl.reset);
+
+        final autoService = InstallmentAutomationSettingsService(db);
+        sl.registerSingleton<InstallmentAutomationSettingsService>(autoService);
+
+        Uint8List buildAutoWb({
+          required String contractRef,
+          required double totalEgp,
+          required double remainingEgp,
+          required double payEgp,
+        }) {
+          final excel = Excel.createExcel();
+          excel.delete('Sheet1');
+          final instSheet = excel[ExcelWorkbookService.sheetInstallments];
+          final paySheet = excel[ExcelWorkbookService.sheetInstallmentPayments];
+          instSheet.appendRow([
+            TextCellValue('رقم العقد'),
+            TextCellValue('هاتف العميل'),
+            TextCellValue('اسم العميل'),
+            TextCellValue('أصل المبلغ قبل التقسيط / الكاش (ج.م)'),
+            TextCellValue('المقدم (ج.م)'),
+            TextCellValue('نسبة الفائدة (%)'),
+            TextCellValue('عدد الأقساط'),
+            TextCellValue('المتبقي الحالي (ج.م)'),
+            TextCellValue('تاريخ البداية'),
+          ]);
+          instSheet.appendRow([
+            TextCellValue(contractRef),
+            TextCellValue('01088776655'),
+            TextCellValue('عميل تلقائي $contractRef'),
+            DoubleCellValue(totalEgp),
+            DoubleCellValue(0),
+            DoubleCellValue(0),
+            IntCellValue(3),
+            DoubleCellValue(remainingEgp),
+            TextCellValue('2026-09-01'),
+          ]);
+          paySheet.appendRow([
+            TextCellValue('رقم العقد'),
+            TextCellValue('اسم العميل'),
+            TextCellValue('تاريخ الدفع'),
+            TextCellValue('المبلغ (ج.م)'),
+            TextCellValue('طريقة الدفع'),
+            TextCellValue('رقم الإيصال'),
+          ]);
+          paySheet.appendRow([
+            TextCellValue(contractRef),
+            TextCellValue('عميل تلقائي $contractRef'),
+            TextCellValue('2026-10-01'),
+            DoubleCellValue(payEgp),
+            TextCellValue('نقدي'),
+            TextCellValue('REC-$contractRef'),
+          ]);
+          return _encodeExcel(excel);
+        }
+
+        Future<dynamic> buildFromDb(String migratedId) async {
+          final metaRow = await (db.select(db.appMeta)
+                ..where((t) => t.key.equals('installment_promissory_notes')))
+              .getSingle();
+          final metaMap = jsonDecode(metaRow.value) as Map<String, dynamic>;
+          final entry = metaMap.entries.firstWhere(
+            (e) =>
+                e.value is Map &&
+                (e.value as Map)['migratedContractId'] == migratedId,
+          );
+          final contractId = entry.key;
+          final noteInfo = Map<String, dynamic>.from(entry.value as Map);
+          final rawDef = (noteInfo['deferrals'] as List?) ?? const [];
+          final deferrals = rawDef
+              .whereType<Map>()
+              .map(
+                (m) => InstallmentDeferralRecord.fromMap(
+                  Map<String, dynamic>.from(m),
+                ),
+              )
+              .toList();
+          final row = await (db.select(db.customerInstallments)
+                ..where((t) => t.id.equals(contractId)))
+              .getSingle();
+          final pays = await (db.select(db.installmentPayments)
+                ..where((t) => t.customerInstallmentId.equals(contractId)))
+              .get();
+          final entity = CustomerInstallmentEntity(
+            id: row.id,
+            branchId: row.branchId,
+            saleId: row.saleId,
+            customerId: row.customerId,
+            totalPiasters: row.totalPiasters,
+            downPaymentPiasters: row.downPaymentPiasters,
+            principalPiasters: row.principalPiasters,
+            interestBp: row.interestBp,
+            monthlyAmountPiasters: row.monthlyAmountPiasters,
+            remainingPiasters: row.remainingPiasters,
+            durationMonths: row.durationMonths,
+            startDate: row.startDate,
+            endDate: row.endDate,
+            status: row.status,
+            createdBy: row.createdBy,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            deferrals: deferrals,
+          );
+          final payEntities = pays
+              .map(
+                (p) => InstallmentPaymentEntity(
+                  id: p.id,
+                  branchId: p.branchId,
+                  customerInstallmentId: p.customerInstallmentId,
+                  amountPiasters: p.amountPiasters,
+                  paymentMethod: p.paymentMethod,
+                  paidAt: p.paidAt,
+                  receiptNumber: p.receiptNumber,
+                  notes: p.notes,
+                  recordedBy: p.recordedBy,
+                  createdAt: p.createdAt,
+                  updatedAt: p.updatedAt,
+                ),
+              )
+              .toList();
+          return InstallmentCalculator.buildScheduleWithReschedule(
+            contract: entity,
+            payments: payEntities,
+          );
+        }
+
+        // 1) Underpayment by 10 EGP (1,000 paid on 1,010 due) with destination = last
+        await autoService.save(
+          const InstallmentAutomationSettings(
+            underpaymentBehavior:
+                InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+            underpaymentDestination: InstallmentUnderpaymentDestination.last,
+            smallRemainderThresholdPiasters: 1000, // 10 EGP
+          ),
+        );
+        final wbLast = buildAutoWb(
+          contractRef: 'EXC-AUTO-LAST',
+          totalEgp: 3030, // 1,010 * 3
+          remainingEgp: 2030,
+          payEgp: 1000,
+        );
+        final pLast = await service.analyzeMultiSheetWorkbook(wbLast);
+        await service.executeWorkbookImport(preview: pLast, userId: 'admin');
+        final schedLast = await buildFromDb('EXC-AUTO-LAST');
+        expect(schedLast.allocations[0].isPaid, isTrue);
+        expect(schedLast.schedule[0].amountPiasters, 100000);
+        expect(schedLast.schedule[1].amountPiasters, 101000);
+        expect(schedLast.schedule[2].amountPiasters, 102000); // +10 EGP on last
+
+        // 2) Underpayment by 10 EGP with destination = next
+        await autoService.save(
+          const InstallmentAutomationSettings(
+            underpaymentBehavior:
+                InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+            underpaymentDestination: InstallmentUnderpaymentDestination.next,
+            smallRemainderThresholdPiasters: 1000,
+          ),
+        );
+        final wbNext = buildAutoWb(
+          contractRef: 'EXC-AUTO-NEXT',
+          totalEgp: 3030,
+          remainingEgp: 2030,
+          payEgp: 1000,
+        );
+        final pNext = await service.analyzeMultiSheetWorkbook(wbNext);
+        await service.executeWorkbookImport(preview: pNext, userId: 'admin');
+        final schedNext = await buildFromDb('EXC-AUTO-NEXT');
+        expect(schedNext.allocations[0].isPaid, isTrue);
+        expect(schedNext.schedule[0].amountPiasters, 100000);
+        expect(schedNext.schedule[1].amountPiasters, 102000); // +10 EGP on next
+        expect(schedNext.schedule[2].amountPiasters, 101000);
+
+        // 3) Excess payment (1,500 on 1,000 due) with excessBehavior = next
+        await autoService.save(
+          const InstallmentAutomationSettings(
+            excessBehavior: InstallmentExcessBehavior.next,
+          ),
+        );
+        final wbExcess = buildAutoWb(
+          contractRef: 'EXC-AUTO-EXCESS',
+          totalEgp: 3000, // 1,000 * 3
+          remainingEgp: 1500,
+          payEgp: 1500,
+        );
+        final pExcess = await service.analyzeMultiSheetWorkbook(wbExcess);
+        await service.executeWorkbookImport(preview: pExcess, userId: 'admin');
+        final schedExcess = await buildFromDb('EXC-AUTO-EXCESS');
+        expect(schedExcess.allocations[0].isPaid, isTrue);
+        // 500 EGP excess deducted from installment #2 (50,000 remaining), #3 untouched (100,000)
+        expect(schedExcess.allocations[1].remainingPiasters, 50000);
+        expect(schedExcess.allocations[2].remainingPiasters, 100000);
       },
     );
   });

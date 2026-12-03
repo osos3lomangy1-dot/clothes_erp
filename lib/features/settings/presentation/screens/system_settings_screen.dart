@@ -3796,6 +3796,33 @@ class _InstallmentSettingsSectionState
               },
             ),
             const SizedBox(height: 10),
+            _buildDropdownSetting<InstallmentUnderpaymentDestination>(
+              key: const Key('auto_underpayment_destination_dropdown'),
+              title: 'وجهة ترحيل النقص / الفكة',
+              subtitle: _autoSettings.underpaymentDestination ==
+                      InstallmentUnderpaymentDestination.next
+                  ? 'عند ترحيل متبقي القسط الناقص، يُضاف مباشرة على القسط التالي'
+                  : 'عند ترحيل متبقي القسط الناقص، يُضاف على آخر قسط في العقد',
+              value: _autoSettings.underpaymentDestination,
+              items: const [
+                DropdownMenuItem(
+                  value: InstallmentUnderpaymentDestination.last,
+                  child: Text('لآخر قسط'),
+                ),
+                DropdownMenuItem(
+                  value: InstallmentUnderpaymentDestination.next,
+                  child: Text('للقسط التالي مباشرة'),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) {
+                  _saveAutoSettings(
+                    _autoSettings.copyWith(underpaymentDestination: v),
+                  );
+                }
+              },
+            ),
+            const SizedBox(height: 10),
             Row(
               children: [
                 const Expanded(

@@ -876,7 +876,8 @@ class InstallmentCalculator {
           for (var i = 0; i < current.length; i++)
             current[i].copyWith(installmentNumber: i + 1),
         ];
-      } else if (d.mode == InstallmentDeferralMode.mergeRemainderIntoLast) {
+      } else if (d.mode == InstallmentDeferralMode.mergeRemainderIntoLast ||
+          d.mode == InstallmentDeferralMode.mergeRemainderIntoNext) {
         final target = current[targetIdx];
         final paidPart = (d.paidBeforeDeferralPiasters ?? 0).clamp(
           0,
@@ -889,13 +890,16 @@ class InstallmentCalculator {
           interestComponentPiasters: 0,
         );
         if (remainderPart > 0) {
-          final lastIdx = current.length - 1;
-          if (lastIdx > targetIdx) {
-            final last = current[lastIdx];
-            current[lastIdx] = last.copyWith(
-              amountPiasters: last.amountPiasters + remainderPart,
+          final destIdx =
+              d.mode == InstallmentDeferralMode.mergeRemainderIntoNext
+                  ? targetIdx + 1
+                  : current.length - 1;
+          if (destIdx > targetIdx && destIdx < current.length) {
+            final dest = current[destIdx];
+            current[destIdx] = dest.copyWith(
+              amountPiasters: dest.amountPiasters + remainderPart,
               principalComponentPiasters:
-                  last.principalComponentPiasters + remainderPart,
+                  dest.principalComponentPiasters + remainderPart,
               isDeferred: true,
               deferralReason: d.reason,
             );

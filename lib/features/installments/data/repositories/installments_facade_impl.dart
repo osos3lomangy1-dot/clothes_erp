@@ -1314,6 +1314,10 @@ class InstallmentsFacadeImpl
         1,
         intervalDays: effectiveInterval,
       );
+    } else if (mode == InstallmentDeferralMode.mergeRemainderIntoNext &&
+        currentBuilt.schedule.length > targetAlloc.entry.installmentNumber) {
+      computedNewDue =
+          currentBuilt.schedule[targetAlloc.entry.installmentNumber].dueDate;
     } else if (mode == InstallmentDeferralMode.mergeRemainderIntoLast &&
         currentBuilt.schedule.length > targetAlloc.entry.installmentNumber) {
       computedNewDue = currentBuilt.schedule.last.dueDate;
@@ -1338,7 +1342,8 @@ class InstallmentsFacadeImpl
       newDueDate: computedNewDue,
       paidBeforeDeferralPiasters:
           (mode == InstallmentDeferralMode.carryRemainderToEnd ||
-                  mode == InstallmentDeferralMode.mergeRemainderIntoLast)
+                  mode == InstallmentDeferralMode.mergeRemainderIntoLast ||
+                  mode == InstallmentDeferralMode.mergeRemainderIntoNext)
               ? targetAlloc.totalPaidPiasters
               : null,
     );
@@ -1381,6 +1386,8 @@ class InstallmentsFacadeImpl
         'إقفال على المدفوع وترحيل المتبقي لنهاية العقد',
       InstallmentDeferralMode.mergeRemainderIntoLast =>
         'إقفال على المدفوع وإضافة المتبقي على آخر قسط',
+      InstallmentDeferralMode.mergeRemainderIntoNext =>
+        'إقفال على المدفوع وإضافة المتبقي على القسط التالي',
       InstallmentDeferralMode.moveToEnd => 'نقل لنهاية العقد',
       InstallmentDeferralMode.customDate => 'تأجيل لتاريخ محدد',
     };

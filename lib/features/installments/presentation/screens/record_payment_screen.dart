@@ -679,7 +679,11 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
                                     Expanded(
                                       child: Text(
                                         willMerge
-                                            ? 'تلقائياً حسب إعدادات المحل: سيتم إقفال القسط وترحيل المتبقي (${Money(rem).toDisplay()} ج.م) لآخر قسط.'
+                                            ? (_autoSettings.underpaymentDestination ==
+                                                    InstallmentUnderpaymentDestination
+                                                        .next
+                                                ? 'تلقائياً حسب إعدادات المحل: سيتم إقفال القسط وترحيل المتبقي (${Money(rem).toDisplay()} ج.م) للقسط التالي.'
+                                                : 'تلقائياً حسب إعدادات المحل: سيتم إقفال القسط وترحيل المتبقي (${Money(rem).toDisplay()} ج.م) لآخر قسط.')
                                             : 'تلقائياً حسب إعدادات المحل: سيبقى القسط مفتوحاً بمتبقي (${Money(rem).toDisplay()} ج.م).',
                                         style: const TextStyle(
                                           fontSize: 12,
@@ -946,10 +950,14 @@ class _RecordPaymentViewState extends State<_RecordPaymentView> {
 
     if (success && context.mounted) {
       if (shouldMergeRemainder) {
+        final mergeMode = _autoSettings.underpaymentDestination ==
+                InstallmentUnderpaymentDestination.next
+            ? InstallmentDeferralMode.mergeRemainderIntoNext
+            : InstallmentDeferralMode.mergeRemainderIntoLast;
         final deferRes = await getIt<InstallmentsFacade>().deferInstallment(
           contractId: cubit.contractId,
           installmentNumber: state.nextInstallmentNumber!,
-          mode: InstallmentDeferralMode.mergeRemainderIntoLast,
+          mode: mergeMode,
           reason: 'ترحيل متبقي عند التسديد',
           pin: pin,
         );
