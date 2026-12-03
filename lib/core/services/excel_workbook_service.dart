@@ -3023,6 +3023,86 @@ class ExcelWorkbookService {
       }
     }
 
+    if (newInstallmentPayments.isNotEmpty) {
+      final paySheetName = mappings
+              .where((m) => m.entity == ExcelImportEntity.installmentPayments)
+              .map((m) => m.sheetName)
+              .firstOrNull ??
+          'دفعات_التقسيط';
+      final existingInsts = await (_db.select(_db.customerInstallments)
+            ..where((t) => t.deletedAt.isNull()))
+          .get();
+      final contractIdByRef = <String, String>{
+        for (final c in existingInsts) ...{c.id: c.id, c.saleId: c.id},
+      };
+      final metaRow = await (_db.select(_db.appMeta)
+            ..where((t) => t.key.equals('installment_promissory_notes')))
+          .getSingleOrNull();
+      if (metaRow != null && metaRow.value.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(metaRow.value);
+          if (decoded is Map) {
+            for (final entry in decoded.entries) {
+              if (entry.value is Map &&
+                  (entry.value as Map)['migratedContractId'] != null) {
+                contractIdByRef[(entry.value as Map)['migratedContractId']
+                    .toString()] = entry.key.toString();
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      final existingPays = await (_db.select(_db.installmentPayments)
+            ..where((t) => t.deletedAt.isNull()))
+          .get();
+      final sigCountsByContract = <String, Map<String, int>>{};
+      final receiptCountsByContract = <String, Map<String, int>>{};
+      for (final p in existingPays) {
+        final sig = _paymentSignatureKey(
+          p.paidAt,
+          p.amountPiasters,
+          p.paymentMethod,
+        );
+        final sigMap =
+            sigCountsByContract.putIfAbsent(p.customerInstallmentId, () => {});
+        sigMap[sig] = (sigMap[sig] ?? 0) + 1;
+        final rec = p.receiptNumber?.trim() ?? '';
+        if (rec.isNotEmpty) {
+          final recMap = receiptCountsByContract.putIfAbsent(
+            p.customerInstallmentId,
+            () => {},
+          );
+          recMap[rec] = (recMap[rec] ?? 0) + 1;
+        }
+      }
+
+      for (final payment in newInstallmentPayments) {
+        final targetId = contractIdByRef[payment.contractId];
+        if (targetId == null) continue;
+        if (_consumeMatchingPayment(
+          contractId: targetId,
+          paidAt: payment.paidAt,
+          amountPiasters: payment.amountPiasters,
+          paymentMethod: payment.paymentMethod,
+          receiptNumber: payment.receiptNumber,
+          sigCountsByContract: sigCountsByContract,
+          receiptCountsByContract: receiptCountsByContract,
+        )) {
+          issues.add(
+            ExcelRowIssue(
+              entity: ExcelImportEntity.installmentPayments,
+              sheetName: paySheetName,
+              rowNumber: payment.rowNumber,
+              severity: ExcelIssueSeverity.warning,
+              message:
+                  'شيت «$paySheetName» - صف ${payment.rowNumber}: توجد دفعة مطابقة مسجلة مسبقاً على هذا العقد — سيتم تخطيها تلقائياً عند التنفيذ لمنع التكرار',
+            ),
+          );
+        }
+      }
+    }
+
     return WorkbookImportPreview(
       newProducts: newProducts,
       productConflicts: productConflicts,
@@ -3036,6 +3116,41 @@ class ExcelWorkbookService {
       newHistoricalSales: newHistoricalSales,
       issues: issues,
     );
+  }
+
+  static String _paymentSignatureKey(
+    DateTime paidAt,
+    int amountPiasters,
+    String paymentMethod,
+  ) {
+    final dayKey =
+        '${paidAt.year}-${paidAt.month.toString().padLeft(2, '0')}-${paidAt.day.toString().padLeft(2, '0')}';
+    return '$dayKey|$amountPiasters|${paymentMethod.trim().toLowerCase()}';
+  }
+
+  static bool _consumeMatchingPayment({
+    required String contractId,
+    required DateTime paidAt,
+    required int amountPiasters,
+    required String paymentMethod,
+    required String? receiptNumber,
+    required Map<String, Map<String, int>> sigCountsByContract,
+    required Map<String, Map<String, int>> receiptCountsByContract,
+  }) {
+    final sig = _paymentSignatureKey(paidAt, amountPiasters, paymentMethod);
+    final sigMap = sigCountsByContract[contractId];
+    final sigCount = sigMap?[sig] ?? 0;
+    final rec = receiptNumber?.trim() ?? '';
+    final recMap = receiptCountsByContract[contractId];
+    final recCount = rec.isNotEmpty ? (recMap?[rec] ?? 0) : 0;
+    if (sigCount <= 0 && recCount <= 0) return false;
+    if (sigCount > 0 && sigMap != null) {
+      sigMap[sig] = sigCount - 1;
+    }
+    if (recCount > 0 && recMap != null) {
+      recMap[rec] = recCount - 1;
+    }
+    return true;
   }
 
   void _parseProductsSheet({
@@ -4257,6 +4372,7 @@ class ExcelWorkbookService {
 
       final newInstallmentNotesMeta = <String, Map<String, dynamic>>{};
 
+      final existingContractIdsReused = <String>{};
       for (final row in preview.newInstallments) {
         String? customerId;
         if (row.customerPhone.isNotEmpty) {
@@ -4331,6 +4447,7 @@ class ExcelWorkbookService {
           }
           if (existingId != null) {
             newContractIdByOldContractId[row.contractId!] = existingId;
+            existingContractIdsReused.add(existingId);
             continue;
           }
         }
@@ -4547,19 +4664,60 @@ class ExcelWorkbookService {
       }
 
       final existingContractPaymentDelta = <String, int>{};
+      final existingPaysForImport = await (_db.select(_db.installmentPayments)
+            ..where((t) => t.deletedAt.isNull()))
+          .get();
+      final sigCountsByContract = <String, Map<String, int>>{};
+      final receiptCountsByContract = <String, Map<String, int>>{};
+      for (final p in existingPaysForImport) {
+        final sig = _paymentSignatureKey(
+          p.paidAt,
+          p.amountPiasters,
+          p.paymentMethod,
+        );
+        final sigMap =
+            sigCountsByContract.putIfAbsent(p.customerInstallmentId, () => {});
+        sigMap[sig] = (sigMap[sig] ?? 0) + 1;
+        final rec = p.receiptNumber?.trim() ?? '';
+        if (rec.isNotEmpty) {
+          final recMap = receiptCountsByContract.putIfAbsent(
+            p.customerInstallmentId,
+            () => {},
+          );
+          recMap[rec] = (recMap[rec] ?? 0) + 1;
+        }
+      }
+
       for (final payment in preview.newInstallmentPayments) {
         var newContractId = newContractIdByOldContractId[payment.contractId];
-        var isExistingContract = false;
+        var isExistingContract =
+            newContractId != null &&
+            existingContractIdsReused.contains(newContractId);
         if (newContractId == null) {
           final existingContract = await (_db.select(_db.customerInstallments)
                 ..where(
-                  (t) => t.id.equals(payment.contractId) & t.deletedAt.isNull(),
+                  (t) =>
+                      (t.id.equals(payment.contractId) |
+                          t.saleId.equals(payment.contractId)) &
+                      t.deletedAt.isNull(),
                 ))
               .getSingleOrNull();
           newContractId = existingContract?.id;
           isExistingContract = existingContract != null;
         }
         if (newContractId == null) continue;
+        if (isExistingContract &&
+            _consumeMatchingPayment(
+              contractId: newContractId,
+              paidAt: payment.paidAt,
+              amountPiasters: payment.amountPiasters,
+              paymentMethod: payment.paymentMethod,
+              receiptNumber: payment.receiptNumber,
+              sigCountsByContract: sigCountsByContract,
+              receiptCountsByContract: receiptCountsByContract,
+            )) {
+          continue;
+        }
         await _db.into(_db.installmentPayments).insert(
               InstallmentPaymentsCompanion.insert(
                 id: _uuid.v4(),

@@ -1066,5 +1066,141 @@ void main() {
         );
       },
     );
+
+    test(
+      'منع تكرار دفعات التقسيط عند إعادة الاستيراد مع السماح بإضافة الدفعات الجديدة فقط',
+      () async {
+        Uint8List buildWorkbook(List<List<CellValue>> paymentRows) {
+          final excel = Excel.createExcel();
+          excel.delete('Sheet1');
+          final instSheet = excel[ExcelWorkbookService.sheetInstallments];
+          final paySheet = excel[ExcelWorkbookService.sheetInstallmentPayments];
+
+          instSheet.appendRow([
+            TextCellValue('رقم العقد'),
+            TextCellValue('هاتف العميل'),
+            TextCellValue('اسم العميل'),
+            TextCellValue('أصل المبلغ قبل التقسيط / الكاش (ج.م)'),
+            TextCellValue('المقدم (ج.م)'),
+            TextCellValue('نسبة الفائدة (%)'),
+            TextCellValue('عدد الأقساط'),
+            TextCellValue('المتبقي الحالي (ج.م)'),
+            TextCellValue('تاريخ البداية'),
+          ]);
+          instSheet.appendRow([
+            TextCellValue('EXC-DUP-PAY-1'),
+            TextCellValue('01055667788'),
+            TextCellValue('عميل منع التكرار'),
+            DoubleCellValue(6000),
+            DoubleCellValue(0),
+            DoubleCellValue(0),
+            IntCellValue(5),
+            DoubleCellValue(3600),
+            TextCellValue('2026-09-01'),
+          ]);
+
+          paySheet.appendRow([
+            TextCellValue('رقم العقد'),
+            TextCellValue('اسم العميل'),
+            TextCellValue('تاريخ الدفع'),
+            TextCellValue('المبلغ (ج.م)'),
+            TextCellValue('طريقة الدفع'),
+            TextCellValue('رقم الإيصال'),
+          ]);
+          for (final r in paymentRows) {
+            paySheet.appendRow(r);
+          }
+          return _encodeExcel(excel);
+        }
+
+        final twoPayments = <List<CellValue>>[
+          [
+            TextCellValue('EXC-DUP-PAY-1'),
+            TextCellValue('عميل منع التكرار'),
+            TextCellValue('2026-10-01'),
+            DoubleCellValue(1200),
+            TextCellValue('نقدي'),
+            TextCellValue('REC-DUP-1'),
+          ],
+          [
+            TextCellValue('EXC-DUP-PAY-1'),
+            TextCellValue('عميل منع التكرار'),
+            TextCellValue('2026-11-01'),
+            DoubleCellValue(1200),
+            TextCellValue('نقدي'),
+            TextCellValue('REC-DUP-2'),
+          ],
+        ];
+
+        // 1) First import: 1 contract + 2 payments
+        final bytes1 = buildWorkbook(twoPayments);
+        final preview1 = await service.analyzeMultiSheetWorkbook(bytes1);
+        expect(
+          preview1.issues.where((i) => i.severity == ExcelIssueSeverity.error),
+          isEmpty,
+        );
+        final res1 = await service.executeWorkbookImport(
+          preview: preview1,
+          userId: 'admin-dup-test',
+        );
+        expect(res1.installmentsAdded, 1);
+        expect(res1.installmentPaymentsAdded, 2);
+
+        final contractsAfter1 = await db.select(db.customerInstallments).get();
+        expect(contractsAfter1.length, 1);
+        final remainingAfter1 = contractsAfter1.first.remainingPiasters;
+        expect(remainingAfter1, 360000); // 6000 - 2400 = 3600 EGP
+        final paysAfter1 = await db.select(db.installmentPayments).get();
+        expect(paysAfter1.length, 2);
+
+        // 2) Re-import the exact same file: warning issued, 0 payments added, remaining unchanged
+        final preview2 = await service.analyzeMultiSheetWorkbook(bytes1);
+        expect(
+          preview2.issues.any(
+            (i) =>
+                i.entity == ExcelImportEntity.installmentPayments &&
+                i.severity == ExcelIssueSeverity.warning &&
+                i.message.contains('لمنع التكرار'),
+          ),
+          isTrue,
+        );
+        final res2 = await service.executeWorkbookImport(
+          preview: preview2,
+          userId: 'admin-dup-test',
+        );
+        expect(res2.installmentsAdded, 0);
+        expect(res2.installmentPaymentsAdded, 0);
+
+        final paysAfter2 = await db.select(db.installmentPayments).get();
+        expect(paysAfter2.length, 2);
+        final contractsAfter2 = await db.select(db.customerInstallments).get();
+        expect(contractsAfter2.first.remainingPiasters, remainingAfter1);
+
+        // 3) Third import with a new 3rd payment (2026-12-01): only 1 payment added -> total 3
+        final bytes3 = buildWorkbook([
+          ...twoPayments,
+          [
+            TextCellValue('EXC-DUP-PAY-1'),
+            TextCellValue('عميل منع التكرار'),
+            TextCellValue('2026-12-01'),
+            DoubleCellValue(1200),
+            TextCellValue('نقدي'),
+            TextCellValue('REC-DUP-3'),
+          ],
+        ]);
+        final preview3 = await service.analyzeMultiSheetWorkbook(bytes3);
+        final res3 = await service.executeWorkbookImport(
+          preview: preview3,
+          userId: 'admin-dup-test',
+        );
+        expect(res3.installmentsAdded, 0);
+        expect(res3.installmentPaymentsAdded, 1);
+
+        final paysAfter3 = await db.select(db.installmentPayments).get();
+        expect(paysAfter3.length, 3);
+        final contractsAfter3 = await db.select(db.customerInstallments).get();
+        expect(contractsAfter3.first.remainingPiasters, 240000);
+      },
+    );
   });
 }
