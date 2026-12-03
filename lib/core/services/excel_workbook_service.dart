@@ -12,6 +12,7 @@ import '../../features/customers/domain/entities/customer_entity.dart';
 import '../../features/installments/data/services/installment_automation_settings_service.dart';
 import '../../features/installments/domain/entities/customer_installment_entity.dart';
 import '../../features/installments/domain/entities/installment_payment_entity.dart';
+import '../../features/installments/domain/entities/installment_schedule_entry.dart';
 import '../../features/installments/domain/services/installment_calculator.dart';
 import '../../features/partners/domain/entities/partner_entity.dart';
 import '../../features/products/domain/entities/activity_type.dart';
@@ -4404,7 +4405,9 @@ class ExcelWorkbookService {
         }
       }
 
+      final autoSettings = await _loadInstallmentAutomationSettings();
       final newInstallmentNotesMeta = <String, Map<String, dynamic>>{};
+      final financedTotalByContractId = <String, int>{};
 
       final existingContractIdsReused = <String>{};
       for (final row in preview.newInstallments) {
@@ -4513,6 +4516,7 @@ class ExcelWorkbookService {
                 intervalDays: row.intervalDays,
               );
         final contractId = _uuid.v4();
+        financedTotalByContractId[contractId] = financedTotal;
         if (row.contractId != null && row.contractId!.isNotEmpty) {
           newContractIdByOldContractId[row.contractId!] = contractId;
         }
@@ -4647,6 +4651,9 @@ class ExcelWorkbookService {
                 );
             installmentPaymentsAdded++;
           } else {
+            InstallmentScheduleEntry? partialOpeningEntry;
+            var partialOpeningPaid = 0;
+            DateTime? nextDueAfterPartial;
             for (var idx = 0;
                 idx < schedule.length && remainingPrior > 0;
                 idx++) {
@@ -4655,6 +4662,12 @@ class ExcelWorkbookService {
                   ? entry.amountPiasters
                   : remainingPrior;
               remainingPrior -= payAmt;
+              if (payAmt > 0 && payAmt < entry.amountPiasters) {
+                partialOpeningEntry = entry;
+                partialOpeningPaid = payAmt;
+                nextDueAfterPartial =
+                    idx + 1 < schedule.length ? schedule[idx + 1].dueDate : null;
+              }
               await _db.into(_db.installmentPayments).insert(
                     InstallmentPaymentsCompanion.insert(
                       id: _uuid.v4(),
@@ -4691,19 +4704,29 @@ class ExcelWorkbookService {
                     ),
                   );
               installmentPaymentsAdded++;
+            } else if (partialOpeningEntry != null &&
+                regularPaymentsForContract == 0) {
+              _recordMergeDeferralIfEligible(
+                contractId: contractId,
+                autoSettings: autoSettings,
+                newInstallmentNotesMeta: newInstallmentNotesMeta,
+                existingMetaSnapshot: const <String, dynamic>{},
+                targetInstallmentNumber:
+                    partialOpeningEntry.installmentNumber,
+                remainder:
+                    partialOpeningEntry.amountPiasters - partialOpeningPaid,
+                paidBeforeDeferral: partialOpeningPaid,
+                originalDueDate: partialOpeningEntry.dueDate,
+                nextPendingDueDate: nextDueAfterPartial,
+                lastScheduleDue: schedule.last.dueDate,
+                now: now,
+              );
             }
           }
         }
         installmentsAdded++;
       }
 
-      var autoSettings = const InstallmentAutomationSettings();
-      if (getIt.isRegistered<InstallmentAutomationSettingsService>()) {
-        try {
-          autoSettings =
-              await getIt<InstallmentAutomationSettingsService>().load();
-        } catch (_) {}
-      }
       final existingMetaSnapshot =
           (autoSettings.excessBehavior == InstallmentExcessBehavior.next ||
                   autoSettings.underpaymentBehavior !=
@@ -4797,6 +4820,7 @@ class ExcelWorkbookService {
           pendingContractDelta: isExistingContract
               ? (existingContractPaymentDelta[newContractId] ?? 0)
               : 0,
+          financedTotalOverride: financedTotalByContractId[newContractId],
           paymentAmountPiasters: payment.amountPiasters,
           rawNotes: payment.notes,
           paymentMethod: payment.paymentMethod,
@@ -5406,26 +5430,130 @@ class ExcelWorkbookService {
         .toList();
   }
 
+  Future<InstallmentAutomationSettings>
+  _loadInstallmentAutomationSettings() async {
+    try {
+      final row = await (_db.select(_db.appMeta)
+            ..where(
+              (t) => t.key.equals(InstallmentAutomationSettingsService.metaKey),
+            ))
+          .getSingleOrNull();
+      if (row != null && row.value.trim().isNotEmpty) {
+        final decoded = jsonDecode(row.value) as Map<String, dynamic>;
+        return InstallmentAutomationSettings.fromJson(decoded);
+      }
+    } catch (_) {}
+    if (getIt.isRegistered<InstallmentAutomationSettingsService>()) {
+      try {
+        return await getIt<InstallmentAutomationSettingsService>().load();
+      } catch (_) {}
+    }
+    return const InstallmentAutomationSettings();
+  }
+
+  void _recordMergeDeferralIfEligible({
+    required String contractId,
+    required InstallmentAutomationSettings autoSettings,
+    required Map<String, Map<String, dynamic>> newInstallmentNotesMeta,
+    required Map<String, dynamic> existingMetaSnapshot,
+    required int targetInstallmentNumber,
+    required int remainder,
+    required int paidBeforeDeferral,
+    required DateTime originalDueDate,
+    required DateTime? nextPendingDueDate,
+    required DateTime lastScheduleDue,
+    required DateTime now,
+  }) {
+    if (remainder <= 0 ||
+        autoSettings.underpaymentBehavior ==
+            InstallmentUnderpaymentBehavior.keepOpen) {
+      return;
+    }
+    final shouldMerge =
+        autoSettings.underpaymentBehavior ==
+                InstallmentUnderpaymentBehavior.alwaysMergeToLast ||
+            (autoSettings.underpaymentBehavior ==
+                    InstallmentUnderpaymentBehavior.mergeSmallRemainder &&
+                remainder <= autoSettings.smallRemainderThresholdPiasters);
+    if (!shouldMerge) return;
+
+    final rawMeta = newInstallmentNotesMeta[contractId] ??
+        (existingMetaSnapshot[contractId] is Map
+            ? Map<String, dynamic>.from(existingMetaSnapshot[contractId] as Map)
+            : <String, dynamic>{});
+    final rawDeferrals = rawMeta['deferrals'];
+    final deferrals = rawDeferrals is List
+        ? rawDeferrals
+            .whereType<Map>()
+            .map(
+              (e) => InstallmentDeferralRecord.fromMap(
+                Map<String, dynamic>.from(e),
+              ),
+            )
+            .toList()
+        : const <InstallmentDeferralRecord>[];
+
+    final mode =
+        autoSettings.underpaymentDestination ==
+                InstallmentUnderpaymentDestination.next
+            ? InstallmentDeferralMode.mergeRemainderIntoNext
+            : InstallmentDeferralMode.mergeRemainderIntoLast;
+    final destDue =
+        (mode == InstallmentDeferralMode.mergeRemainderIntoNext &&
+                nextPendingDueDate != null)
+            ? nextPendingDueDate
+            : lastScheduleDue;
+    final record = InstallmentDeferralRecord(
+      installmentNumber: targetInstallmentNumber,
+      mode: mode,
+      reason: 'ترحيل متبقي تلقائي عند استيراد إكسيل',
+      deferredAt: now,
+      originalDueDate: originalDueDate,
+      newDueDate: destDue,
+      paidBeforeDeferralPiasters: paidBeforeDeferral,
+    );
+    final updatedDeferrals = deferrals
+        .where(
+          (d) =>
+              !(d.installmentNumber == targetInstallmentNumber &&
+                  (d.mode == InstallmentDeferralMode.mergeRemainderIntoLast ||
+                      d.mode ==
+                          InstallmentDeferralMode.mergeRemainderIntoNext)),
+        )
+        .map((d) => d.toMap())
+        .toList()
+      ..add(record.toMap());
+    final updatedMeta = Map<String, dynamic>.from(rawMeta);
+    updatedMeta['deferrals'] = updatedDeferrals;
+    newInstallmentNotesMeta[contractId] = updatedMeta;
+  }
+
   int _computeSafeRemainingForAutomation({
     required CustomerInstallment contractRow,
     required List<InstallmentPaymentEntity> payments,
     required int uninsertedCashPiasters,
     required int pendingContractDelta,
     required int excludedOldCashPiasters,
+    int? financedTotalOverride,
   }) {
     if (uninsertedCashPiasters > 0) {
       final paidCash = payments
           .where((p) => _isCashInstallmentPayment(p.receiptNumber, p.paymentMethod))
           .fold<int>(0, (sum, p) => sum + p.amountPiasters);
-      final rawUpper =
-          contractRow.totalPiasters -
-          contractRow.downPaymentPiasters -
-          paidCash;
-      final cappedUpper = rawUpper < contractRow.totalPiasters
+      final interestFromBp =
+          (contractRow.principalPiasters * contractRow.interestBp / 10000)
+              .round();
+      final bpTotal = contractRow.principalPiasters + interestFromBp;
+      final cashTotalMinusDown =
+          contractRow.totalPiasters - contractRow.downPaymentPiasters;
+      var totalObligation = financedTotalOverride ??
+          (bpTotal > cashTotalMinusDown ? bpTotal : cashTotalMinusDown);
+      if (totalObligation < cashTotalMinusDown) {
+        totalObligation = cashTotalMinusDown;
+      }
+      final rawUpper = totalObligation - paidCash;
+      final maxRemainingBeforeNow = rawUpper > contractRow.remainingPiasters
           ? rawUpper
-          : contractRow.totalPiasters;
-      final maxRemainingBeforeNow = cappedUpper > contractRow.remainingPiasters
-          ? cappedUpper
           : contractRow.remainingPiasters;
       final candidateRemaining =
           contractRow.remainingPiasters + uninsertedCashPiasters;
@@ -5448,6 +5576,7 @@ class ExcelWorkbookService {
     String? excludePaymentId,
     int uninsertedCashPiasters = 0,
     int pendingContractDelta = 0,
+    int? financedTotalOverride,
     required int paymentAmountPiasters,
     required String? rawNotes,
     required String paymentMethod,
@@ -5529,6 +5658,7 @@ class ExcelWorkbookService {
       uninsertedCashPiasters: uninsertedCashPiasters,
       pendingContractDelta: pendingContractDelta,
       excludedOldCashPiasters: excludedOldCash,
+      financedTotalOverride: financedTotalOverride,
     );
 
     final contractEntity = CustomerInstallmentEntity(
@@ -5620,6 +5750,7 @@ class ExcelWorkbookService {
               uninsertedCashPiasters: uninsertedAfter,
               pendingContractDelta: pendingContractDelta,
               excludedOldCashPiasters: 0,
+              financedTotalOverride: financedTotalOverride,
             )
           : ((effectiveRemaining - cashDelta) > 0
               ? (effectiveRemaining - cashDelta)
@@ -5658,46 +5789,18 @@ class ExcelWorkbookService {
       return;
     }
 
-    final shouldMerge =
-        autoSettings.underpaymentBehavior ==
-                InstallmentUnderpaymentBehavior.alwaysMergeToLast ||
-            (autoSettings.underpaymentBehavior ==
-                    InstallmentUnderpaymentBehavior.mergeSmallRemainder &&
-                remainder <= autoSettings.smallRemainderThresholdPiasters);
-    if (!shouldMerge) return;
-
-    final mode =
-        autoSettings.underpaymentDestination ==
-                InstallmentUnderpaymentDestination.next
-            ? InstallmentDeferralMode.mergeRemainderIntoNext
-            : InstallmentDeferralMode.mergeRemainderIntoLast;
-    final destDue =
-        (mode == InstallmentDeferralMode.mergeRemainderIntoNext &&
-                nextPendingDueDate != null)
-            ? nextPendingDueDate
-            : lastScheduleDue;
-    final record = InstallmentDeferralRecord(
-      installmentNumber: targetInstallmentNumber,
-      mode: mode,
-      reason: 'ترحيل متبقي تلقائي عند استيراد إكسيل',
-      deferredAt: now,
+    _recordMergeDeferralIfEligible(
+      contractId: contractId,
+      autoSettings: autoSettings,
+      newInstallmentNotesMeta: newInstallmentNotesMeta,
+      existingMetaSnapshot: existingMetaSnapshot,
+      targetInstallmentNumber: targetInstallmentNumber,
+      remainder: remainder,
+      paidBeforeDeferral: paidBeforeDeferral,
       originalDueDate: originalDueDate,
-      newDueDate: destDue,
-      paidBeforeDeferralPiasters: paidBeforeDeferral,
+      nextPendingDueDate: nextPendingDueDate,
+      lastScheduleDue: lastScheduleDue,
+      now: now,
     );
-    final updatedDeferrals = deferrals
-        .where(
-          (d) =>
-              !(d.installmentNumber == targetInstallmentNumber &&
-                  (d.mode == InstallmentDeferralMode.mergeRemainderIntoLast ||
-                      d.mode ==
-                          InstallmentDeferralMode.mergeRemainderIntoNext)),
-        )
-        .map((d) => d.toMap())
-        .toList()
-      ..add(record.toMap());
-    final updatedMeta = Map<String, dynamic>.from(rawMeta);
-    updatedMeta['deferrals'] = updatedDeferrals;
-    newInstallmentNotesMeta[contractId] = updatedMeta;
   }
 }

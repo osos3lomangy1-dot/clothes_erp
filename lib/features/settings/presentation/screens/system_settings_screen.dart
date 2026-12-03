@@ -3861,7 +3861,27 @@ class _InstallmentSettingsSectionState
                       border: OutlineInputBorder(),
                     ),
                     onChanged: (val) {
-                      final egp = double.tryParse(val.trim());
+                      const ar = '٠١٢٣٤٥٦٧٨٩';
+                      const fa = '۰۱۲۳۴۵۶۷۸۹';
+                      final buf = StringBuffer();
+                      for (final ch in val.trim().split('')) {
+                        final ai = ar.indexOf(ch);
+                        if (ai >= 0) {
+                          buf.write(ai);
+                          continue;
+                        }
+                        final fi = fa.indexOf(ch);
+                        if (fi >= 0) {
+                          buf.write(fi);
+                          continue;
+                        }
+                        buf.write(ch);
+                      }
+                      final normalized = buf
+                          .toString()
+                          .replaceAll('٫', '.')
+                          .replaceAll(',', '.');
+                      final egp = double.tryParse(normalized);
                       if (egp != null && egp >= 0) {
                         _saveAutoSettings(
                           _autoSettings.copyWith(

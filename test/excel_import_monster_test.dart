@@ -4,9 +4,14 @@ import 'dart:math';
 import 'package:clothes_erp/core/database/app_database.dart';
 import 'package:clothes_erp/core/database/branch_provider.dart';
 import 'package:clothes_erp/core/database/tx_writer.dart';
+import 'package:clothes_erp/core/features/feature_gate.dart';
 import 'package:clothes_erp/core/services/excel_workbook_models.dart';
 import 'package:clothes_erp/core/services/excel_workbook_service.dart';
+import 'package:clothes_erp/features/auth/data/datasources/auth_local_data_source.dart';
+import 'package:clothes_erp/features/auth/data/models/user_model.dart';
+import 'package:clothes_erp/features/installments/data/repositories/installments_facade_impl.dart';
 import 'package:clothes_erp/features/installments/data/services/installment_automation_settings_service.dart';
+import 'package:clothes_erp/features/installments/data/services/manager_pin_service.dart';
 import 'package:clothes_erp/features/installments/domain/entities/customer_installment_entity.dart';
 import 'package:clothes_erp/features/installments/domain/entities/installment_payment_entity.dart';
 import 'package:clothes_erp/features/installments/domain/services/installment_calculator.dart';
@@ -15,6 +20,23 @@ import 'package:drift/native.dart';
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+
+class _FakeMonsterAuth implements AuthLocalDataSource {
+  UserModel _user = UserModel(
+    id: 'admin',
+    name: 'مدير النظام',
+    email: 'admin@bay3ah.local',
+    role: 'admin',
+    isActive: true,
+    createdAt: DateTime(2026, 1, 1),
+  );
+  @override
+  Future<void> cacheUser(UserModel user) async => _user = user;
+  @override
+  Future<UserModel?> getCachedUser() async => _user;
+  @override
+  Future<void> clearCache() async {}
+}
 
 Uint8List _encodeExcel(Excel excel) {
   final bytes = excel.encode();
@@ -1692,6 +1714,158 @@ void main() {
         expect(existSched.allocations[0].isPaid, isTrue);
         expect(existSched.schedule[0].amountPiasters, 100000);
         expect(existSched.schedule[2].amountPiasters, 102000);
+      },
+    );
+
+    test(
+      'Real-world flow: settings save (100 EGP threshold) -> Excel import with interest & OPENING_PAID -> InstallmentsFacadeImpl shows installment #1 isPaid (not متأخر جزئي)',
+      () async {
+        // 1) Save exact user settings via InstallmentAutomationSettingsService into AppMeta
+        final autoService = InstallmentAutomationSettingsService(db);
+        await autoService.save(
+          const InstallmentAutomationSettings(
+            excessBehavior: InstallmentExcessBehavior.next,
+            underpaymentBehavior:
+                InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+            underpaymentDestination: InstallmentUnderpaymentDestination.last,
+            smallRemainderThresholdPiasters: 10000, // 100 EGP
+          ),
+        );
+
+        // Setup InstallmentsFacadeImpl (same repository used by InstallmentDetailScreen)
+        final auth = _FakeMonsterAuth();
+        final gate = FeatureGate(db, auth, tx, bp);
+        await db.into(db.users).insert(
+              UsersCompanion.insert(
+                id: 'admin',
+                branchId: 'b_default',
+                username: 'admin',
+                displayName: 'مدير النظام',
+                passwordHash: 'hash',
+                passwordSalt: 'salt',
+                role: 'admin',
+                createdAt: DateTime(2026, 1, 1),
+                updatedAt: DateTime(2026, 1, 1),
+              ),
+            );
+        await gate.setFeatureEnabled(
+          FeatureKeys.installments,
+          true,
+          userId: 'admin',
+        );
+        final pinService = ManagerPinService(db, tx, bp, auth, gate);
+        final facade = InstallmentsFacadeImpl(db, tx, bp, auth, gate, pinService);
+
+        // Build Excel with:
+        // Contract A: principal 3,000 + 1% interest = 3,030 EGP (1,010 x 3), remaining 2,030 + payment 1,000 in دفعات_التقسيط
+        // Contract B: principal 3,000 + totalAfterInterest 3,030 EGP (1,010 x 3), remaining 2,030 with NO row in دفعات_التقسيط (OPENING_PAID)
+        final excel = Excel.createExcel();
+        excel.delete('Sheet1');
+        final instSheet = excel[ExcelWorkbookService.sheetInstallments];
+        final paySheet = excel[ExcelWorkbookService.sheetInstallmentPayments];
+        instSheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('هاتف العميل'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('أصل المبلغ قبل التقسيط / الكاش (ج.م)'),
+          TextCellValue('المقدم (ج.م)'),
+          TextCellValue('نسبة التقسيط (%)'),
+          TextCellValue('الإجمالي بالتقسيط (ج.م)'),
+          TextCellValue('عدد الأقساط'),
+          TextCellValue('المتبقي الحالي (ج.م)'),
+          TextCellValue('تاريخ البداية'),
+        ]);
+        instSheet.appendRow([
+          TextCellValue('REAL-INT-PAY'),
+          TextCellValue('01099112233'),
+          TextCellValue('عميل فائدة ودفعة'),
+          DoubleCellValue(3000),
+          DoubleCellValue(0),
+          DoubleCellValue(1),
+          DoubleCellValue(3030),
+          IntCellValue(3),
+          DoubleCellValue(2030),
+          TextCellValue('2026-09-01'),
+        ]);
+        instSheet.appendRow([
+          TextCellValue('REAL-OPENING-ONLY'),
+          TextCellValue('01099112244'),
+          TextCellValue('عميل سداد افتتاحي فقط'),
+          DoubleCellValue(3000),
+          DoubleCellValue(0),
+          DoubleCellValue(1),
+          DoubleCellValue(3030),
+          IntCellValue(3),
+          DoubleCellValue(2030),
+          TextCellValue('2026-09-01'),
+        ]);
+        paySheet.appendRow([
+          TextCellValue('رقم العقد'),
+          TextCellValue('اسم العميل'),
+          TextCellValue('تاريخ الدفع'),
+          TextCellValue('المبلغ (ج.م)'),
+          TextCellValue('طريقة الدفع'),
+          TextCellValue('رقم الإيصال'),
+        ]);
+        paySheet.appendRow([
+          TextCellValue('REAL-INT-PAY'),
+          TextCellValue('عميل فائدة ودفعة'),
+          TextCellValue('2026-10-01'),
+          DoubleCellValue(1000),
+          TextCellValue('نقدي'),
+          TextCellValue('REC-REAL-1000'),
+        ]);
+
+        final preview = await service.analyzeMultiSheetWorkbook(
+          _encodeExcel(excel),
+        );
+        expect(
+          preview.issues.where((i) => i.severity == ExcelIssueSeverity.error),
+          isEmpty,
+        );
+        await service.executeWorkbookImport(preview: preview, userId: 'admin');
+
+        // Read both contracts back via InstallmentsFacadeImpl (exact UI path)
+        final contractsRes = await facade.listContracts();
+        final contracts = contractsRes.getOrElse(() => const []);
+        final contractA = contracts.firstWhere((c) => c.saleId.isNotEmpty && c.customerId != contracts.last.customerId);
+        // Look up exact IDs from AppMeta migratedContractId
+        final metaRow = await (db.select(db.appMeta)
+              ..where((t) => t.key.equals('installment_promissory_notes')))
+            .getSingle();
+        final metaJson = jsonDecode(metaRow.value) as Map<String, dynamic>;
+        final idA = metaJson.entries
+            .firstWhere(
+              (e) =>
+                  e.value is Map &&
+                  (e.value as Map)['migratedContractId'] == 'REAL-INT-PAY',
+            )
+            .key;
+        final idB = metaJson.entries
+            .firstWhere(
+              (e) =>
+                  e.value is Map &&
+                  (e.value as Map)['migratedContractId'] == 'REAL-OPENING-ONLY',
+            )
+            .key;
+        expect(contractA.id, anyOf(idA, idB));
+
+        for (final id in [idA, idB]) {
+          final gotContract =
+              (await facade.getContract(id)).getOrElse(() => throw 'missing');
+          final gotPayments =
+              (await facade.listPayments(id)).getOrElse(() => const []);
+          expect(gotContract.deferrals, hasLength(1));
+          final built = InstallmentCalculator.buildScheduleWithReschedule(
+            contract: gotContract,
+            payments: gotPayments,
+          );
+          expect(built.allocations[0].isPaid, isTrue);
+          expect(built.allocations[0].isPartiallyPaid, isFalse);
+          expect(built.allocations[0].remainingPiasters, 0);
+          expect(built.schedule[0].amountPiasters, 100000);
+          expect(built.schedule[2].amountPiasters, 102000);
+        }
       },
     );
   });
