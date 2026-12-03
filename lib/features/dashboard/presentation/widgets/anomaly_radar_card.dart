@@ -12,12 +12,14 @@ class AnomalyRadarCard extends StatefulWidget {
   final List<AnomalyAlert>? anomaliesOverride;
   final int refreshTrigger;
   final void Function(AnomalyAlert alert)? onNavigateToType;
+  final void Function(String contractId)? onOpenInstallmentContract;
 
   const AnomalyRadarCard({
     super.key,
     this.anomaliesOverride,
     this.refreshTrigger = 0,
     this.onNavigateToType,
+    this.onOpenInstallmentContract,
   });
 
   @override
@@ -210,6 +212,116 @@ class _AnomalyRadarCardState extends State<AnomalyRadarCard> {
                 color: AppColors.onSurfaceVariant,
               ),
             ),
+            if (alert.items.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'العمليات المرصودة:',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.onSurface,
+                ),
+              ),
+              const SizedBox(height: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: alert.items.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final item = entry.value;
+                      final canOpenContract =
+                          alert.type == AnomalyType.installmentWaiver &&
+                          item.targetId != null &&
+                          widget.onOpenInstallmentContract != null;
+                      final itemDate = DateFormat(
+                        'yyyy/MM/dd',
+                      ).format(item.occurredAt);
+                      return Padding(
+                        padding: EdgeInsets.only(
+                          bottom: idx == alert.items.length - 1 ? 0 : 6,
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                          child: InkWell(
+                            key: Key('radar_evidence_item_$idx'),
+                            onTap: canOpenContract
+                                ? () {
+                                    Navigator.of(dialogCtx).pop();
+                                    widget.onOpenInstallmentContract!(
+                                      item.targetId!,
+                                    );
+                                  }
+                                : null,
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceContainerLowest,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: AppColors.outlineVariant,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.title,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.onSurface,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          item.subtitle,
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            color: AppColors.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    itemDate,
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      color: AppColors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  if (canOpenContract) ...[
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      Icons.arrow_forward_ios_rounded,
+                                      size: 11,
+                                      color: AppColors.primary,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
         actions: [

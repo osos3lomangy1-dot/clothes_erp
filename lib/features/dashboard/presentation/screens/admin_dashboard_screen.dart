@@ -12,6 +12,7 @@ import '../../../../core/services/app_update_service.dart';
 import '../../../../core/utils/money.dart';
 import '../../../customers/presentation/screens/customer_screen.dart';
 import '../../../employees/presentation/screens/employee_list_screen.dart';
+import '../../../installments/presentation/screens/installment_detail_screen.dart';
 import '../../../installments/presentation/screens/installments_list_screen.dart';
 import '../../../inventory/presentation/screens/blind_receive_screen.dart';
 import '../../../inventory/presentation/screens/inventory_logs_screen.dart';
@@ -565,6 +566,14 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
                     refreshTrigger: _radarRefreshTick,
                     onNavigateToType: (alert) =>
                         _navigateForAnomalyType(context, alert),
+                    onOpenInstallmentContract: (contractId) =>
+                        _openDashboardTarget(
+                          context,
+                          title: 'تفاصيل العقد',
+                          screen: InstallmentDetailScreen(
+                            contractId: contractId,
+                          ),
+                        ),
                   ),
 
                   const SizedBox(height: 24),

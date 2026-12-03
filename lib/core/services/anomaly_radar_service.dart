@@ -15,12 +15,30 @@ enum AnomalyType {
   general,
 }
 
+class AnomalyEvidenceItem extends Equatable {
+  final String title;
+  final String subtitle;
+  final DateTime occurredAt;
+  final String? targetId;
+
+  const AnomalyEvidenceItem({
+    required this.title,
+    required this.subtitle,
+    required this.occurredAt,
+    this.targetId,
+  });
+
+  @override
+  List<Object?> get props => [title, subtitle, occurredAt, targetId];
+}
+
 class AnomalyAlert extends Equatable {
   final AnomalySeverity severity;
   final AnomalyType type;
   final String title;
   final String detail;
   final DateTime occurredAt;
+  final List<AnomalyEvidenceItem> items;
 
   const AnomalyAlert({
     required this.severity,
@@ -28,10 +46,11 @@ class AnomalyAlert extends Equatable {
     required this.title,
     required this.detail,
     required this.occurredAt,
+    this.items = const [],
   });
 
   @override
-  List<Object?> get props => [severity, type, title, detail, occurredAt];
+  List<Object?> get props => [severity, type, title, detail, occurredAt, items];
 }
 
 class AnomalyRadarService {
@@ -65,6 +84,12 @@ class AnomalyRadarService {
     final cutoff = refNow.subtract(Duration(days: days));
     final alerts = <AnomalyAlert>[];
 
+    // Preload users map for readable staff labels when available
+    final userRows = await _db.select(_db.users).get();
+    final userNamesById = <String, String>{
+      for (final u in userRows) u.id: u.displayName,
+    };
+
     // 1. Shift closing differences
     final closedShifts = await (_db.select(_db.shifts)
           ..where(
@@ -81,15 +106,24 @@ class AnomalyRadarService {
       final isShortage = diff < 0;
       final shortId =
           s.id.length > 6 ? s.id.substring(0, 6).toUpperCase() : s.id;
+      final cashierName = userNamesById[s.cashierId] ?? s.cashierId;
+      final kindLabel = isShortage ? 'عجز' : 'زيادة';
       alerts.add(
         AnomalyAlert(
           severity:
               absDiff >= 10000 ? AnomalySeverity.critical : AnomalySeverity.warning,
           type: AnomalyType.shiftDifference,
           title: isShortage ? 'عجز عند إغلاق وردية' : 'زيادة عند إغلاق وردية',
-          detail:
-              '${isShortage ? 'عجز' : 'زيادة'} بمبلغ ${Money(absDiff).toDisplay()} ج.م في وردية #$shortId',
+          detail: '$kindLabel بمبلغ ${Money(absDiff).toDisplay()} ج.م في وردية #$shortId',
           occurredAt: s.closedAt!,
+          items: [
+            AnomalyEvidenceItem(
+              title: 'وردية #$shortId — $cashierName',
+              subtitle: '$kindLabel بمبلغ ${Money(absDiff).toDisplay()} ج.م',
+              occurredAt: s.closedAt!,
+              targetId: s.id,
+            ),
+          ],
         ),
       );
     }
@@ -104,6 +138,41 @@ class AnomalyRadarService {
           ))
         .get();
     if (negAdjustments.isNotEmpty) {
+      final variantIds = negAdjustments.map((l) => l.variantId).toSet().toList();
+      final variantRows = variantIds.isEmpty
+          ? const <ProductVariant>[]
+          : await (_db.select(_db.productVariants)
+                ..where((v) => v.id.isIn(variantIds)))
+              .get();
+      final variantById = {for (final v in variantRows) v.id: v};
+      final productIds = variantRows.map((v) => v.productId).toSet().toList();
+      final productRows = productIds.isEmpty
+          ? const <Product>[]
+          : await (_db.select(_db.products)
+                ..where((p) => p.id.isIn(productIds)))
+              .get();
+      final productNameById = {for (final p in productRows) p.id: p.name};
+
+      final sortedAdj = List<InventoryLog>.from(negAdjustments)
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final adjItems = sortedAdj.map((l) {
+        final v = variantById[l.variantId];
+        final prodName = v != null ? productNameById[v.productId] : null;
+        final itemTitle = (v != null && prodName != null)
+            ? '$prodName (${v.color} - ${v.size})'
+            : (v != null ? v.sku : 'صنف #${l.variantId}');
+        final reasonText =
+            (l.reason != null && l.reason!.trim().isNotEmpty)
+                ? l.reason!.trim()
+                : l.refType;
+        return AnomalyEvidenceItem(
+          title: itemTitle,
+          subtitle: 'الكمية: ${l.qtyDelta} قطعة · السبب: $reasonText',
+          occurredAt: l.createdAt,
+          targetId: l.variantId,
+        );
+      }).toList();
+
       final totalUnits = negAdjustments.fold<int>(
         0,
         (sum, l) => sum + l.qtyDelta.abs(),
@@ -120,6 +189,7 @@ class AnomalyRadarService {
           detail:
               'تم تسجيل ${negAdjustments.length} عملية تسوية بنقص إجمالي $totalUnits قطعة خلال آخر $days يوماً',
           occurredAt: latestAt,
+          items: adjItems,
         ),
       );
     }
@@ -139,6 +209,10 @@ class AnomalyRadarService {
           ))
         .get();
 
+    final saleRefById = <String, String>{
+      for (final s in periodSales) s.id: s.shortRef,
+    };
+
     final salesTotal = periodSales.fold<int>(0, (sum, s) => sum + s.total);
     final returnsTotal = periodReturns.fold<int>(
       0,
@@ -148,6 +222,36 @@ class AnomalyRadarService {
       final latestReturnAt = periodReturns
           .map((r) => r.date)
           .reduce((a, b) => a.isAfter(b) ? a : b);
+      final missingSaleIds = periodReturns
+          .map((r) => r.saleId)
+          .whereType<String>()
+          .where((id) => !saleRefById.containsKey(id))
+          .toSet()
+          .toList();
+      if (missingSaleIds.isNotEmpty) {
+        final extraSales = await (_db.select(_db.sales)
+              ..where((s) => s.id.isIn(missingSaleIds)))
+            .get();
+        for (final s in extraSales) {
+          saleRefById[s.id] = s.shortRef;
+        }
+      }
+      final sortedReturns = List<Return>.from(periodReturns)
+        ..sort((a, b) => b.date.compareTo(a.date));
+      final returnItems = sortedReturns.map((r) {
+        final shortRet =
+            r.id.length > 6 ? r.id.substring(0, 6).toUpperCase() : r.id;
+        final saleRef = r.saleId != null ? saleRefById[r.saleId!] : null;
+        return AnomalyEvidenceItem(
+          title: saleRef != null
+              ? 'مرتجع #$shortRet (فاتورة $saleRef)'
+              : 'مرتجع #$shortRet',
+          subtitle: 'قيمة المرتجع: ${Money(r.refundAmount).toDisplay()} ج.م · ${r.reason}',
+          occurredAt: r.date,
+          targetId: r.saleId ?? r.id,
+        );
+      }).toList();
+
       if (salesTotal > 0 && (returnsTotal / salesTotal) > 0.15) {
         final pct = ((returnsTotal / salesTotal) * 100).toStringAsFixed(1);
         alerts.add(
@@ -158,6 +262,7 @@ class AnomalyRadarService {
             detail:
                 'بلغت المرتجعات ${Money(returnsTotal).toDisplay()} ج.م ($pct% من مبيعات الفترة)',
             occurredAt: latestReturnAt,
+            items: returnItems,
           ),
         );
       } else if (periodReturns.any((r) => r.refundAmount >= 200000) ||
@@ -170,6 +275,7 @@ class AnomalyRadarService {
             detail:
                 'إجمالي مرتجعات الفترة ${Money(returnsTotal).toDisplay()} ج.م (${periodReturns.length} عملية)',
             occurredAt: latestReturnAt,
+            items: returnItems,
           ),
         );
       }
@@ -182,6 +288,37 @@ class AnomalyRadarService {
         )
         .toList();
     if (largeDiscounts.isNotEmpty) {
+      final discCustomerIds = largeDiscounts
+          .map((s) => s.customerId)
+          .whereType<String>()
+          .toSet()
+          .toList();
+      final discCustomerRows = discCustomerIds.isEmpty
+          ? const <Customer>[]
+          : await (_db.select(_db.customers)
+                ..where((c) => c.id.isIn(discCustomerIds)))
+              .get();
+      final discCustNameById = {
+        for (final c in discCustomerRows) c.id: c.name,
+      };
+      final sortedDiscounts = List<Sale>.from(largeDiscounts)
+        ..sort((a, b) => b.date.compareTo(a.date));
+      final discItems = sortedDiscounts.map((s) {
+        final custName =
+            s.customerId != null ? discCustNameById[s.customerId!] : null;
+        final pct = s.subtotal > 0
+            ? ((s.discountAmount / s.subtotal) * 100).toStringAsFixed(0)
+            : '0';
+        return AnomalyEvidenceItem(
+          title: custName != null
+              ? 'فاتورة ${s.shortRef} — $custName'
+              : 'فاتورة ${s.shortRef}',
+          subtitle: 'خصم ${Money(s.discountAmount).toDisplay()} ج.م ($pct%)',
+          occurredAt: s.date,
+          targetId: s.id,
+        );
+      }).toList();
+
       final totalDisc = largeDiscounts.fold<int>(
         0,
         (sum, s) => sum + s.discountAmount,
@@ -197,6 +334,7 @@ class AnomalyRadarService {
           detail:
               'تم منح خصم >= 25% في ${largeDiscounts.length} فاتورة بإجمالي ${Money(totalDisc).toDisplay()} ج.م',
           occurredAt: latestDiscAt,
+          items: discItems,
         ),
       );
     }
@@ -209,6 +347,47 @@ class AnomalyRadarService {
           ))
         .get();
     if (waiverLogs.isNotEmpty) {
+      final contractIds = waiverLogs.map((a) => a.entityId).toSet().toList();
+      final contractRows = contractIds.isEmpty
+          ? const <CustomerInstallment>[]
+          : await (_db.select(_db.customerInstallments)
+                ..where((c) => c.id.isIn(contractIds)))
+              .get();
+      final contractById = {for (final c in contractRows) c.id: c};
+      final custIds = contractRows.map((c) => c.customerId).toSet().toList();
+      final custRows = custIds.isEmpty
+          ? const <Customer>[]
+          : await (_db.select(_db.customers)
+                ..where((c) => c.id.isIn(custIds)))
+              .get();
+      final custNameById = {for (final c in custRows) c.id: c.name};
+
+      final sortedWaivers = List<AuditLog>.from(waiverLogs)
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final waiverItems = sortedWaivers.map((w) {
+        final contract = contractById[w.entityId];
+        final custName =
+            contract != null ? custNameById[contract.customerId] : null;
+        final oldRem = int.tryParse(w.oldValue ?? '');
+        final newRem = int.tryParse(w.newValue ?? '');
+        final waivedPiasters =
+            (oldRem != null && newRem != null && oldRem > newRem)
+                ? (oldRem - newRem)
+                : null;
+        final shortContractId = w.entityId.length > 8
+            ? w.entityId.substring(0, 8).toUpperCase()
+            : w.entityId;
+        final amountText = waivedPiasters != null
+            ? 'قيمة السماح: ${Money(waivedPiasters).toDisplay()} ج.م'
+            : 'خصم سماح / إعفاء قسط';
+        return AnomalyEvidenceItem(
+          title: custName ?? 'عقد تقسيط #$shortContractId',
+          subtitle: '$amountText · عقد #$shortContractId',
+          occurredAt: w.createdAt,
+          targetId: w.entityId,
+        );
+      }).toList();
+
       final latestWaiverAt = waiverLogs
           .map((a) => a.createdAt)
           .reduce((a, b) => a.isAfter(b) ? a : b);
@@ -220,6 +399,7 @@ class AnomalyRadarService {
           detail:
               'تم تسجيل ${waiverLogs.length} عملية سماح/إعفاء في سجل المراجعة خلال آخر $days يوماً',
           occurredAt: latestWaiverAt,
+          items: waiverItems,
         ),
       );
     }
@@ -232,4 +412,3 @@ class AnomalyRadarService {
     return alerts;
   }
 }
-

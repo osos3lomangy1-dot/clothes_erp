@@ -28,6 +28,98 @@ void main() {
     () async {
       final now = DateTime(2026, 12, 2, 12, 0);
 
+      await db.into(db.users).insert(
+            UsersCompanion.insert(
+              id: 'u1',
+              branchId: 'b1',
+              username: 'cashier1',
+              displayName: 'كريم محمد',
+              passwordHash: 'h',
+              passwordSalt: 's',
+              role: 'cashier',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.customers).insert(
+            CustomersCompanion.insert(
+              id: 'cust_w1',
+              branchId: 'b1',
+              name: 'أحمد علي',
+              phone: '01012345678',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.categories).insert(
+            CategoriesCompanion.insert(
+              id: 'cat_1',
+              branchId: 'b1',
+              name: 'جواكت',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.products).insert(
+            ProductsCompanion.insert(
+              id: 'prod_1',
+              branchId: 'b1',
+              name: 'جاكيت شتوي',
+              categoryId: 'cat_1',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.productVariants).insert(
+            ProductVariantsCompanion.insert(
+              id: 'var1',
+              branchId: 'b1',
+              productId: 'prod_1',
+              sku: 'JKT-01',
+              color: 'أسود',
+              size: 'L',
+              costPrice: 10000,
+              sellPrice: 20000,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.sales).insert(
+            SalesCompanion.insert(
+              id: 'sale_inst_1',
+              branchId: 'b1',
+              shortRef: 'INST01',
+              cashierId: 'u1',
+              customerId: const Value('cust_w1'),
+              subtotal: 30000,
+              discountType: 'none',
+              total: 30000,
+              paymentMethod: 'installment',
+              date: now.subtract(const Duration(days: 10)),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.customerInstallments).insert(
+            CustomerInstallmentsCompanion.insert(
+              id: 'inst_1',
+              branchId: 'b1',
+              saleId: 'sale_inst_1',
+              customerId: 'cust_w1',
+              totalPiasters: 30000,
+              principalPiasters: 30000,
+              interestBp: 0,
+              monthlyAmountPiasters: 10000,
+              remainingPiasters: 25000,
+              durationMonths: 3,
+              startDate: now.subtract(const Duration(days: 10)),
+              endDate: now.add(const Duration(days: 80)),
+              createdBy: 'u1',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+
       // 1. Shift with shortage of -150.00 EGP (-15000 piasters)
       await db.into(db.shifts).insert(
             ShiftsCompanion.insert(
@@ -103,6 +195,8 @@ void main() {
               action: 'installment_waiver_discount',
               entity: 'customer_installment',
               entityId: 'inst_1',
+              oldValue: const Value('30000'),
+              newValue: const Value('25000'),
               createdAt: now.subtract(const Duration(days: 1)),
             ),
           );
@@ -148,10 +242,22 @@ void main() {
         alerts.any(
           (a) =>
               a.severity == AnomalySeverity.info &&
-              a.title.contains('سماح'),
+              a.title.contains('سماح') &&
+              a.items.isNotEmpty &&
+              a.items.first.title == 'أحمد علي' &&
+              a.items.first.subtitle.contains('50.00') &&
+              a.items.first.targetId == 'inst_1',
         ),
         isTrue,
       );
+      final shiftAlert = alerts.firstWhere((a) => a.type == AnomalyType.shiftDifference);
+      expect(shiftAlert.items.first.title, contains('كريم محمد'));
+      final adjAlert = alerts.firstWhere((a) => a.type == AnomalyType.inventoryAdjustment);
+      expect(adjAlert.items.first.title, contains('جاكيت شتوي'));
+      final discAlert = alerts.firstWhere((a) => a.type == AnomalyType.largeDiscount);
+      expect(discAlert.items.first.title, contains('DISC01'));
+      final retAlert = alerts.firstWhere((a) => a.type == AnomalyType.returnsAnomaly);
+      expect(retAlert.items.first.title, contains('DISC01'));
     },
   );
 }

@@ -362,4 +362,45 @@ void main() {
     expect(find.textContaining('بنطلون منخفض'), findsWidgets);
     expect(find.textContaining('تيشيرت متوفر'), findsNothing);
   });
+
+  testWidgets('8. AnomalyRadarCard dialog lists alert.items and opens exact installment contract on waiver item tap', (tester) async {
+    String? openedContractId;
+    final waiverAlert = AnomalyAlert(
+      severity: AnomalySeverity.info,
+      type: AnomalyType.installmentWaiver,
+      title: 'خصومات سماح / إعفاء أقساط',
+      detail: 'تم تسجيل 1 عملية سماح/إعفاء في سجل المراجعة',
+      occurredAt: DateTime(2026, 12, 3),
+      items: [
+        AnomalyEvidenceItem(
+          title: 'أحمد محمود',
+          subtitle: 'قيمة السماح: 50.00 ج.م · عقد #INST99',
+          occurredAt: DateTime(2026, 12, 3),
+          targetId: 'inst_contract_99',
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      wrapCard(
+        AnomalyRadarCard(
+          anomaliesOverride: [waiverAlert],
+          onOpenInstallmentContract: (id) => openedContractId = id,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('anomaly_alert_row_0')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('العمليات المرصودة:'), findsOneWidget);
+    expect(find.text('أحمد محمود'), findsOneWidget);
+    expect(find.text('قيمة السماح: 50.00 ج.م · عقد #INST99'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('radar_evidence_item_0')));
+    await tester.pumpAndSettle();
+
+    expect(openedContractId, 'inst_contract_99');
+  });
 }

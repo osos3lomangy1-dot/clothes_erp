@@ -1429,17 +1429,20 @@ class _CreatePurchaseScreenContentState extends State<_CreatePurchaseScreenConte
         child: Scaffold(
       backgroundColor: AppColors.surface,
       appBar: AppBar(
-        leading: IconButton(
-          icon: Icon(Icons.arrow_back_rounded, color: AppColors.primary),
-          tooltip: 'رجوع لقائمة المشتريات',
-          onPressed: () {
-            if (widget.onBack != null) {
-              widget.onBack!();
-            } else {
-              Navigator.of(context).maybePop();
-            }
-          },
-        ),
+        automaticallyImplyLeading: false,
+        leading: (widget.onBack != null || Navigator.of(context).canPop())
+            ? IconButton(
+                icon: Icon(Icons.arrow_back_rounded, color: AppColors.primary),
+                tooltip: 'رجوع لقائمة المشتريات',
+                onPressed: () {
+                  if (widget.onBack != null) {
+                    widget.onBack!();
+                  } else {
+                    Navigator.of(context).maybePop();
+                  }
+                },
+              )
+            : null,
         title: const Text(
           'فاتورة مشتريات جديدة',
           style: TextStyle(fontWeight: FontWeight.bold),
