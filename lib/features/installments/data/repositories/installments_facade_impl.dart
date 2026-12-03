@@ -14,6 +14,7 @@ import '../../../../core/services/crash_logger_service.dart';
 import '../../../../core/utils/logging.dart';
 import '../../../auth/data/datasources/auth_local_data_source.dart';
 import '../../../pos/domain/entities/payment_split.dart';
+import '../services/installment_automation_settings_service.dart';
 import '../services/manager_pin_service.dart';
 import '../../domain/entities/bulk_installment_payment_result.dart';
 import '../../domain/entities/customer_installment_entity.dart';
@@ -1228,6 +1229,179 @@ class InstallmentsFacadeImpl
         contractNotes: updatedContractNotes,
       ),
     );
+  }
+
+  @override
+  Future<int> applyAutomationPolicyToExistingContracts(
+    InstallmentAutomationSettings settings,
+  ) async {
+    if (settings.underpaymentBehavior ==
+        InstallmentUnderpaymentBehavior.keepOpen) {
+      return 0;
+    }
+    var mergedCount = 0;
+    final now = DateTime.now();
+
+    await _db.transaction(() async {
+      final contractRows = await (_db.select(_db.customerInstallments)
+            ..where(
+              (c) =>
+                  c.deletedAt.isNull() &
+                  c.remainingPiasters.isBiggerThanValue(0) &
+                  c.status.isNotIn(
+                    const ['completed', 'cancelled', 'written_off'],
+                  ),
+            ))
+          .get();
+      if (contractRows.isEmpty) return;
+
+      final contractIds = contractRows.map((r) => r.id).toList();
+      final allPaymentRows = await (_db.select(_db.installmentPayments)
+            ..where(
+              (p) =>
+                  p.customerInstallmentId.isIn(contractIds) &
+                  p.deletedAt.isNull(),
+            )
+            ..orderBy([(p) => OrderingTerm.asc(p.paidAt)]))
+          .get();
+      final paymentsByContract = <String, List<InstallmentPaymentEntity>>{};
+      for (final p in allPaymentRows) {
+        paymentsByContract
+            .putIfAbsent(p.customerInstallmentId, () => [])
+            .add(_mapPayment(p));
+      }
+
+      final notesMap = await _loadPromissoryNotes();
+      var anyMetaChanged = false;
+      final mode =
+          settings.underpaymentDestination ==
+                  InstallmentUnderpaymentDestination.next
+              ? InstallmentDeferralMode.mergeRemainderIntoNext
+              : InstallmentDeferralMode.mergeRemainderIntoLast;
+
+      for (final row in contractRows) {
+        var workingContract = _mapContract(row, notesMap);
+        final payEntities =
+            paymentsByContract[row.id] ?? const <InstallmentPaymentEntity>[];
+        if (payEntities.isEmpty) continue;
+
+        final workingDeferrals =
+            List<InstallmentDeferralRecord>.from(workingContract.deferrals);
+        final processedNumbers = <int>{};
+        final maxSteps = workingContract.durationMonths + 5;
+        var contractChanged = false;
+        DateTime latestEndDate = workingContract.endDate;
+
+        for (var step = 0; step < maxSteps; step++) {
+          final built = InstallmentCalculator.buildScheduleWithReschedule(
+            contract: workingContract,
+            payments: payEntities,
+          );
+          if (built.schedule.isEmpty) break;
+
+          final pending = built.allocations
+              .where((a) => !a.isPaid && a.remainingPiasters > 0)
+              .toList();
+          if (pending.isEmpty) break;
+
+          InstallmentScheduleAllocation? targetAlloc;
+          var targetPendingIdx = -1;
+          for (var i = 0; i < pending.length; i++) {
+            final a = pending[i];
+            if (processedNumbers.contains(a.entry.installmentNumber)) continue;
+            if (a.totalPaidPiasters <= 0) continue;
+            final eligible =
+                settings.underpaymentBehavior ==
+                        InstallmentUnderpaymentBehavior.alwaysMergeToLast ||
+                    (settings.underpaymentBehavior ==
+                            InstallmentUnderpaymentBehavior.mergeSmallRemainder &&
+                        a.remainingPiasters <=
+                            settings.smallRemainderThresholdPiasters);
+            if (eligible) {
+              targetAlloc = a;
+              targetPendingIdx = i;
+              break;
+            }
+          }
+          if (targetAlloc == null) break;
+
+          final targetNum = targetAlloc.entry.installmentNumber;
+          processedNumbers.add(targetNum);
+
+          final destDue =
+              (mode == InstallmentDeferralMode.mergeRemainderIntoNext &&
+                      targetPendingIdx + 1 < pending.length)
+                  ? pending[targetPendingIdx + 1].entry.dueDate
+                  : (mode == InstallmentDeferralMode.mergeRemainderIntoNext
+                      ? InstallmentCalculator.addInstallmentInterval(
+                          targetAlloc.entry.dueDate,
+                          1,
+                          intervalDays: workingContract.intervalDays,
+                        )
+                      : built.schedule.last.dueDate);
+
+          final record = InstallmentDeferralRecord(
+            installmentNumber: targetNum,
+            mode: mode,
+            reason: 'ترحيل متبقي تلقائي على العقود الحالية',
+            deferredAt: now,
+            originalDueDate: targetAlloc.entry.dueDate,
+            newDueDate: destDue,
+            paidBeforeDeferralPiasters: targetAlloc.totalPaidPiasters,
+          );
+
+          workingDeferrals.removeWhere(
+            (d) =>
+                d.installmentNumber == targetNum &&
+                (d.mode == InstallmentDeferralMode.mergeRemainderIntoLast ||
+                    d.mode == InstallmentDeferralMode.mergeRemainderIntoNext),
+          );
+          workingDeferrals.add(record);
+          workingContract = workingContract.copyWith(deferrals: workingDeferrals);
+          contractChanged = true;
+          mergedCount++;
+        }
+
+        if (contractChanged) {
+          final rebuilt = InstallmentCalculator.buildScheduleWithReschedule(
+            contract: workingContract,
+            payments: payEntities,
+          );
+          if (rebuilt.schedule.isNotEmpty &&
+              rebuilt.schedule.last.dueDate.isAfter(latestEndDate)) {
+            latestEndDate = rebuilt.schedule.last.dueDate;
+            await (_db.update(_db.customerInstallments)
+                  ..where((t) => t.id.equals(row.id)))
+                .write(
+              CustomerInstallmentsCompanion(
+                endDate: Value(latestEndDate),
+                updatedAt: Value(now),
+              ),
+            );
+          }
+
+          final existingMeta = Map<String, dynamic>.from(notesMap[row.id] ?? {});
+          existingMeta['delivered'] ??= workingContract.promissoryNoteDelivered;
+          existingMeta['hasNote'] ??= workingContract.hasPromissoryNote;
+          existingMeta['deferrals'] =
+              workingDeferrals.map((d) => d.toMap()).toList();
+          notesMap[row.id] = existingMeta;
+          anyMetaChanged = true;
+        }
+      }
+
+      if (anyMetaChanged) {
+        await _db.into(_db.appMeta).insertOnConflictUpdate(
+              AppMetaCompanion.insert(
+                key: _promissoryNotesStorageKey,
+                value: jsonEncode(notesMap),
+                updatedAt: now,
+              ),
+            );
+      }
+    });
+
+    return mergedCount;
   }
 
   @override

@@ -6,7 +6,9 @@ import 'package:clothes_erp/features/auth/data/datasources/auth_local_data_sourc
 import 'package:clothes_erp/features/auth/data/models/user_model.dart';
 import 'package:clothes_erp/features/auth/presentation/cubits/auth_cubit.dart';
 import 'package:clothes_erp/features/auth/presentation/cubits/auth_state.dart';
+import 'package:clothes_erp/features/installments/data/services/installment_automation_settings_service.dart';
 import 'package:clothes_erp/features/installments/data/services/manager_pin_service.dart';
+import 'package:clothes_erp/features/installments/domain/facades/installments_facade.dart';
 import 'package:clothes_erp/features/settings/presentation/cubits/settings_cubit.dart';
 import 'package:clothes_erp/features/settings/presentation/screens/system_settings_screen.dart';
 import 'package:drift/native.dart';
@@ -32,6 +34,22 @@ class FakeAuthCubit extends Cubit<AuthState> implements AuthCubit {
   Future<void> login(String email, String password) async {}
   @override
   Future<void> logout() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakePolicyFacade implements InstallmentsFacade {
+  InstallmentAutomationSettings? lastAppliedSettings;
+  int returnCount = 3;
+
+  @override
+  Future<int> applyAutomationPolicyToExistingContracts(
+    InstallmentAutomationSettings settings,
+  ) async {
+    lastAppliedSettings = settings;
+    return returnCount;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -147,6 +165,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('settings_search_results_list')), findsNothing);
     expect(find.text('طرق الدفع، الأقساط، الآجل، والعروض'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('apply_auto_policy_existing_btn saves settings, invokes facade, and shows SnackBar', (tester) async {
+    tester.view.physicalSize = const Size(1200, 3600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+    addTearDown(() => tester.view.resetDevicePixelRatio());
+
+    final autoSvc = InstallmentAutomationSettingsService(db);
+    await autoSvc.save(
+      const InstallmentAutomationSettings(
+        underpaymentBehavior: InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+        underpaymentDestination: InstallmentUnderpaymentDestination.next,
+        smallRemainderThresholdPiasters: 10000,
+      ),
+    );
+    final policyFacade = _FakePolicyFacade();
+    sl.registerSingleton<InstallmentAutomationSettingsService>(autoSvc);
+    sl.registerSingleton<InstallmentsFacade>(policyFacade);
+
+    await gate.setFeatureEnabled(FeatureKeys.installments, true, userId: admin.id);
+    await tester.pumpWidget(wrap(const SystemSettingsScreen(initialCategory: 'pos')));
+    await tester.pumpAndSettle();
+
+    final btn = find.byKey(const Key('apply_auto_policy_existing_btn'));
+    expect(btn, findsOneWidget);
+    await tester.ensureVisible(btn);
+    await tester.tap(btn);
+    await tester.pumpAndSettle();
+
+    expect(policyFacade.lastAppliedSettings, isNotNull);
+    expect(policyFacade.lastAppliedSettings!.smallRemainderThresholdPiasters, 10000);
+    expect(
+      find.text('تم ترحيل وإقفال 3 قسط في العقود الحالية بنجاح'),
+      findsOneWidget,
+    );
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));

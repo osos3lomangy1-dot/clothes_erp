@@ -31,6 +31,7 @@ import '../../../barcode_printing/services/barcode_settings_service.dart';
 import '../../../crash_logs/presentation/screens/crash_logs_screen.dart';
 import '../../../installments/data/services/installment_automation_settings_service.dart';
 import '../../../installments/data/services/manager_pin_service.dart';
+import '../../../installments/domain/facades/installments_facade.dart';
 import '../../../invoices/data/services/receipt_settings_service.dart';
 import '../../../invoices/domain/entities/receipt_config.dart';
 import '../../../invoices/presentation/screens/receipt_customizer_screen.dart';
@@ -3585,6 +3586,7 @@ class _InstallmentSettingsSectionState
   bool _pinRequired = true;
   bool _pinSet = false;
   bool _loading = true;
+  bool _applyingPolicy = false;
   InstallmentAutomationSettings _autoSettings =
       const InstallmentAutomationSettings();
   final TextEditingController _thresholdCtrl = TextEditingController(text: '5');
@@ -3631,6 +3633,48 @@ class _InstallmentSettingsSectionState
     setState(() => _autoSettings = updated);
     if (getIt.isRegistered<InstallmentAutomationSettingsService>()) {
       await getIt<InstallmentAutomationSettingsService>().save(updated);
+    }
+  }
+
+  Future<void> _applyAutomationPolicyToExisting() async {
+    if (_applyingPolicy) return;
+    setState(() => _applyingPolicy = true);
+    try {
+      await _saveAutoSettings(_autoSettings);
+      if (!getIt.isRegistered<InstallmentsFacade>()) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('خدمة العقود غير متاحة حالياً'),
+            ),
+          );
+        }
+        return;
+      }
+      final count = await getIt<InstallmentsFacade>()
+          .applyAutomationPolicyToExistingContracts(_autoSettings);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor:
+              count > 0 ? Colors.green.shade700 : const Color(0xFF334155),
+          content: Text(
+            count > 0
+                ? 'تم ترحيل وإقفال $count قسط في العقود الحالية بنجاح'
+                : 'لا توجد أقساط جزئية مستوفية للشروط في العقود الحالية',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.error,
+          content: Text('تعذر تطبيق الترحيل التلقائي على العقود الحالية: $e'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _applyingPolicy = false);
     }
   }
 
@@ -3971,6 +4015,22 @@ class _InstallmentSettingsSectionState
                   ),
                 );
               },
+            ),
+            const SizedBox(height: 10),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FilledButton.tonalIcon(
+                key: const Key('apply_auto_policy_existing_btn'),
+                onPressed: _applyingPolicy ? null : _applyAutomationPolicyToExisting,
+                icon: _applyingPolicy
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.auto_fix_high_rounded, size: 18),
+                label: const Text('تطبيق الترحيل التلقائي على العقود الحالية'),
+              ),
             ),
           ],
         ),

@@ -2,6 +2,7 @@ import 'package:dartz/dartz.dart';
 
 import '../../../../core/errors/failures.dart';
 import '../../../pos/domain/entities/payment_split.dart';
+import '../../data/services/installment_automation_settings_service.dart';
 import '../entities/customer_installment_entity.dart';
 import '../entities/customer_installments_summary.dart';
 import '../entities/bulk_installment_payment_result.dart';
@@ -94,6 +95,12 @@ abstract class InstallmentsFacade {
     required String pin,
     DateTime? customDueDate,
   });
+
+  /// Applies underpayment auto-merge policy across all open active contracts
+  /// and returns the number of installments closed/merged.
+  Future<int> applyAutomationPolicyToExistingContracts(
+    InstallmentAutomationSettings settings,
+  );
   Future<Either<Failure, Unit>> updateContractContactInfo({
     required String contractId,
     String? secondaryPhone,

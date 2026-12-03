@@ -20,6 +20,7 @@ import 'package:clothes_erp/features/installments/presentation/screens/installme
 import 'package:clothes_erp/features/installments/presentation/screens/record_payment_screen.dart';
 import 'package:clothes_erp/features/installments/presentation/widgets/defer_installment_dialog.dart';
 import 'package:dartz/dartz.dart';
+import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -465,4 +466,139 @@ void main() {
     expect(builtOnLast.schedule[2].amountPiasters, 8000);
     expect(builtOnLast.schedule[3].amountPiasters, 2000);
   });
+
+  test(
+    'applyAutomationPolicyToExistingContracts closes partial installments and merges to last vs next',
+    () async {
+      // Seed 4-installment contract (1,010 EGP x 4 = 4,040 EGP) with 2 partial payments (1,000 + 1,000 -> 20 EGP shortfall)
+      final idLast = await seedContract(
+        saleId: 's_apply_last',
+        total: 404000,
+        durationMonths: 4,
+      );
+      await facade.recordPayment(
+        contractId: idLast,
+        amountPiasters: 100000,
+        paymentMethod: 'cash',
+        pin: '1234',
+        paidAt: DateTime(2026, 11, 1),
+      );
+      await facade.recordPayment(
+        contractId: idLast,
+        amountPiasters: 100000,
+        paymentMethod: 'cash',
+        notes: '[EXCESS_TO_NEXT]',
+        pin: '1234',
+        paidAt: DateTime(2026, 12, 1),
+      );
+
+      // 1) keepOpen returns 0 and leaves open
+      final keepCount = await facade.applyAutomationPolicyToExistingContracts(
+        const InstallmentAutomationSettings(
+          underpaymentBehavior: InstallmentUnderpaymentBehavior.keepOpen,
+          smallRemainderThresholdPiasters: 10000,
+        ),
+      );
+      expect(keepCount, 0);
+
+      // 2) mergeSmallRemainder with underpaymentDestination = last closes & merges 20 EGP to #4
+      final mergedLast = await facade.applyAutomationPolicyToExistingContracts(
+        const InstallmentAutomationSettings(
+          underpaymentBehavior:
+              InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+          underpaymentDestination: InstallmentUnderpaymentDestination.last,
+          smallRemainderThresholdPiasters: 10000, // 100 EGP
+        ),
+      );
+      expect(mergedLast, 1);
+
+      final contractAfterLast =
+          (await facade.getContract(idLast)).getOrElse(() => throw 'missing');
+      final paymentsAfterLast =
+          (await facade.listPayments(idLast)).getOrElse(() => const []);
+      final schedLast = InstallmentCalculator.buildScheduleWithReschedule(
+        contract: contractAfterLast,
+        payments: paymentsAfterLast,
+      );
+      expect(schedLast.allocations[0].isPaid, isTrue);
+      expect(schedLast.allocations[1].isPaid, isTrue);
+      expect(schedLast.schedule[2].amountPiasters, 101000);
+      expect(schedLast.schedule[3].amountPiasters, 103000); // +20 EGP on #4
+
+      // Mark idLast completed so next test only touches idNext cleanly
+      await (db.update(db.customerInstallments)
+            ..where((t) => t.id.equals(idLast)))
+          .write(const CustomerInstallmentsCompanion(status: Value('completed')));
+
+      // 3) mergeSmallRemainder with underpaymentDestination = next merges 20 EGP to #3 (not #4)
+      final now2 = DateTime(2026, 10, 2);
+      await db.into(db.sales).insert(
+            SalesCompanion.insert(
+              id: 's_apply_next',
+              branchId: 'b1',
+              shortRef: 'SAUTO2',
+              cashierId: 'u_auto',
+              subtotal: 404000,
+              discountType: 'none',
+              total: 404000,
+              paymentMethod: 'installment',
+              date: now2,
+              createdAt: now2,
+              updatedAt: now2,
+            ),
+          );
+      final idNext = (await facade.createContract(
+        saleId: 's_apply_next',
+        customerId: 'c_auto',
+        totalPiasters: 404000,
+        downPaymentPiasters: 0,
+        interestBp: 0,
+        interestModel: InstallmentInterestModel.fixed,
+        durationMonths: 4,
+        startDate: now2,
+        firstDueDate: now2.add(const Duration(days: 30)),
+        pin: '1234',
+      ))
+          .getOrElse(() => throw StateError('failed'))
+          .id;
+      await facade.recordPayment(
+        contractId: idNext,
+        amountPiasters: 100000,
+        paymentMethod: 'cash',
+        pin: '1234',
+        paidAt: DateTime(2026, 11, 2),
+      );
+      await facade.recordPayment(
+        contractId: idNext,
+        amountPiasters: 100000,
+        paymentMethod: 'cash',
+        notes: '[EXCESS_TO_NEXT]',
+        pin: '1234',
+        paidAt: DateTime(2026, 12, 2),
+      );
+
+      final mergedNext = await facade.applyAutomationPolicyToExistingContracts(
+        const InstallmentAutomationSettings(
+          underpaymentBehavior:
+              InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+          underpaymentDestination: InstallmentUnderpaymentDestination.next,
+          smallRemainderThresholdPiasters: 10000,
+        ),
+      );
+      expect(mergedNext, 1);
+
+      final contractAfterNext =
+          (await facade.getContract(idNext)).getOrElse(() => throw 'missing');
+      final paymentsAfterNext =
+          (await facade.listPayments(idNext)).getOrElse(() => const []);
+      final schedNext = InstallmentCalculator.buildScheduleWithReschedule(
+        contract: contractAfterNext,
+        payments: paymentsAfterNext,
+      );
+      expect(schedNext.allocations[0].isPaid, isTrue);
+      expect(schedNext.allocations[1].isPaid, isTrue);
+      expect(schedNext.schedule[2].amountPiasters, 103000); // +20 EGP on #3
+      expect(schedNext.schedule[3].amountPiasters, 101000); // #4 untouched
+    },
+  );
 }
