@@ -1333,6 +1333,7 @@ void main() {
         Uint8List buildAutoWb({
           required String contractRef,
           required double totalEgp,
+          double downPaymentEgp = 0,
           required double remainingEgp,
           required double payEgp,
         }) {
@@ -1356,7 +1357,7 @@ void main() {
             TextCellValue('01088776655'),
             TextCellValue('عميل تلقائي $contractRef'),
             DoubleCellValue(totalEgp),
-            DoubleCellValue(0),
+            DoubleCellValue(downPaymentEgp),
             DoubleCellValue(0),
             IntCellValue(3),
             DoubleCellValue(remainingEgp),
@@ -1516,6 +1517,30 @@ void main() {
         // 500 EGP excess deducted from installment #2 (50,000 remaining), #3 untouched (100,000)
         expect(schedExcess.allocations[1].remainingPiasters, 50000);
         expect(schedExcess.allocations[2].remainingPiasters, 100000);
+
+        // 4) Edge case: remainingPiasters > totalPiasters - downPayment with payment does not throw ArgumentError
+        await autoService.save(
+          const InstallmentAutomationSettings(
+            excessBehavior: InstallmentExcessBehavior.next,
+            underpaymentBehavior:
+                InstallmentUnderpaymentBehavior.mergeSmallRemainder,
+            smallRemainderThresholdPiasters: 1000,
+          ),
+        );
+        final wbOverRem = buildAutoWb(
+          contractRef: 'EXC-AUTO-OVER-REM',
+          totalEgp: 3000,
+          downPaymentEgp: 500,
+          remainingEgp: 2800, // > total (3000) - downPayment (500) = 2500
+          payEgp: 500,
+        );
+        final pOverRem = await service.analyzeMultiSheetWorkbook(wbOverRem);
+        final resOverRem = await service.executeWorkbookImport(
+          preview: pOverRem,
+          userId: 'admin',
+        );
+        expect(resOverRem.installmentsAdded, 1);
+        expect(resOverRem.installmentPaymentsAdded, 1);
       },
     );
   });

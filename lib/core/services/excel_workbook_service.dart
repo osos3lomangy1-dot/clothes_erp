@@ -4817,9 +4817,9 @@ class ExcelWorkbookService {
         if (!isExistingContract && isCashPayment) {
           final currentUninserted =
               uninsertedNewCashByContract[newContractId] ?? 0;
+          final nextUninserted = currentUninserted - payment.amountPiasters;
           uninsertedNewCashByContract[newContractId] =
-              (currentUninserted - payment.amountPiasters)
-                  .clamp(0, currentUninserted);
+              nextUninserted > 0 ? nextUninserted : 0;
         }
         if (isExistingContract && isCashPayment) {
           existingContractPaymentDelta[newContractId] =
@@ -5449,14 +5449,24 @@ class ExcelWorkbookService {
               p.paymentMethod != 'waiver',
         )
         .fold<int>(0, (sum, p) => sum + p.amountPiasters);
-    final maxRemainingBeforeNow =
-        (contractRow.totalPiasters -
-                contractRow.downPaymentPiasters -
-                paidSoFarCash)
-            .clamp(contractRow.remainingPiasters, contractRow.totalPiasters);
+    final rawUpper =
+        contractRow.totalPiasters -
+        contractRow.downPaymentPiasters -
+        paidSoFarCash;
+    final cappedUpper = rawUpper < contractRow.totalPiasters
+        ? rawUpper
+        : contractRow.totalPiasters;
+    final maxRemainingBeforeNow = cappedUpper > contractRow.remainingPiasters
+        ? cappedUpper
+        : contractRow.remainingPiasters;
+    final candidateRemaining =
+        contractRow.remainingPiasters + uninsertedCashPiasters;
     final effectiveRemaining = uninsertedCashPiasters > 0
-        ? (contractRow.remainingPiasters + uninsertedCashPiasters)
-            .clamp(contractRow.remainingPiasters, maxRemainingBeforeNow)
+        ? (candidateRemaining < contractRow.remainingPiasters
+            ? contractRow.remainingPiasters
+            : (candidateRemaining > maxRemainingBeforeNow
+                ? maxRemainingBeforeNow
+                : candidateRemaining))
         : contractRow.remainingPiasters;
 
     final contractEntity = CustomerInstallmentEntity(
